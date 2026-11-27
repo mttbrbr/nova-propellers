@@ -173,60 +173,8 @@ assuming an isotropic rotor.
 | AOC 15/50 blade, untwisted | converged Euler–Bernoulli result written into ElastoDyn, within 0.2 % |
 
 Not modelled: rotor–tower coupling (multi-blade coordinates), aerodynamics and aerodynamic
-damping, precone and prebend.
-
-### Verification with OpenFAST linearisation
-
-The *OpenFAST linearisation* block cross-checks the 3-D beam against OpenFAST on the same
-structure. It needs the hub, nacelle, tower and blade structure blocks and an OpenFAST executable
-configured in Settings → Integrations. For each requested rotor speed it:
-
-1. writes NOVA's flexible ElastoDyn case with aerodynamics, inflow and gravity switched off;
-2. at a positive speed, lets OpenFAST find the periodic steady state (`CalcSteady`) and linearise
-   at 12 azimuths over one revolution; a parked rotor is linearised once;
-3. reads the state matrices of the `.lin` files and moves the rotating blade states to the fixed
-   frame with the multi-blade coordinate transform (MBC3, Bir 2008),
-
-   $$q_b = q_0 + q_c\cos\psi_b + q_s\sin\psi_b,\qquad \psi_b = \psi + 2\pi(b-1)/B,$$
-
-   averaging the transformed matrix over the azimuths;
-4. computes the eigenvalues and labels each coupled mode by its energy in the transformed
-   coordinates: tower fore-aft and side-to-side, collective, backward-whirl and forward-whirl
-   flap and edge. Labels are assigned one to one (Hungarian algorithm). The whirl direction comes
-   from the phase between the cosine and sine coordinates.
-
-Each OpenFAST mode is listed beside its NOVA counterpart:
-
-- collective modes beside the rotating-frame blade mode;
-- backward and forward whirl beside $f \mp \Omega/2\pi$;
-- tower modes beside the tower modes.
-
-Modes with less than half of their energy in their own coordinates are strongly coupled. They are
-listed but not compared.
-
-Result for the AOC 15/50 example structure at 60 rpm (OpenFAST 5.0, ElastoDyn with two flap and one
-edge mode per blade):
-
-| Mode | OpenFAST (Hz) | NOVA (Hz) | Difference |
-| --- | --- | --- | --- |
-| Tower fore-aft 1 | 1.574 | 1.581 | −0.4 % |
-| Tower side-to-side 1 | 1.578 | 1.578 | 0.0 % |
-| Flap 1, backward whirl | 3.370 | 3.295 | +2.3 % |
-| Flap 1, collective | 4.482 | 4.295 | +4.4 % |
-| Flap 1, forward whirl | 5.361 | 5.295 | +1.2 % |
-| Edge 1, backward whirl | 7.379 | 7.135 | +3.4 % |
-| Edge 1, collective | 7.606 | 8.135 | −6.5 % |
-| Edge 1, forward whirl | 9.350 | 9.135 | +2.4 % |
-| Flap 2 (whirl and collective) | 14.5–16.5 | 13.3–15.3 | +8 to +10 % |
-
-The towers agree. The blade modes differ by a few percent, in the direction expected from
-ElastoDyn's assumed-mode (Rayleigh–Ritz) formulation. That formulation uses a few non-rotating
-mode shapes per blade, which overestimates frequencies, increasingly so for the second flap mode.
-OpenFAST also includes the 6° precone and the coupling of the collective modes with the tower.
-NOVA, for its part, leaves out precone and rotor–tower coupling.
-`backend/tests/test_openfast_linear.py` checks the transform on a synthetic system, where
-collective, backward and forward whirl must come out at exactly $f$, $f-\Omega/2\pi$ and
-$f+\Omega/2\pi$. When OpenFAST is installed it also repeats the comparison above.
+damping, precone and prebend. The planned cross-check is OpenFAST linearisation of the same
+structure (ElastoDyn or BeamDyn, aerodynamics off, MBC3).
 
 The ElastoDyn files that the OpenFAST case block writes still use Euler–Bernoulli mode shapes
 fitted to ElastoDyn's polynomial, because that is the input ElastoDyn accepts
@@ -238,8 +186,6 @@ fitted to ElastoDyn's polynomial, because that is the input ElastoDyn accepts
   damped solution, classification, MAC tracking, Campbell diagram.
 - `backend/nova/blocks/structural.py`: block handlers; template `structural_campbell`.
 - `backend/nova/adapters/openfast_structure.py`: blade and tower records with the optional columns.
-- `backend/nova/adapters/openfast_linear.py` and `backend/nova/blocks/linearization.py`: OpenFAST
-  linearisation case, `.lin` reader, MBC3, mode labelling and comparison.
 
 ### Optional station columns
 
@@ -259,8 +205,6 @@ A column is either given at every station or left out entirely.
 
 - Wright, A. D., Smith, C. E., Thresher, R. W., Wang, J. L. C. (1982). *Vibration modes of
   centrifugally stiffened beams*. Journal of Applied Mechanics 49(1), 197–202.
-- Bir, G. (2008). *Multi-blade coordinate transformation and its application to wind turbine
-  analysis*. AIAA 2008-1300, 46th AIAA Aerospace Sciences Meeting.
 - Wang, Q., Sprague, M. A., Jonkman, J., Johnson, N., Jonkman, B. (2017). *BeamDyn: a
   high-fidelity wind turbine blade solver in the FAST modular framework*. Wind Energy 20(8),
   1439–1462.

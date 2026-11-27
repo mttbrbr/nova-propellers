@@ -62,6 +62,5 @@ spectral elements up to order 6, as in OpenFAST BeamDyn. Rotating blades add cen
 stiffening and softening, Coriolis and section gyroscopic terms. Motions without inertia are
 condensed statically; damped and gyroscopic modes come from a state-space solution in a modal
 basis. Checks: Euler–Bernoulli limit, Wright et al. (1982), exact Timoshenko and torsion
-solutions, propeller moment, and OpenFAST linearisation with the multi-blade transform (towers within
-0.4 %, first blade modes within 2–7 % of ElastoDyn on the AOC 15/50 example). Maturity: `preliminary`.
+solutions, propeller moment. Maturity: `preliminary` (OpenFAST linearisation comparison pending).
 Details: [technical/structural-dynamics.md](technical/structural-dynamics.md).

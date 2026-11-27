@@ -17,12 +17,6 @@ All notable changes to Nova are documented in this file.
   *Spring & damper* blocks chain onto them. *Blade structure* and table *Tower*
   accept optional columns (EA, GJ, GA, rotary inertias, twist, offset); tubular
   towers derive them from the material. Template `structural_campbell`.
-- *OpenFAST linearisation* block: structural linearisation of the flexible ElastoDyn
-  model (aerodynamics, inflow and gravity off) at each rotor speed, `.lin` reader,
-  multi-blade coordinate transform (MBC3), labelled coupled rotor–tower modes
-  (tower, collective, backward/forward whirl) listed beside Nova's 3-D beam
-  frequencies. On the AOC 15/50 example the towers agree within 0.4 % and the
-  first blade modes within 2–7 %.
 - BLAS libraries run on one thread in the desktop backend, CLI and Docker image:
   at Nova's matrix sizes extra threads only slow the solution and load every core.
 - Flexible OpenFAST models from blocks: *Hub*, *Nacelle & shaft*, *Tower* (tubular
