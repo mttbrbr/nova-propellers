@@ -210,5 +210,5 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
 
 ### To decide
 
-- Hosting of the Sphinx documentation (GitHub Pages or Read the Docs) and removal of
-  `docs/esempio documentazione/`.
+- Hosting of the Sphinx documentation (GitHub Pages or Read the Docs): deferred; for now the
+  site is built locally with `make -C docs html` (PDF manual: `make -C docs pdf`).
