@@ -37,6 +37,11 @@ behind a polished screen.
 | **Rotor–tower Campbell diagram** | **Wind farm** |
 | ![Coupled Campbell diagram with whirl modes, crossings and mode participation](docs/media/screenshot-campbell.jpg) | ![Wind-farm workflow: layout, wake losses and annual energy](docs/media/screenshot-wind-farm.jpg) |
 
+**Structure workspace**: blade layup, hub, nacelle and tower beside the coupled Campbell
+diagram, the animated turbine and the key structural results of a chosen aerodynamic run.
+
+![Structure workspace: coupled Campbell diagram, 3-D turbine and structural results](docs/media/screenshot-structure.jpg)
+
 ## What you can do
 
 - Choose the rotor family at project start (air propeller, marine propeller,
@@ -64,6 +69,8 @@ behind a polished screen.
   OpenFAST output and exchange standalone `.nova-run` external results.
   PyWake/OpenFAST execution uses independently installed software.
   See [Integrations](docs/EXTERNAL_INTEGRATIONS.md).
+- Define the structure of a wind turbine in its own Structure workspace (blade
+  layup, hub, nacelle, tower) on top of a chosen aerodynamic run.
 - Structural dynamics without aerodynamics on a 3-D beam: blade and tower modes,
   rotor–tower coupled Campbell diagrams (collective, backward and forward whirl),
   verified against OpenFAST linearisation; blade layups to section properties and
