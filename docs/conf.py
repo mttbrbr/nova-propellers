@@ -18,7 +18,7 @@ extensions = [
 
 # The Markdown files already in docs/ (upper-case project documents, media, verification) are not
 # part of this site: Sphinx only reads index.md and the guide/ and technical/ folders.
-exclude_patterns = ["_build", "esempio documentazione", "media", "verification", "tools",
+exclude_patterns = ["_build", "media", "verification", "tools",
                     "_latex", "[A-Z]*.md", "**/.venv*"]
 source_suffix = {".md": "markdown"}
 templates_path = ["_templates"]
