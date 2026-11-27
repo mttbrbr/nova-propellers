@@ -622,7 +622,12 @@ HANDLERS = {
     'blade_modes': structural.blade_modes, 'rotating_blade_modes': lambda node, args: structural.blade_modes(node, args, rotating=True),
     'tower_modes': structural.tower_modes, 'campbell': structural.campbell,
 }
-LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run}
+def _openfast_linearization(node, args, cancelled):
+    from . import linearization
+    return linearization.run(node, args, cancelled, _PROGRESS.get())
+
+
+LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run, 'openfast_linearization': _openfast_linearization}
 
 
 def execute(workflow, *, progress=None, cancelled=None):
