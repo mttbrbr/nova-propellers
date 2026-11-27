@@ -155,9 +155,10 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
   springs and dampers with damped modes, template `structural_campbell`. See
   `docs/technical/structural-dynamics.md`.
 - Open: rotor–tower coupled Campbell diagram (multi-blade coordinates).
-- Open: Campbell chart and animated mode shapes in the 3-D view (mock-up first); OpenFAST
-  linearisation block (ElastoDyn, aerodynamics off, MBC3) to verify the in-house Campbell diagram;
-  refreshed README screenshots.
+- Done: OpenFAST linearisation block (ElastoDyn, aerodynamics off, MBC3) comparing coupled
+  rotor–tower modes with the 3-D beam.
+- Open: Campbell chart and animated mode shapes in the 3-D view (mock-up first); refreshed README
+  screenshots.
 
 ### Phase 2 — Performance curves and operating strategy
 
