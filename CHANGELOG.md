@@ -6,6 +6,44 @@ All notable changes to Nova are documented in this file.
 
 ### Added
 
+- OpenFAST with the Nova controller: *OpenFAST case from rotor* accepts the control chain, frees the rotor speed
+  (generator degree of freedom) and runs the same kω² and PI pitch controller through ServoDyn as a Nova DISCON
+  library compiled locally; time-varying wind from the wind source. Checked against the native aeroelastic
+  model in closed loop. Template `openfast_closed_loop`.
+- Aeroelastic time-domain turbine (*Turbine dynamics* block): rotor–tower modes at variable speed, rotor-speed
+  degree of freedom, BEMT per element with structural velocities and Øye dynamic inflow, shear and collective
+  pitch, driven by the control blocks. Template `aeroelastic_turbine`.
+- *Structure* workspace: structural data of the open version kept apart from the aerodynamics (blade layup or
+  solid section; hub, nacelle and tower for wind turbines), structural run on a chosen aerodynamic run with
+  sections, modes, Campbell diagram, deflection, aeroelastic Cp–λ, 3-D turbine and mode view. API under
+  `/api/v2/simulations/{id}/structure`.
+- Steady aeroelastic Cp–λ: the BEMT runs on the deformed blade (cone, in-plane radius, elastic twist about the
+  elastic axis) and is iterated with the rotating 3-D beam; default model of *Cp–λ flexible & sheared*.
+  Checked against OpenFAST AeroDyn + ElastoDyn. Blade structures accept `elastic_axis_offset_m`, filled by
+  the layup block.
+- Mode view: a full-screen view over the Workflow canvas, opened with the *Modes* button on any block with a
+  modal result (on the node, in its result card and in the run summary). Mode list and participation, the
+  Campbell diagram or the mode table, and an animated 3-D turbine (tower, nacelle, rotor) showing the
+  selected mode; coupled modes carry their physical shape, so whirl modes show the phase lag between blades.
+- Rotor–tower coupled Campbell diagram (`coupling: mbc`): tower modes and each blade's rotating-frame
+  modes coupled through the hub kinematics, multi-blade coordinates and azimuth averaging (MBC3);
+  collective, backward- and forward-whirl modes in the fixed frame. Template `coupled_campbell`.
+- *OpenFAST linearisation* block: structural linearisation of a flexible ElastoDyn case, `.lin`
+  parsing, MBC3 and a mode-by-mode comparison with the coupled Campbell diagram.
+- Block results show the Campbell diagram (hover readout, selectable curves, crossings, operating
+  speed), animated mode shapes, coupled-mode participation and the OpenFAST comparison table.
+- *Performance map* (progressive refinement and response surface), *Cp–λ flexible & sheared* (wind
+  shear and steady blade deflection) and *Operating strategy* blocks.
+- *Annual energy*, *Turbine cost (NREL CSM)* with LCOE, and the *Design*, *Pareto (NSGA-II)* and
+  *Multi-fidelity* optimisers, which re-run the downstream blocks for every candidate so any computed
+  quantity can be an objective or a constraint.
+- *Blade layup* (thin-walled sections to a blade structure) and *Blade shell modes* through a new
+  CalculiX adapter (external, not bundled).
+- Wind-farm blocks (*Farm turbine*, *Farm layout*, *Wind climate*, *Wind farm AEP*) with a native NOJ
+  model or PyWake, and a DUST adapter with the *DUST rotor* block (external, not bundled).
+- Control blocks on named signals (sources, PI/PID, kω² torque law, schedules, transfer function,
+  state space, rotor–drivetrain plant, simulation) and FMI 2.0 co-simulation FMUs through optional
+  FMPy. Templates `rotor_economics_chain`, `lcoe_optimization`, `wind_farm_aep`, `turbine_control`.
 - Structural-dynamics blocks without aerodynamics on a 3-D coupled beam (Timoshenko,
   six degrees of freedom per node, spectral elements as in BeamDyn): *Blade modes
   (clamped)*, *Blade modes (rotating)* with centrifugal stiffening, spin softening,

@@ -1,14 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Keyboard, LayoutTemplate, Maximize, Network, Play, Save, Search, Square, X } from 'lucide-react';
+import { Activity, CheckCircle2, Keyboard, LayoutTemplate, Maximize, Network, Play, Save, Search, Square, X } from 'lucide-react';
 import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, addEdge, useEdgesState, useNodesState, useReactFlow, useViewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { request } from '../backend.js';
 import LineChart from '../ui/LineChart.jsx';
+import { LinearizationComparison, ModalView } from '../ui/ModalCharts.jsx';
+import WindFarmLayout from '../components/WindFarmLayout.jsx';
+import ModesView, { modalOf } from './ModesView.jsx';
 import { Button, Disclosure, IconButton, KeyValue, MenuItem, Notice, Popover, StatusDot } from '../ui/controls.jsx';
 import { formatValue, niceTicks } from '../lib/blade.js';
 
 const IntegrationsContext = createContext({ list: [], openSettings: null });
-const typeColor = { record: '#FF8533', rotor_spec: '#B49CFB', rotor_result: '#46D19A', table: '#4CC9F0', report: '#F27C7C', openfast_case: '#E8B34A', hub: '#7BD88F', nacelle: '#5BC0BE', tower: '#C9A66B', blade: '#E58FB7', attachment: '#A3B86C', modal: '#D9A0F2' };
+const typeColor = { record: '#FF8533', rotor_spec: '#B49CFB', rotor_result: '#46D19A', table: '#4CC9F0', report: '#F27C7C', openfast_case: '#E8B34A', hub: '#7BD88F', nacelle: '#5BC0BE', tower: '#C9A66B', blade: '#E58FB7', attachment: '#A3B86C', modal: '#D9A0F2', layup: '#E8D27A', farm_turbine: '#6FB7E8', farm_layout: '#8FA8D9', wind_climate: '#7FD1C7', dynamics: '#F0A35E' };
 const statusTone = { succeeded: 'ok', failed: 'err', blocked: 'muted', violated: 'warn' };
 const fmt = (v) => typeof v === 'number' ? formatValue(v, 4) : String(v ?? '—');
 const fieldClass = 'h-[30px] w-full min-w-0 rounded-md border border-nv-edge bg-nv-chrome px-2 text-[12.5px] text-nv-ink focus:border-nv-accent focus:outline-none';
@@ -18,9 +21,10 @@ function optionsFor(key, catalog, rotors) {
   const axial = rotors?.axial_corrections || {}, vertical = rotors?.vertical_corrections || {};
   const map = {
     operator: catalog?.operators, severity: ['hard', 'soft'], stat: ['mean', 'min', 'max', 'std', 'final'], on_violation: ['report', 'stop'], sense: ['maximize', 'minimize'],
-    method: ['auto', 'bemt', 'cobyla', 'nelder_mead', 'grid', ...(rotors?.vawt_methods || []).map((m) => m.id)],
+    method: ['auto', 'bemt', 'slsqp', 'cobyla', 'nelder_mead', 'grid', ...(rotors?.vawt_methods || []).map((m) => m.id)],
     variable: ['auto', 'tip_speed_ratio', 'advance_ratio'], preset: (catalog?.constraint_presets || []).map((p) => p.id),
-    shape: ['straight', 'troposkien'], target: ['blade', 'tower'], direction: ['both', 'flap', 'edge', 'fore_aft', 'side_side', 'torsion', 'axial'], name: null, ...Object.fromEntries(Object.entries({ ...axial, ...vertical }).map(([k, v]) => [k, v])),
+    shape: ['straight', 'troposkien'], target: ['blade', 'tower'], coupling: ['none', 'mbc'], model: ['aeroelastic', 'cone_factor'], engine: ['native', 'pywake'], mode: ['grid', 'explicit'],
+    kind: ['constant', 'step', 'ramp', 'sine', 'table'], turbine_class: [1, 2, 3], direction: ['both', 'flap', 'edge', 'fore_aft', 'side_side', 'torsion', 'axial'], name: null, ...Object.fromEntries(Object.entries({ ...axial, ...vertical }).map(([k, v]) => [k, v])),
   };
   if (key === 'preset' && map.preset) return map.preset;
   return map[key] || null;
@@ -32,7 +36,7 @@ const stationColumns = {
 // Optional columns read by the 3-D beam of the structural-dynamics blocks (ElastoDyn ignores them).
 const optionalColumns = {
   'Blade structure': ['structural_twist_deg', 'axial_stiffness_n', 'torsional_stiffness_nm2', 'edge_shear_stiffness_n', 'flap_shear_stiffness_n',
-    'torsional_inertia_kg_m', 'flap_inertia_kg_m', 'edge_inertia_kg_m', 'cm_offset_m'],
+    'torsional_inertia_kg_m', 'flap_inertia_kg_m', 'edge_inertia_kg_m', 'cm_offset_m', 'elastic_axis_offset_m'],
   Tower: ['axial_stiffness_n', 'torsional_stiffness_nm2', 'side_side_shear_stiffness_n', 'fore_aft_shear_stiffness_n', 'torsional_inertia_kg_m',
     'fore_aft_inertia_kg_m', 'side_side_inertia_kg_m'],
 };
@@ -40,9 +44,18 @@ const columnLabel = { span_fraction: 'r/L', height_fraction: 'h/H', mass_per_len
   fore_aft_stiffness_nm2: 'EI fa', side_side_stiffness_nm2: 'EI ss', structural_twist_deg: 'twist °', axial_stiffness_n: 'EA', torsional_stiffness_nm2: 'GJ',
   edge_shear_stiffness_n: 'GA edge', flap_shear_stiffness_n: 'GA flap', side_side_shear_stiffness_n: 'GA ss', fore_aft_shear_stiffness_n: 'GA fa',
   torsional_inertia_kg_m: 'I tors', flap_inertia_kg_m: 'I flap', edge_inertia_kg_m: 'I edge', fore_aft_inertia_kg_m: 'I fa', side_side_inertia_kg_m: 'I ss',
-  cm_offset_m: 'cm off' };
+  cm_offset_m: 'cm off', elastic_axis_offset_m: 'EA aft ¼c' };
 const tubularOnly = ['base_diameter_m', 'top_diameter_m', 'wall_thickness_m', 'youngs_modulus_pa', 'density_kg_m3'];
 const BlockKind = createContext('');
+const BlockConfig = createContext({});
+// External program used by a block's integration_id setting (null: the block runs natively with these settings).
+const ADAPTER_NAMES = { openfast: 'OpenFAST', calculix: 'CalculiX', dust: 'DUST', pywake: 'PyWake' };
+function adapterFor(kind, config) {
+  if (kind === 'Blade shell modes (CalculiX)') return 'calculix';
+  if (kind === 'DUST rotor (vortex particles)') return 'dust';
+  if (kind === 'Wind farm AEP') return config?.engine === 'pywake' ? 'pywake' : null;
+  return 'openfast';
+}
 const rowTemplates = {
   sections: { r_over_R: 0.5, section: { name: 'NACA 0012' } },
   checks: { quantity: 'power_w', operator: '<=', value: 1000, severity: 'hard', label: '', unit: '' },
@@ -58,7 +71,8 @@ function BlockNode({ data }) {
     <div className="flex items-center gap-2 border-b border-nv-line px-3 py-2">
       {data.status && <StatusDot tone={statusTone[data.status] || 'muted'} />}
       <span className="truncate text-[13px] font-medium">{data.id}</span>
-      <span className={`ml-auto rounded px-1.5 py-px text-[10.5px] uppercase tracking-wide ${spec.family === 'general' ? 'bg-nv-active text-nv-reference' : 'bg-nv-accent/15 text-nv-accent'}`}>{spec.family === 'general' ? 'gen' : 'spec'}</span>
+      {data.hasModes && <ModesButton onClick={(e) => { e.stopPropagation(); data.openModes(data.id); }} label={`Open the mode view of ${data.id}`} className="nodrag ml-auto h-6 px-2" />}
+      <span className={`${data.hasModes ? '' : 'ml-auto '}rounded px-1.5 py-px text-[10.5px] uppercase tracking-wide ${spec.family === 'general' ? 'bg-nv-active text-nv-reference' : 'bg-nv-accent/15 text-nv-accent'}`}>{spec.family === 'general' ? 'gen' : 'spec'}</span>
     </div>
     <div className="px-3 pb-1 pt-1.5 text-[11.5px] text-nv-muted">{spec.label}</div>
     <div className="relative" style={{ height: rows * 22 + 6 }}>
@@ -70,6 +84,13 @@ function BlockNode({ data }) {
         <Handle type="source" position={Position.Right} id={port.name} style={{ top: 9, background: typeColor[port.type], width: 9, height: 9 }} /></div>)}
     </div>
   </div>;
+}
+
+// One button style for every way into the mode view (node, result card, run summary).
+function ModesButton({ onClick, label, children = 'Modes', className = '' }) {
+  return <button type="button" aria-label={label} onClick={onClick}
+    className={`inline-flex h-8 items-center gap-1.5 rounded-md border border-nv-accent/60 bg-nv-accent/15 px-3 text-[12px] font-medium text-nv-ink hover:bg-nv-accent/25 ${className}`}>
+    <Activity size={14} aria-hidden="true" className="text-nv-accent" />{children}</button>;
 }
 const nodeTypes = { block: BlockNode };
 
@@ -170,6 +191,7 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
   const [record, setRecord] = useState(null);
   const [selected, setSelected] = useState(null);
   const [result, setResult] = useState(null);
+  const [modesFor, setModesFor] = useState(null);
   const [panel, setPanel] = useState(null); // 'results' | 'keys' | null
   const [palette, setPalette] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -277,11 +299,12 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [flow]);
 
-  const display = nodes.map((n) => ({ ...n, data: { ...n.data, status: result?.blocks?.[n.id]?.status, selected: n.id === selected } }));
+  const display = nodes.map((n) => ({ ...n, data: { ...n.data, status: result?.blocks?.[n.id]?.status, selected: n.id === selected,
+    hasModes: Boolean(modalOf(result?.blocks?.[n.id])), openModes: setModesFor } }));
   const chosen = nodes.find((n) => n.id === selected);
   const tone = !result ? null : result.status === 'succeeded' ? (result.feasible === false ? 'warn' : 'ok') : result.status === 'failed' ? 'err' : 'warn';
 
-  return <IntegrationsContext.Provider value={{ list: integrations.filter((i) => i.adapter_id === 'openfast'), openSettings: onOpenSettings }}><div ref={canvas} aria-label="Block workflow canvas" className="relative min-h-[560px] min-w-0 flex-1 bg-nv-canvas xl:h-full xl:min-h-0"
+  return <IntegrationsContext.Provider value={{ list: integrations, openSettings: onOpenSettings }}><div ref={canvas} aria-label="Block workflow canvas" className="relative min-h-[560px] min-w-0 flex-1 bg-nv-canvas xl:h-full xl:min-h-0"
     onDoubleClick={(e) => { if (e.target.classList?.contains('react-flow__pane')) openPalette({ x: e.clientX, y: e.clientY }); }}>
     <ReactFlow nodes={display} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={(c) => { onEdgesChange(c); if (c.some((x) => x.type === 'remove')) setResult(null); }}
       onConnect={onConnect} isValidConnection={isValidConnection} onNodeClick={(_, n) => { setSelected(n.id); setPalette(null); setPanel(null); }}
@@ -331,13 +354,14 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
       <StatusDot tone={tone} />{result.status}{result.feasible != null && <> · {result.feasible ? 'hard constraints met' : 'constraint violation'}</>}<Kbd>Details</Kbd></button>}
 
     {chosen && !palette && <SettingsCard canvas={canvas} node={chosen} viewport={viewport}>
-      <BlockInspector key={chosen.id} node={chosen} result={result?.blocks?.[chosen.id]} catalog={catalog} rotors={rotorCatalog}
+      <BlockInspector key={chosen.id} node={chosen} result={result?.blocks?.[chosen.id]} catalog={catalog} rotors={rotorCatalog} onOpenModes={() => setModesFor(chosen.id)}
         onChange={(config) => setConfig(chosen.id, config)} onRemove={() => removeBlock(chosen.id)} onDuplicate={() => duplicate(chosen.id)} onClose={() => setSelected(null)} />
     </SettingsCard>}
 
     {palette && catalog && <BlockSearch palette={palette} blocks={catalog.blocks} onChange={setPalette} onPick={(type) => addBlock(type, palette.flow)} onClose={() => setPalette(null)} bounds={canvas.current?.getBoundingClientRect()} />}
 
-    {panel === 'results' && result && <div role="region" aria-label="Run summary" className="absolute bottom-16 right-3.5 z-20 max-h-[70%] w-[380px] overflow-y-auto rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-4 shadow-2xl shadow-black/60"><RunSummary result={result} /></div>}
+    {panel === 'results' && result && <div role="region" aria-label="Run summary" className="absolute bottom-16 right-3.5 z-20 max-h-[70%] w-[380px] overflow-y-auto rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-4 shadow-2xl shadow-black/60"><RunSummary result={result} onOpenModes={setModesFor} /></div>}
+    {modesFor && result && <ModesView result={result} blockId={modesFor} onBlock={setModesFor} onClose={() => setModesFor(null)} />}
     {panel === 'keys' && <div role="dialog" aria-label="Keyboard shortcuts" className="absolute left-1/2 top-1/2 z-30 w-[min(560px,90%)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-5 shadow-2xl shadow-black/60">
       <div className="mb-3 flex items-center"><h2 className="m-0 text-[15px] font-semibold">Shortcuts</h2><button type="button" aria-label="Close" className="ml-auto text-nv-muted hover:text-nv-ink" onClick={() => setPanel(null)}><X size={16} /></button></div>
       <div className="grid grid-cols-1 gap-x-9 sm:grid-cols-2">{shortcuts.map(([label, combo]) => <div key={label} className="flex items-center justify-between border-b border-nv-line py-1.5 text-[12.5px] text-nv-reference">
@@ -376,7 +400,7 @@ function BlockSearch({ palette, blocks, onChange, onPick, onClose, bounds }) {
   </div>;
 }
 
-function RunSummary({ result }) {
+function RunSummary({ result, onOpenModes }) {
   if (!result) return <div className="flex flex-col gap-3 text-[13px] text-nv-muted">
     <h2 className="m-0 text-[15px] font-semibold text-nv-ink">Run summary</h2>
     <p className="m-0">Select a block to edit it. Run the workflow to see every constraint with its margin.</p>
@@ -386,7 +410,8 @@ function RunSummary({ result }) {
     <h2 className="m-0 text-[15px] font-semibold">Run summary</h2>
     <div className="flex flex-col gap-1">{result.order.map((id) => <div key={id} className="flex items-center gap-2 text-[13px]">
       <StatusDot tone={statusTone[result.blocks[id].status]} /><span className="w-40 truncate">{id}</span><span className="text-nv-muted">{result.blocks[id].status}</span>
-      {result.blocks[id].seconds != null && <span className="ml-auto font-mono text-xs text-nv-muted">{result.blocks[id].seconds.toFixed(2)} s</span>}</div>)}</div>
+      {modalOf(result.blocks[id]) && onOpenModes && <ModesButton onClick={() => onOpenModes(id)} label={`Open the mode view of ${id}`} className="ml-auto h-7" />}
+      {result.blocks[id].seconds != null && <span className={`${modalOf(result.blocks[id]) && onOpenModes ? '' : 'ml-auto '}whitespace-nowrap font-mono text-xs text-nv-muted`}>{result.blocks[id].seconds.toFixed(2)} s</span>}</div>)}</div>
     {result.reports.map((report) => <ConstraintTable key={report.block} report={report} title={`Constraints · ${report.block}`} />)}
   </div>;
 }
@@ -404,13 +429,13 @@ function ConstraintTable({ report, title }) {
   </section>;
 }
 
-function BlockInspector({ node, result, catalog, rotors, onChange, onRemove, onDuplicate, onClose }) {
+function BlockInspector({ node, result, catalog, rotors, onChange, onRemove, onDuplicate, onClose, onOpenModes }) {
   const spec = node.data.spec;
   const [raw, setRaw] = useState(false);
   const [text, setText] = useState(JSON.stringify(node.data.config, null, 2));
   const [textError, setTextError] = useState('');
   useEffect(() => { if (!raw) setText(JSON.stringify(node.data.config, null, 2)); }, [node.data.config, raw]);
-  return <BlockKind.Provider value={spec.label}><div className="flex flex-col gap-4">
+  return <BlockKind.Provider value={spec.label}><BlockConfig.Provider value={node.data.config}><div className="flex flex-col gap-4">
     <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="m-0 truncate text-[15px] font-semibold">{node.id}</h2>
       <p className="m-0 mt-0.5 text-xs text-nv-muted">{spec.label} · {spec.family === 'general' ? 'general' : 'rotor'} block</p></div>
       <button type="button" aria-label="Close settings" className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-nv-muted hover:bg-nv-hover hover:text-nv-ink" onClick={onClose}><X size={15} aria-hidden="true" /></button></div>
@@ -424,8 +449,8 @@ function BlockInspector({ node, result, catalog, rotors, onChange, onRemove, onD
       onChange={(e) => { setText(e.target.value); try { onChange(JSON.parse(e.target.value)); setTextError(''); } catch { setTextError('Invalid JSON'); } }} />
       {textError && <p className="m-0 text-xs text-nv-err-ink">{textError}</p>}</>
       : <ConfigEditor value={node.data.config} onChange={onChange} catalog={catalog} rotors={rotors} path={[]} />}
-    {result && <BlockResult result={result} />}
-  </div></BlockKind.Provider>;
+    {result && <BlockResult result={result} onOpenModes={onOpenModes} />}
+  </div></BlockConfig.Provider></BlockKind.Provider>;
 }
 
 function ConfigEditor({ value, onChange, catalog, rotors, path }) {
@@ -451,14 +476,18 @@ function ScalarInput({ name, value, onChange, catalog, rotors }) {
 }
 
 function IntegrationField({ value, onChange }) {
-  const { list, openSettings } = useContext(IntegrationsContext);
+  const { list: all, openSettings } = useContext(IntegrationsContext);
+  const adapter = adapterFor(useContext(BlockKind), useContext(BlockConfig));
+  if (!adapter) return null;
+  const name = ADAPTER_NAMES[adapter];
+  const list = all.filter((i) => i.adapter_id === adapter);
   if (!list.length) return <div className="flex flex-col gap-1.5 rounded-md border border-nv-warn/30 bg-nv-warn/10 p-2.5 text-[12.5px] text-nv-reference">
-    OpenFAST is not set up on this computer.
-    {openSettings && <div><Button onClick={openSettings}>Set up OpenFAST</Button></div>}</div>;
+    {name} is not set up on this computer.
+    {openSettings && <div><Button onClick={openSettings}>Set up {name}</Button></div>}</div>;
   return <label className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-2 text-[12.5px] text-nv-muted">executable
-    <select aria-label="OpenFAST executable" className={fieldClass} value={value || ''} onChange={(e) => onChange(e.target.value)}>
+    <select aria-label={`${name} executable`} className={fieldClass} value={value || ''} onChange={(e) => onChange(e.target.value)}>
       <option value="" className="bg-nv-panel">First configured</option>
-      {list.map((i) => <option key={i.id} value={i.id} className="bg-nv-panel">{i.probe?.version ? `OpenFAST ${i.probe.version}` : 'OpenFAST'} · {String(i.executable).split('/').slice(-4).join('/')}</option>)}</select></label>;
+      {list.map((i) => <option key={i.id} value={i.id} className="bg-nv-panel">{i.probe?.version ? `${name} ${i.probe.version}` : name} · {String(i.executable).split('/').slice(-4).join('/')}</option>)}</select></label>;
 }
 
 // Compact grid for lists of flat numeric rows (blade and tower stations); accepts pasted spreadsheet columns.
@@ -539,9 +568,10 @@ function BindingsEditor({ value, onChange }) {
   </Disclosure>;
 }
 
-function BlockResult({ result }) {
+function BlockResult({ result, onOpenModes }) {
   return <section aria-label="Block result" className="flex flex-col gap-3 border-t border-nv-line pt-4">
-    <h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold"><StatusDot tone={statusTone[result.status]} />Result · {result.status}</h3>
+    <h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold"><StatusDot tone={statusTone[result.status]} />Result · {result.status}
+      {modalOf(result) && onOpenModes && <ModesButton onClick={onOpenModes} label="Open the mode view" className="ml-auto">Open mode view</ModesButton>}</h3>
     {result.error && <Notice tone={result.status === 'blocked' ? 'info' : 'err'}>{result.error}</Notice>}
     {result.outputs && Object.entries(result.outputs).map(([port, value]) => <PortValue key={port} port={port} value={value} />)}
   </section>;
@@ -556,11 +586,7 @@ function PortValue({ port, value }) {
     return <div className="flex flex-col gap-1"><span className="text-xs text-nv-muted">{port}: {value.method_label}</span>
       {value.warnings?.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}</div>;
   }
-  if (value && value.kind === 'modal') {
-    const curves = value.campbell?.curves || value.modes || [];
-    return <p className="m-0 text-xs text-nv-muted">{port}: {value.component} modes · {curves.map((c) => c.label).join(', ')}
-      {value.campbell ? ` · ${value.campbell.rpm.length} speeds, ${value.campbell.crossings.length} crossings` : ''}</p>;
-  }
+  if (value && value.kind === 'modal') return <ModalView modal={value} />;
   if (value && value.kind && value.geometry) return <p className="m-0 text-xs text-nv-muted">{port}: {value.kind} specification ({Object.keys(value.geometry).length} geometry fields)</p>;
   if (value && value.title) return <div className="flex flex-col gap-2"><span className="text-xs text-nv-muted">{port}: {value.title}</span>
     {value.values && <Record values={value.values} />}{value.table && <TableValue port="table" table={value.table} />}
@@ -575,17 +601,59 @@ function Record({ values }) {
     <div className="mt-1 flex flex-col gap-0.5">{entries.map(([k, v]) => <KeyValue key={k} label={k}><span className="font-mono">{fmt(v)}</span></KeyValue>)}</div></details>;
 }
 
+// Which columns a table of each kind is charted with (x, y and an optional dashed reference column).
+function chartAxes(table, signal) {
+  switch (table.kind) {
+    case 'performance_curve': return { x: table.variable, y: table.rotor_kind && !['hawt', 'vawt'].includes(table.rotor_kind) ? (table.rotor_kind === 'marine' ? 'open_water_efficiency' : 'efficiency') : 'CP', reference: table.reference_series };
+    case 'sweep': return { x: 'value', y: 'CP' };
+    case 'optimization': return { x: 'evaluation', y: 'objective' };
+    case 'performance_map': return { x: table.variables?.[0], y: 'objective' };
+    case 'operating_schedule': return { x: 'wind_speed_m_s', y: 'power_w' };
+    case 'turbine_curve': return { x: 'wind_speed_m_s', y: 'power_w' };
+    case 'pareto': return { x: table.objectives?.[0], y: table.objectives?.[1] };
+    case 'sections': return { x: 'fraction', y: 'EI_flap_nm2' };
+    case 'time_series': return { x: 'time_s', y: signal };
+    default: return null;
+  }
+}
+
+// Performance map: the response surface along the first variable, at the best value of the second one
+// (e.g. the best Cp over pitch at every λ). Falls back to the evaluations when there is no surface.
+function mapEnvelope(table) {
+  const [first] = table.variables || [];
+  const source = table.surface?.length ? table.surface : table.rows.filter((r) => r.state === 'succeeded');
+  const better = table.sense === 'minimize' ? (a, b) => a < b : (a, b) => a > b;
+  const best = new Map();
+  for (const r of source) {
+    if (typeof r[first] !== 'number' || typeof r.objective !== 'number') continue;
+    const key = Number(r[first].toPrecision(8));
+    if (!best.has(key) || better(r.objective, best.get(key))) best.set(key, r.objective);
+  }
+  return [...best].map(([x, y]) => ({ x, y })).sort((a, b) => a.x - b.x);
+}
+
 function TableValue({ port, table }) {
   const rows = table.rows.filter((r) => r.state !== 'failed');
-  const x = table.kind === 'performance_curve' ? table.variable : table.kind === 'sweep' ? 'value' : 'evaluation';
-  const y = table.kind === 'optimization' ? 'objective' : table.rotor_kind && !['hawt', 'vawt'].includes(table.rotor_kind) ? (table.rotor_kind === 'marine' ? 'open_water_efficiency' : 'efficiency') : 'CP';
-  const points = rows.filter((r) => typeof r[x] === 'number' && typeof r[y] === 'number').map((r) => ({ x: r[x], y: r[y] })).sort((a, b) => a.x - b.x);
+  const signals = table.kind === 'time_series' ? Object.keys(rows[0] || {}).filter((k) => k !== 'time_s') : [];
+  const [signal, setSignal] = useState(signals[0]);
+  const axes = chartAxes(table, signals.includes(signal) ? signal : signals[0]);
+  const x = axes?.x, y = axes?.y;
+  const charted = Boolean(axes && x && y);
+  const points = !charted ? [] : table.kind === 'performance_map' ? mapEnvelope(table) : rows.filter((r) => typeof r[x] === 'number' && typeof r[y] === 'number').map((r) => ({ x: r[x], y: r[y] })).sort((a, b) => a.x - b.x);
+  const reference = charted && axes.reference ? rows.filter((r) => typeof r[x] === 'number' && typeof r[axes.reference] === 'number').map((r) => ({ x: r[x], y: r[axes.reference] })).sort((a, b) => a.x - b.x) : [];
   const lo = points[0]?.x ?? 0, hi = points.at(-1)?.x ?? 1;
   const ticks = niceTicks(lo, hi, 3).filter((t) => t >= lo - 1e-9 && t <= hi + 1e-9);
   const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((k) => !['state', 'error'].includes(k)).slice(0, 8);
   return <div className="flex flex-col gap-2">
     <span className="text-xs text-nv-muted">{port}: {table.kind} · {table.rows.length} rows{table.filtered_from != null ? ` (of ${table.filtered_from})` : ''}</span>
-    {points.length > 1 && hi > lo && <LineChart title={`${y} vs ${x === 'tip_speed_ratio' ? 'λ' : x === 'advance_ratio' ? 'J' : x}`} series={[{ id: 'y', color: '#FF8533', points }]} height={170}
+    {table.kind === 'linearization' && <LinearizationComparison table={table} />}
+    {table.kind === 'wind_farm' && <WindFarmLayout layout={rows.map((r) => ({ x: r.x_m, y: r.y_m }))} />}
+    {signals.length > 1 && <label className="flex items-center gap-2 text-xs text-nv-muted">Signal
+      <select aria-label="Signal" className="h-[28px] rounded-md border border-nv-edge bg-nv-chrome px-2 text-[12.5px] text-nv-ink" value={signal} onChange={(e) => setSignal(e.target.value)}>
+        {signals.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>}
+    {charted && points.length > 1 && hi > lo && <LineChart title={`${y}${table.kind === 'performance_map' && table.variables?.length > 1 ? ` (best over ${table.variables[1].split('.').pop()})` : ''} vs ${x === 'tip_speed_ratio' ? 'λ' : x === 'advance_ratio' ? 'J' : x}`}
+      series={[{ id: 'y', color: '#FF8533', points, label: reference.length ? y : undefined }, ...(reference.length ? [{ id: 'ref', color: '#4CC9F0', points: reference, dashed: true, label: axes.reference }] : [])]}
+      legend={reference.length > 0} height={170}
       xDomain={[lo, hi]} xTicks={ticks.length > 1 ? ticks : [lo, hi]} xLabel={x === 'tip_speed_ratio' ? 'λ' : x === 'advance_ratio' ? 'J' : ''} />}
     <details className="text-xs"><summary className="cursor-pointer text-nv-reference">Rows</summary><div className="mt-1 max-h-64 overflow-auto">
       <table className="w-full text-left tabular-nums"><thead className="text-nv-muted"><tr>{columns.map((c) => <th key={c} className="p-1 font-normal">{c}</th>)}</tr></thead>

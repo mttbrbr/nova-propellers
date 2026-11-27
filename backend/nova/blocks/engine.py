@@ -22,7 +22,7 @@ from nova.physics import rotors
 from nova.physics.corrections import corrections_from
 from nova.physics.vawt import METHODS as VAWT_METHODS
 
-from . import structural
+from . import control, economics, farm, fem, optimization, performance, structural
 from .catalog import BLOCKS
 from .constraints import evaluate_check, normalise, penalty, report
 from .expressions import ExpressionError, evaluate
@@ -518,14 +518,101 @@ def _window_statistics(data, start):
             for i, c in enumerate(data['channels'])}, int(keep.sum())
 
 
+def _openfast_integration(config):
+    from nova.infrastructure import library
+    integrations = [r for r in library.list_records('integration') if r.get('adapter_id') == 'openfast']
+    chosen = config.get('integration_id') or ''
+    integration = next((r for r in integrations if r['id'] == chosen), None) if chosen else (integrations[0] if integrations else None)
+    if integration is None:
+        raise BlockError('No OpenFAST executable is configured: add one in Settings → Integrations')
+    return integration
+
+
+def _throttled_log():
+    report = _PROGRESS.get()
+    last = [0.0]
+
+    def log(text):  # throttled: OpenFAST prints one line per time step
+        if report and time.monotonic() - last[0] > 0.5 and text.strip():
+            last[0] = time.monotonic()
+            report(text.strip().splitlines()[-1][:120])
+    return log
+
+
+def _openfast_linearization(node, args, cancelled):
+    import shutil
+    import uuid
+    from pathlib import Path
+
+    import database
+    from nova.adapters import openfast_lin
+    from nova.adapters.base import AdapterError, execute_adapter
+    from nova.adapters.openfast import copy_openfast_case
+    from nova.adapters.registry import get
+    from nova.application.external import configuration
+    config = node.get('config', {})
+    azimuths = config.get('azimuths', 12)
+    if type(azimuths) is not int or not 4 <= azimuths <= 72:
+        raise BlockError('azimuths must be an integer in 4–72')
+    settle = _number(config.get('settle_time_s', 5.0), 'settle_time_s')
+    if not 0 <= settle <= 600:
+        raise BlockError('settle_time_s must be in 0–600 s')
+    rpm = config.get('rpm')
+    rpm = None if rpm is None else _number(rpm, 'rpm')
+    blades = config.get('blades', 3)
+    if type(blades) is not int or not 3 <= blades <= 10:
+        raise BlockError('blades must be an integer in 3–10 (the multi-blade transformation needs three or more)')
+    integration = _openfast_integration(config)
+    root = database.DB_PATH.parent / 'external-runs' / str(uuid.uuid4())
+    root.mkdir(parents=True)
+    try:
+        edited = root / 'linearization_source'
+        shutil.copytree(Path(args['case']['case_directory']), edited,
+                        ignore=shutil.ignore_patterns('*.out', '*.outb', '*.lin', '*.sum', '*.ech'))
+        rpm, times = openfast_lin.prepare(edited, args['case']['input_file'], azimuths=azimuths, settle_s=settle, rpm=rpm)
+        frozen = copy_openfast_case({**args['case'], 'case_directory': str(edited)}, root / 'source_case')
+        output = execute_adapter(get('openfast'), configuration(integration), frozen, root, cancelled=cancelled, on_log=_throttled_log())
+        found = openfast_lin.modes(openfast_lin.read_directory(Path(output['working_directory']) / 'case', blades), blades)
+    except (AdapterError, openfast_lin.LinearizationError, OSError) as exc:
+        raise BlockError(str(exc)) from exc
+    return linearization_outputs(found, rpm, times, azimuths, settle, args.get('modal'))
+
+
+def linearization_outputs(found, rpm, times, azimuths, settle, modal_input):
+    from nova.adapters import openfast_lin
+    rows = [{'mode': m['id'], 'frequency_hz': m['frequency_hz'], 'damping_ratio': m['damping_ratio'], 'whirl': m['whirl']} for m in found]
+    record = {f'of_{m["id"]}_hz': m['frequency_hz'] for m in found}
+    record['rpm'] = rpm
+    notes = [f'OpenFAST structural linearisation at {rpm:g} rpm: ElastoDyn with aerodynamics, inflow, control and gravity off, '
+             f'{azimuths} azimuths over one revolution from t = {settle:g} s, multi-blade coordinates averaged over azimuth (MBC3). '
+             'Labels come from the largest state amplitude and can be wrong for higher tower modes.']
+    comparison = []
+    if modal_input is not None:
+        campbell = modal_input.get('campbell') or {}
+        if campbell.get('coupling') != 'mbc':
+            notes.append('The connected Campbell diagram is not coupled (set coupling to mbc): no mode-by-mode comparison')
+        else:
+            if not campbell['rpm'][0] <= rpm <= campbell['rpm'][-1]:
+                raise BlockError(f'{rpm:g} rpm is outside the Campbell diagram speed range')
+            curves = [{**c, 'rpm': campbell['rpm']} for c in campbell['curves']]
+            comparison = openfast_lin.compare(found, curves, rpm)
+            if comparison:
+                record['max_difference_pct'] = max(abs(p['difference_pct']) for p in comparison)
+                notes.append('Modes paired with Nova by nearest frequency, preferring the same family and whirl. ElastoDyn uses '
+                             'polynomial assumed modes (Euler–Bernoulli), Nova a 3-D Timoshenko beam: differences grow for '
+                             'higher modes. Damping definitions differ (ElastoDyn applies it per assumed mode).')
+    return {'table': {'kind': 'linearization', 'rows': rows, 'comparison': comparison, 'rpm': rpm, 'times_s': times},
+            'values': record, 'notes': notes}
+
+
 def _openfast_run(node, args, cancelled):
     import uuid
+
     import database
     from nova.adapters.base import AdapterError, execute_adapter
     from nova.adapters.openfast import copy_openfast_case
     from nova.adapters.registry import get
     from nova.application.external import configuration
-    from nova.infrastructure import library
     config = node.get('config', {})
     start = _number(config.get('start_time_s', 0.0), 'start_time_s')
     wanted = config.get('statistics', [])
@@ -534,23 +621,12 @@ def _openfast_run(node, args, cancelled):
     for item in wanted:
         if item.get('stat') not in STATS or not NAME.match(str(item.get('name', ''))) or not item.get('channel'):
             raise BlockError(f'Each statistic needs a channel, a name and a stat in {", ".join(STATS)}')
-    integrations = [r for r in library.list_records('integration') if r.get('adapter_id') == 'openfast']
-    chosen = config.get('integration_id') or ''
-    integration = next((r for r in integrations if r['id'] == chosen), None) if chosen else (integrations[0] if integrations else None)
-    if integration is None:
-        raise BlockError('No OpenFAST executable is configured: add one in Settings → Integrations')
+    integration = _openfast_integration(config)
     root = database.DB_PATH.parent / 'external-runs' / str(uuid.uuid4())
     root.mkdir(parents=True)
     try:
         frozen = copy_openfast_case(args['case'], root / 'source_case')
-        report = _PROGRESS.get()
-        last = [0.0]
-
-        def log(text):  # throttled: OpenFAST prints one line per time step
-            if report and time.monotonic() - last[0] > 0.5 and text.strip():
-                last[0] = time.monotonic()
-                report(text.strip().splitlines()[-1][:120])
-        output = execute_adapter(get('openfast'), configuration(integration), frozen, root, cancelled=cancelled, on_log=log)
+        output = execute_adapter(get('openfast'), configuration(integration), frozen, root, cancelled=cancelled, on_log=_throttled_log())
     except AdapterError as exc:
         raise BlockError(str(exc)) from exc
     stats, samples = _window_statistics(output['data'], start)
@@ -580,16 +656,25 @@ def _structure_block(kind):
 def _openfast_rotor_case(node, args):
     import shutil
     import uuid
+
     import database
-    from nova.adapters.openfast_case import CaseError, DOF_SETTINGS, SETTINGS, write_case
+    from nova.adapters.openfast_case import DOF_SETTINGS, SETTINGS, CaseError, write_case
     config = node.get('config', {})
     settings = {k: config[k] for k in (*SETTINGS, *DOF_SETTINGS) if k in config}
     structure = {k: args.get(k) for k in ('hub', 'nacelle', 'tower', 'blade')}
     parent = database.DB_PATH.parent / 'generated-cases'
     parent.mkdir(parents=True, exist_ok=True)
     scratch = parent / f'.tmp-{uuid.uuid4().hex}'
+    controller = library = None
     try:
-        info = write_case(args['spec'], scratch, settings, structure)
+        if args.get('dynamics'):
+            from nova.adapters import discon
+            try:
+                controller = discon.from_chain(args['dynamics'], float(settings.get('duration_s', 10.0)))
+                library = discon.build(database.DB_PATH.parent / 'discon')
+            except discon.DisconError as exc:
+                raise CaseError(str(exc)) from exc
+        info = write_case(args['spec'], scratch, settings, structure, controller=controller, library=library)
         final = parent / info['case_hash'][:20]
         if final.exists():
             shutil.rmtree(scratch)
@@ -621,13 +706,82 @@ HANDLERS = {
     'point_mass': structural.attachment_handler('point_mass'), 'spring_damper': structural.attachment_handler('spring_damper'),
     'blade_modes': structural.blade_modes, 'rotating_blade_modes': lambda node, args: structural.blade_modes(node, args, rotating=True),
     'tower_modes': structural.tower_modes, 'campbell': structural.campbell,
+    'operating_strategy': performance.operating_strategy,
+    'annual_energy': economics.annual_energy, 'cost_model': economics.cost_model,
+    'blade_layup': fem.blade_layup,
+    'farm_turbine': farm.farm_turbine, 'farm_layout': farm.farm_layout, 'wind_climate': farm.wind_climate,
+    'control_source': control.element_block('source', control.SOURCE_KEYS), 'pid_controller': control.element_block('pid', control.PID_KEYS),
+    'pitch_schedule': control.element_block('lookup', control.LOOKUP_KEYS),
+    'transfer_function': control.element_block('transfer_function', control.TF_KEYS),
+    'state_space': control.element_block('state_space', control.SS_KEYS), 'fmu_model': control.element_block('fmu', control.FMU_KEYS),
+    'torque_law': control.torque_law, 'turbine_dynamics': control.turbine_dynamics,
 }
-LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run}
+LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run, 'openfast_linearization': _openfast_linearization,
+        'performance_map': performance.performance_map, 'cp_flexible': performance.cp_flexible,
+        'design_optimizer': optimization.design_optimizer, 'pareto_optimizer': optimization.pareto_optimizer,
+        'multi_fidelity': optimization.multi_fidelity, 'calculix_blade_modes': fem.calculix_blade_modes,
+        'wind_farm': farm.wind_farm, 'dust_rotor': farm.dust_rotor,
+        'rotor_dynamics': control.rotor_dynamics, 'control_simulation': control.control_simulation}
+SUBGRAPH = {'design_optimizer', 'pareto_optimizer', 'multi_fidelity'}
+
+
+def _schedule(checked, lookup):
+    """Topological order in which the optimisers that re-run their downstream chain wait until every other ready
+    block has run, so the inputs of that chain coming from other branches exist."""
+    deps = {nid: {src for src, _ in checked['inbound'][nid].values()} for nid in lookup}
+    done, order = set(), []
+    while len(order) < len(lookup):
+        ready = sorted(n for n in lookup if n not in done and deps[n] <= done)
+        normal = [n for n in ready if lookup[n]['type'] not in SUBGRAPH]
+        pick = (normal or ready)[0]
+        order.append(pick)
+        done.add(pick)
+    return order
+
+
+def _downstream(nid, checked, lookup, order, outputs, cancelled):
+    """Evaluator of the blocks downstream of an optimiser for candidate outputs of that optimiser."""
+    children = {}
+    for target, ports in checked['inbound'].items():
+        for src, _ in ports.values():
+            children.setdefault(src, set()).add(target)
+    reach, stack = set(), [nid]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            if child not in reach:
+                reach.add(child)
+                stack.append(child)
+    chain = [n for n in order if n in reach]
+    for m in chain:
+        if lookup[m]['type'] in SUBGRAPH:
+            raise BlockError(f'Optimiser {m} is downstream of optimiser {nid}: nested optimisation is not supported')
+
+    def evaluate_chain(own):
+        local = {**outputs, nid: own}
+        record, feasible, violation = {}, True, 0.0
+        for m in chain:
+            node = lookup[m]
+            inbound = checked['inbound'][m]
+            missing = sorted({src for src, _ in inbound.values() if src not in local})
+            if missing:
+                raise BlockError(f'{m} needs {", ".join(missing)}, which did not run before the optimiser')
+            args = {port: local[src][out] for port, (src, out) in inbound.items()}
+            result = LONG[node['type']](node, args, cancelled) if node['type'] in LONG else HANDLERS[node['type']](node, args)
+            local[m] = result
+            values = result.get('values')
+            if isinstance(values, dict):
+                record.update({k: float(v) for k, v in values.items() if isinstance(v, (int, float)) and not isinstance(v, bool)})
+            if node['type'] in ('constraint', 'design_checks') and not result['report']['feasible']:
+                feasible = False
+                violation += penalty(node.get('config', {}).get('checks') or [], args['values'])
+        return record, feasible, violation
+    return evaluate_chain
 
 
 def execute(workflow, *, progress=None, cancelled=None):
     checked = validate(workflow)
     lookup = {node['id']: node for node in workflow['nodes']}
+    checked['order'] = _schedule(checked, lookup)
     outputs, blocks, reports = {}, {}, []
     for index, nid in enumerate(checked['order']):
         if cancelled and cancelled():
@@ -644,7 +798,13 @@ def execute(workflow, *, progress=None, cancelled=None):
             progress({'node': nid, 'progress': index / len(checked['order']), 'message': f'{nid}: running'})
         token = _PROGRESS.set(lambda text: progress({'node': nid, 'progress': index / len(checked['order']), 'message': f'{nid}: {text}'}) if progress else None)
         try:
-            if node['type'] in LONG:
+            if node['type'] in SUBGRAPH:
+                chain = optimization.DOWNSTREAM.set(_downstream(nid, checked, lookup, checked['order'], outputs, cancelled))
+                try:
+                    result = LONG[node['type']](node, args, cancelled)
+                finally:
+                    optimization.DOWNSTREAM.reset(chain)
+            elif node['type'] in LONG:
                 result = LONG[node['type']](node, args, cancelled)
             else:
                 result = HANDLERS[node['type']](node, args)

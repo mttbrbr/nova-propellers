@@ -19,7 +19,7 @@ import copy
 from nova.physics.rotors import DEFAULTS
 
 TYPES = ('record', 'rotor_spec', 'rotor_result', 'table', 'report', 'openfast_case', 'hub', 'nacelle', 'tower', 'blade',
-         'attachment', 'modal')
+         'attachment', 'modal', 'layup', 'farm_turbine', 'farm_layout', 'wind_climate', 'dynamics')
 
 
 def port(name, kind, optional=False, label=None):
@@ -85,6 +85,37 @@ BLOCKS = {
         defaults={'variables': [{'path': 'geometry.design_tsr', 'min': 4.0, 'max': 10.0}],
                   'objective': 'CP', 'sense': 'maximize', 'checks': [], 'method': 'cobyla',
                   'max_evaluations': 80, 'grid_levels': 5}),
+    'design_optimizer': dict(
+        family='general', category='Studies', label='Design optimiser',
+        description='Optimises specification fields for one objective (or a weighted sum of several) over ANY quantity computed downstream '
+                    '(mass, power, thrust, frequencies, cost, LCOE…): every candidate re-runs the blocks after this one. SQP (SLSQP) or '
+                    'COBYLA; hard checks and downstream hard constraints are constraints.',
+        inputs=[port('spec', 'rotor_spec')],
+        outputs=[port('spec', 'rotor_spec'), port('values', 'record'), port('history', 'table')],
+        defaults={'variables': [{'path': 'geometry.design_tsr', 'min': 5.0, 'max': 9.0}],
+                  'objectives': [{'expression': 'CP', 'sense': 'maximize', 'weight': 1.0}], 'checks': [], 'method': 'slsqp',
+                  'max_evaluations': 120, 'evaluate_downstream': True}),
+    'pareto_optimizer': dict(
+        family='general', category='Studies', label='Pareto optimiser (NSGA-II)',
+        description='Two to four objectives over any downstream quantity, genetic NSGA-II with constrained domination. Emits the Pareto front '
+                    'and the knee-point design.',
+        inputs=[port('spec', 'rotor_spec')],
+        outputs=[port('spec', 'rotor_spec'), port('values', 'record'), port('table', 'table')],
+        defaults={'variables': [{'path': 'geometry.radius_m', 'min': 3.0, 'max': 8.0}, {'path': 'geometry.design_tsr', 'min': 5.0, 'max': 9.0}],
+                  'objectives': [{'expression': 'power_w', 'sense': 'maximize'}, {'expression': 'thrust_n', 'sense': 'minimize'}],
+                  'checks': [], 'population': 24, 'generations': 15, 'seed': 1, 'evaluate_downstream': True}),
+    'multi_fidelity': dict(
+        family='general', category='Studies', label='Multi-fidelity optimiser',
+        description='Fidelity levels in sequence: cheap models (overrides such as fewer BEMT stations) far from the optimum, the full model in a '
+                    'shrinking trust region, and the downstream chain (structure, cost, finite elements) only at the end. Each level may use '
+                    'its own objective.',
+        inputs=[port('spec', 'rotor_spec')],
+        outputs=[port('spec', 'rotor_spec'), port('values', 'record'), port('history', 'table')],
+        defaults={'variables': [{'path': 'geometry.design_tsr', 'min': 5.0, 'max': 9.0}],
+                  'objectives': [{'expression': 'CP', 'sense': 'maximize', 'weight': 1.0}], 'checks': [],
+                  'levels': [{'label': 'coarse', 'overrides': {'geometry.stations': 8}, 'evaluations': 40, 'trust_region': 1.0, 'downstream': False},
+                             {'label': 'full BEMT', 'overrides': {}, 'evaluations': 30, 'trust_region': 0.3, 'downstream': False},
+                             {'label': 'full chain', 'overrides': {}, 'evaluations': 15, 'trust_region': 0.1, 'downstream': True}]}),
     'report': dict(
         family='general', category='Outputs', label='Report',
         description='Collect values, tables and constraint reports into the run summary.',
@@ -142,6 +173,83 @@ BLOCKS = {
         description='Cp–λ for turbines, K_T/K_Q/η–J for propellers; reports the optimum.',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'variable': 'auto', 'start': None, 'stop': None, 'points': 21}),
+    'performance_map': dict(
+        family='specific', category='Solvers', label='Performance map',
+        description='Optimum of any rotor output over one or two fields (e.g. CP over tip-speed ratio and pitch, efficiency over J): '
+                    'a grid refined progressively around the best point, then an interpolating response surface whose optimum is '
+                    'evaluated directly. Emits the best specification.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record'), port('spec', 'rotor_spec')],
+        defaults={'variables': [{'path': 'operating.tip_speed_ratio', 'min': 3.0, 'max': 12.0},
+                                {'path': 'geometry.pitch_deg', 'min': -4.0, 'max': 6.0}],
+                  'objective': 'CP', 'sense': 'maximize', 'points': 5, 'levels': 4, 'shrink': 0.4, 'max_evaluations': 120}),
+    'cp_flexible': dict(
+        family='specific', category='Solvers', label='Cp–λ flexible & sheared',
+        description='Cp–λ and C_T of a HAWT in power-law wind shear and with the connected blade structure deformed by its loads: '
+                    'model "aeroelastic" iterates the BEMT on the deformed blade (cone, in-plane radius, elastic twist) with the 3-D beam; '
+                    '"cone_factor" applies cos³β to the rigid loads. Next to the rigid uniform-inflow curve.',
+        inputs=[port('spec', 'rotor_spec'), port('blade', 'blade', True), port('attachments', 'attachment', True)],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'start': 2.0, 'stop': 12.0, 'points': 21, 'shear_exponent': 0.0, 'hub_height_m': None, 'precone_deg': 0.0,
+                  'azimuth_steps': 24, 'model': 'aeroelastic'}),
+    'operating_strategy': dict(
+        family='specific', category='Conditions', label='Operating strategy',
+        description='Rotor speed from a tip-speed ratio and a wind speed (or the optimum λ of a connected Cp–λ table), with rotor-speed '
+                    'limits and rated power; the schedule from cut-in to cut-out. Emits the rotor at that operating point.',
+        inputs=[port('spec', 'rotor_spec'), port('table', 'table', True)],
+        outputs=[port('spec', 'rotor_spec'), port('values', 'record'), port('table', 'table')],
+        defaults={'tip_speed_ratio': None, 'wind_speed_m_s': 8.0, 'rpm_min': 0.0, 'rpm_max': None, 'rated_power_w': None,
+                  'cut_in_m_s': 3.0, 'cut_out_m_s': 25.0, 'points': 23}),
+    'annual_energy': dict(
+        family='specific', category='Economics', label='Annual energy',
+        description='Annual energy production of a power curve (table with wind_speed_m_s and power_w, e.g. the operating-strategy schedule) '
+                    'under a Weibull wind distribution, with availability and losses; capacity factor.',
+        inputs=[port('table', 'table')], outputs=[port('values', 'record')],
+        defaults={'mean_wind_m_s': 7.0, 'weibull_k': 2.0, 'availability': 0.97, 'losses': 0.0}),
+    'cost_model': dict(
+        family='specific', category='Economics', label='Turbine cost (NREL CSM)',
+        description='Component masses and costs of a land-based geared HAWT from the NREL Cost and Scaling Model (2015 mass–cost update, '
+                    'WISDEM coefficients): rotor, drivetrain, nacelle, tower. With aep_kwh connected and site BOS and OpEx per kW, the LCOE.',
+        inputs=[port('spec', 'rotor_spec', True), port('values', 'record', True)],
+        outputs=[port('values', 'record'), port('table', 'table')],
+        defaults={'rotor_diameter_m': None, 'blades': None, 'rating_kw': None, 'hub_height_m': None, 'max_tip_speed_m_s': None,
+                  'drivetrain_efficiency': 0.95, 'turbine_class': 2, 'carbon_spar': False, 'main_bearings': 2, 'crane': False,
+                  'blade_mass_kg': None, 'use_connected_blade_mass': True, 'tower_mass_kg': None, 'bos_per_kw': None,
+                  'opex_per_kw_yr': None, 'fixed_charge_rate': 0.075, 'wake_losses': 0.0}),
+    'farm_turbine': dict(
+        family='specific', category='Wind farm', label='Farm turbine',
+        description='Power and thrust curves of the connected HAWT along its operating-strategy schedule, with the hub height: the turbine '
+                    'type placed in a wind farm.',
+        inputs=[port('spec', 'rotor_spec'), port('table', 'table')],
+        outputs=[port('turbine', 'farm_turbine'), port('table', 'table'), port('values', 'record')],
+        defaults={'name': 'Nova rotor', 'hub_height_m': None}),
+    'farm_layout': dict(
+        family='specific', category='Wind farm', label='Farm layout',
+        description='Turbine positions: a rotated, optionally staggered grid with spacings in rotor diameters, or explicit coordinates '
+                    '(x east, y north, metres).',
+        inputs=[port('turbine', 'farm_turbine', True)], outputs=[port('layout', 'farm_layout'), port('values', 'record')],
+        defaults={'mode': 'grid', 'rows': 2, 'columns': 3, 'spacing_x_d': 7.0, 'spacing_y_d': 5.0, 'stagger': 0.0, 'angle_deg': 0.0,
+                  'diameter_m': None, 'x_m': [], 'y_m': []}),
+    'wind_climate': dict(
+        family='specific', category='Wind farm', label='Wind climate',
+        description='Direction sectors (frequencies) and a Weibull speed distribution binned into a joint probability table; '
+                    'turbulence intensity for the external wake models.',
+        inputs=[], outputs=[port('climate', 'wind_climate'), port('values', 'record')],
+        defaults={'sectors': 12, 'frequencies': None, 'mean_wind_m_s': 8.0, 'weibull_k': 2.0, 'speed_min_m_s': 3.0, 'speed_max_m_s': 25.0,
+                  'speed_step_m_s': 1.0, 'turbulence_intensity': 0.1}),
+    'wind_farm': dict(
+        family='specific', category='Wind farm', label='Wind farm AEP',
+        description='Annual energy of the farm with wakes: native NOJ (Jensen) model, or PyWake through Settings → Integrations. Per-turbine '
+                    'energy and wake efficiency, total wake loss, capacity factor; aep_kwh feeds the cost model.',
+        inputs=[port('turbine', 'farm_turbine'), port('layout', 'farm_layout'), port('climate', 'wind_climate')],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'engine': 'native', 'wake_expansion': 0.1, 'availability': 1.0, 'integration_id': ''}),
+    'dust_rotor': dict(
+        family='specific', category='Solvers', label='DUST rotor (vortex particles)',
+        description='Mid-fidelity check of the connected HAWT with DUST (lifting lines, vortex-particle wake) configured in Settings → '
+                    'Integrations; mean thrust, torque and power over the last revolution next to Nova\'s BEMT.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'integration_id': '', 'revolutions': 4, 'steps_per_revolution': 48, 'span_elements': 24, 'particles': 60000,
+                  'timeout_seconds': 3600.0}),
     'design_checks': dict(
         family='specific', category='Constraints', label='Design checks',
         description='Domain limits: Betz, rating, tip speed/Mach, thrust, Keller, Burrill, cavitation, ripple.',
@@ -181,9 +289,11 @@ BLOCKS = {
         family='specific', category='OpenFAST', label='OpenFAST case from rotor',
         description='Writes an OpenFAST case from the connected horizontal-axis rotor and its operating point. With only the rotor it is rigid '
                     '(Simplified ElastoDyn); connect hub, nacelle, tower and blade structure for a flexible ElastoDyn model at prescribed rotor speed. '
-                    'Airfoil tables are Nova\'s own polars. Also emits Nova\'s BEMT result (and the computed modal frequencies) as a reference.',
+                    'Airfoil tables are Nova\'s own polars. Connect a control chain (kω² torque law, PI pitch, wind source) to free the '
+                    'rotor speed: ServoDyn then runs the same controller compiled as a Nova DISCON library. Also emits Nova\'s BEMT result '
+                    '(and the computed modal frequencies) as a reference.',
         inputs=[port('spec', 'rotor_spec'), port('hub', 'hub', True), port('nacelle', 'nacelle', True), port('tower', 'tower', True),
-                port('blade', 'blade', True)],
+                port('blade', 'blade', True), port('dynamics', 'dynamics', True)],
         outputs=[port('case', 'openfast_case'), port('reference', 'record')],
         defaults={'duration_s': 10.0, 'dt_s': 0.02, 'hub_height_m': None, 'overhang_m': None, 'shaft_tilt_deg': 0.0,
                   'precone_deg': 0.0, 'flap_dof': True, 'edge_dof': True, 'tower_fa_dof': True, 'tower_ss_dof': True,
@@ -195,7 +305,37 @@ BLOCKS = {
         inputs=[port('case', 'openfast_case')], outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'integration_id': '', 'start_time_s': 0.0,
                   'statistics': [{'channel': 'GenPwr', 'stat': 'mean', 'name': 'gen_power_kw', 'unit': 'kW'}]}),
+    'openfast_linearization': dict(
+        family='specific', category='OpenFAST', label='OpenFAST linearisation',
+        description='Structural linearisation of a flexible ElastoDyn case (aerodynamics, control and gravity off, prescribed rotor speed) '
+                    'over one revolution, then multi-blade coordinates (MBC3): fixed-frame frequencies and damping. Connect a coupled '
+                    'Campbell diagram to compare Nova and OpenFAST mode by mode.',
+        inputs=[port('case', 'openfast_case'), port('modal', 'modal', True)],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'integration_id': '', 'rpm': None, 'azimuths': 12, 'settle_time_s': 5.0, 'blades': 3}),
     # ------------------------------------------------------------ structural dynamics (no aerodynamics)
+    'blade_layup': dict(
+        family='specific', category='Structural dynamics', label='Blade layup (2-D sections)',
+        description='Blade structure from the connected rotor (chord, twist, airfoil) and a layup: shell, spar caps and shear webs. Thin-walled '
+                    'section properties (mass, EA, principal EI, multi-cell GJ, GA, inertias, centre-of-mass offset, structural twist) feed the '
+                    'modal, Campbell and flexible-performance blocks; the layup feeds the CalculiX shell model.',
+        inputs=[port('spec', 'rotor_spec')],
+        outputs=[port('blade', 'blade'), port('layup', 'layup'), port('table', 'table'), port('values', 'record')],
+        defaults={'construction': 'thin_wall', 'solid': {'E_pa': 8.0e9, 'G_pa': 3.0e9, 'density_kg_m3': 1360.0},
+                  'airfoil': 'auto', 'stations': 11, 'pitch_axis': 0.25, 'root_cylinder_fraction': 0.0, 'transition_fraction': 0.15,
+                  'root_diameter_m': None, 'tip_mass_kg': 0.0, 'flap_damping_pct': 1.0, 'edge_damping_pct': 1.0,
+                  'shell': {'E_pa': 2.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.004},
+                  'spar_cap': {'E_pa': 4.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1950.0, 'thickness_m': 0.02, 'tip_thickness_m': 0.004,
+                               'centre': 0.3, 'width': 0.2},
+                  'webs': [{'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.2},
+                           {'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.4}]}),
+    'calculix_blade_modes': dict(
+        family='specific', category='Structural dynamics', label='Blade shell modes (CalculiX)',
+        description='3-D shell finite-element model of the blade from the layup (S4 shells, webs, clamped root), natural frequencies with the '
+                    'CalculiX executable configured in Settings → Integrations. Connect the beam modes to pair them by frequency.',
+        inputs=[port('layup', 'layup'), port('modal', 'modal', True)],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'integration_id': '', 'modes': 10, 'span_elements': 30, 'perimeter_points': 48, 'timeout_seconds': 900.0}),
     'point_mass': dict(
         family='specific', category='Structural dynamics', label='Point mass',
         description='Concentrated mass and/or rotary inertia at a position along the blade or tower (0 = clamped end, 1 = free end). '
@@ -234,13 +374,89 @@ BLOCKS = {
     'campbell': dict(
         family='specific', category='Structural dynamics', label='Campbell diagram',
         description='Blade (rotating frame) and tower frequencies against rotor speed with the 1P, BP, 2BP excitation lines (or your '
-                    'harmonics), crossings and the smallest margin at the operating speed. Modes are tracked between speeds by MAC.',
+                    'harmonics), crossings and the smallest margin at the operating speed. Modes are tracked between speeds by MAC. '
+                    'coupling "mbc" couples rotor and tower in multi-blade coordinates (fixed frame: collective, backward and forward '
+                    'whirl); it needs the tower and nacelle blocks and three or more blades.',
         inputs=[port('blade', 'blade'), port('spec', 'rotor_spec'), port('tower', 'tower', True), port('nacelle', 'nacelle', True),
                 port('hub', 'hub', True), port('attachments', 'attachment', True)],
         outputs=[port('table', 'table'), port('values', 'record'), port('modal', 'modal')],
         defaults={'rpm_min': 0.0, 'rpm_max': None, 'points': 31, 'operating_rpm': None, 'flap_modes': 2, 'edge_modes': 1,
                   'torsion_modes': 0, 'tower_modes': 2, 'tower_torsion_modes': 0, 'harmonics': [], 'use_aerodynamic_twist': True,
-                  'top_mass_kg': None, 'top_inertia_kg_m2': 0.0}),
+                  'top_mass_kg': None, 'top_inertia_kg_m2': 0.0, 'coupling': 'none'}),
+    # ------------------------------------------------------------ control and co-simulation
+    'control_source': dict(
+        family='general', category='Control', label='Signal source',
+        description='Writes a named signal: constant, step, ramp, sine or time table (e.g. a wind-speed history). Control blocks chain '
+                    'through their dynamics port; signals connect them by name.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'output': 'wind_speed', 'kind': 'step', 'value': 8.0, 'amplitude': 2.0, 'time': 10.0, 'end_time': None,
+                  'frequency_hz': 0.1, 'phase': 0.0, 'times': [], 'values': []}),
+    'pid_controller': dict(
+        family='general', category='Control', label='PI / PID controller',
+        description='u = offset + g·(kp e + ki ∫e + kd ė) with e = setpoint − measurement (or reversed), output limits with anti-windup, '
+                    'derivative filter and an optional gain-scheduling signal g. Setpoint is a number or a signal name.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': 10.0, 'kp': 1.0, 'ki': 0.1, 'kd': 0.0,
+                  'derivative_filter_s': 0.0, 'min': 0.0, 'max': 30.0, 'gain_signal': None, 'reverse': True, 'offset': 0.0}),
+    'torque_law': dict(
+        family='specific', category='Control', label='Torque law kω²',
+        description='Generator torque on the low-speed shaft T = k ω² from a speed signal, capped at rated torque; k from the connected '
+                    'rotor\'s Cp_max and λ_opt when empty.',
+        inputs=[port('dynamics', 'dynamics', True), port('spec', 'rotor_spec', True)], outputs=[port('dynamics', 'dynamics'), port('values', 'record')],
+        defaults={'input': 'rotor_speed', 'output': 'gen_torque', 'k': None, 'rated_torque_nm': None}),
+    'pitch_schedule': dict(
+        family='general', category='Control', label='Schedule / lookup',
+        description='Piecewise-linear table from one named signal to another: pitch against wind speed, controller gain against pitch '
+                    '(gain scheduling), or any static map.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'input': 'pitch', 'output': 'pitch_gain', 'breakpoints': [0.0, 10.0, 20.0, 30.0], 'values': [1.0, 0.6, 0.4, 0.3]}),
+    'transfer_function': dict(
+        family='general', category='Control', label='Transfer function',
+        description='Continuous SISO transfer function (numerator and denominator coefficients in s, highest power first) between two '
+                    'named signals, discretised with the bilinear transform.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'input': 'u', 'output': 'y', 'numerator': [1.0], 'denominator': [1.0, 1.0]}),
+    'state_space': dict(
+        family='general', category='Control', label='State space',
+        description='Continuous model ẋ = Ax + Bu, y = Cx + Du with named input and output signals, discretised with the bilinear transform.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'inputs': ['u'], 'outputs': ['y'], 'A': [[-1.0]], 'B': [[1.0]], 'C': [[1.0]], 'D': [[0.0]], 'initial_state': None}),
+    'fmu_model': dict(
+        family='general', category='Control', label='FMU (co-simulation)',
+        description='FMI 2.0 co-simulation FMU (e.g. exported from OpenModelica) stepped with the simulation; maps Nova signal names to '
+                    'FMU inputs and outputs and sets parameters. Needs the optional FMPy package.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'path': '', 'inputs': {}, 'outputs': {}, 'parameters': {}}),
+    'rotor_dynamics': dict(
+        family='specific', category='Control', label='Rotor–drivetrain plant',
+        description='One-degree-of-freedom rotor and drivetrain: aerodynamic torque and thrust from a Cp(λ, β), C_T(λ, β) table computed '
+                    'with Nova\'s BEMT, generator torque through the gearbox. Signal names are configurable.',
+        inputs=[port('dynamics', 'dynamics', True), port('spec', 'rotor_spec'), port('blade', 'blade', True), port('hub', 'hub', True)],
+        outputs=[port('dynamics', 'dynamics'), port('values', 'record')],
+        defaults={'inertia_kg_m2': None, 'generator_inertia_kg_m2': 0.0, 'gearbox_ratio': 1.0, 'generator_efficiency': 1.0,
+                  'friction_nms': 0.0, 'initial_rpm': None, 'tsr_grid': None, 'pitch_grid': None, 'substeps': 4, 'wind': 'wind_speed',
+                  'generator_torque': 'gen_torque', 'pitch': 'pitch', 'speed': 'rotor_speed', 'aero_torque': 'aero_torque',
+                  'power': 'power', 'thrust': 'thrust', 'tsr': 'tsr'}),
+    'turbine_dynamics': dict(
+        family='specific', category='Control', label='Turbine dynamics (aeroelastic)',
+        description='Time-domain aeroelastic HAWT from the connected rotor and structure: rotor–tower modes, rotor-speed degree of '
+                    'freedom, BEMT per element with structural velocities and Øye dynamic inflow, shear and collective pitch. Reads the '
+                    'wind, generator-torque and pitch signals; writes rotor speed, power, thrust, tower-top motion, tip deflection and '
+                    'root flap moment.',
+        inputs=[port('dynamics', 'dynamics', True), port('spec', 'rotor_spec'), port('blade', 'blade'), port('tower', 'tower', True),
+                port('nacelle', 'nacelle', True), port('hub', 'hub', True)],
+        outputs=[port('dynamics', 'dynamics')],
+        defaults={'rpm_ref': None, 'initial_rpm': None, 'fixed_rpm': None, 'hub_height_m': None, 'shear_exponent': 0.0, 'dynamic_inflow': True,
+                  'generator_inertia_kg_m2': 0.0, 'gearbox_ratio': 1.0, 'generator_efficiency': 1.0, 'max_step_s': 0.02,
+                  'wind': 'wind_speed', 'generator_torque': 'gen_torque', 'pitch': 'pitch', 'speed': 'rotor_speed', 'power': 'power',
+                  'aero_power': 'aero_power', 'thrust': 'thrust', 'tower_top_fa': 'tower_top_fa', 'tower_top_ss': 'tower_top_ss',
+                  'tip_flap': 'tip_flap', 'root_flap_moment': 'root_flap_moment', 'tsr': 'tsr'}),
+    'control_simulation': dict(
+        family='general', category='Control', label='Control simulation',
+        description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '
+                    'final, mean, minimum, maximum and standard deviation (from statistics_from_s) for constraints and reports.',
+        inputs=[port('dynamics', 'dynamics')], outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'duration_s': 60.0, 'dt_s': 0.01, 'initial': {}, 'record': [], 'statistics_from_s': 0.0}),
 }
 
 
