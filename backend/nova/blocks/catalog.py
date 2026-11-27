@@ -196,14 +196,6 @@ BLOCKS = {
         defaults={'integration_id': '', 'start_time_s': 0.0,
                   'statistics': [{'channel': 'GenPwr', 'stat': 'mean', 'name': 'gen_power_kw', 'unit': 'kW'}]}),
     # ------------------------------------------------------------ structural dynamics (no aerodynamics)
-    'openfast_linearization': dict(
-        family='specific', category='Structural dynamics', label='OpenFAST linearisation',
-        description='Verification: linearises the flexible ElastoDyn model of the connected structure with OpenFAST (aerodynamics, inflow and '
-                    'gravity off) at each rotor speed, applies the multi-blade transform and lists coupled rotor–tower modes beside Nova\'s '
-                    '3-D beam frequencies. rpm empty = 0 and the operating speed.',
-        inputs=[port('spec', 'rotor_spec'), port('hub', 'hub'), port('nacelle', 'nacelle'), port('tower', 'tower'), port('blade', 'blade')],
-        outputs=[port('table', 'table'), port('values', 'record')],
-        defaults={'integration_id': '', 'rpm': [], 'timeout_seconds': 900.0, 'keep_files': False}),
     'point_mass': dict(
         family='specific', category='Structural dynamics', label='Point mass',
         description='Concentrated mass and/or rotary inertia at a position along the blade or tower (0 = clamped end, 1 = free end). '
