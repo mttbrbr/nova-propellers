@@ -7,6 +7,7 @@ import { CampbellChart } from '../ui/ModalCharts.jsx';
 import ModeViewport from '../ui/ModeViewport.jsx';
 import { Button, Disclosure, Notice, SelectField, StatusDot } from '../ui/controls.jsx';
 import ModesView, { entries } from './ModesView.jsx';
+import { CompositeSheet, LayupSide, LayupView, useLayupPreview } from './LayupEditor.jsx';
 
 // Structure workspace: the structural data of the open version (blade; hub, nacelle and tower for wind
 // turbines) and its structural runs on a chosen aerodynamic run. The aerodynamic geometry is read only.
@@ -36,16 +37,19 @@ function Section({ title, summary, tone, children, defaultOpen }) {
 
 const complete = (item) => item && Object.entries(item).every(([k, v]) => ['youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape'].includes(k) || v != null);
 
-function BladeInputs({ blade, materials, onChange }) {
+function BladeInputs({ blade, materials, catalogue, onChange, editor }) {
   const layup = blade.layup;
   const set = (patch) => onChange({ ...blade, layup: { ...layup, ...patch } });
   const solid = layup.construction === 'solid';
+  const composite = layup.construction === 'composite';
+  const construct = (construction) => set(construction === 'composite' && !layup.components?.length && catalogue?.presets?.length
+    ? { construction, ...structuredClone(catalogue.presets[0].composite) } : { construction });
   const materialId = Object.entries(SHELL_MATERIALS).find(([, m]) => m.cap.E_pa === layup.spar_cap?.E_pa)?.[0] || 'glass';
   const solidId = Object.entries(materials || {}).find(([, m]) => m.E_pa === layup.solid?.E_pa)?.[0] || '';
   return <>
-    <SelectField label="Construction" value={layup.construction} onChange={(construction) => set({ construction })}
-      options={[['thin_wall', 'Thin-walled shell'], ['solid', 'Solid section']]} />
-    {solid ? <>
+    <SelectField label="Construction" value={layup.construction} onChange={construct}
+      options={[['thin_wall', 'Thin-walled shell'], ['composite', 'Composite layup'], ['solid', 'Solid section']]} />
+    {composite ? editor : solid ? <>
       <SelectField label="Material" value={solidId} onChange={(id) => set({ solid: { E_pa: materials[id].E_pa, G_pa: materials[id].G_pa, density_kg_m3: materials[id].density_kg_m3 } })}
         options={[['', 'Custom'], ...Object.entries(materials || {}).map(([id, m]) => [id, m.label])]} />
       <NumberInput label="Young's modulus" unit="GPa" scale={1e9} value={layup.solid?.E_pa} onChange={(v) => set({ solid: { ...layup.solid, E_pa: v } })} />
@@ -72,7 +76,8 @@ function BladeInputs({ blade, materials, onChange }) {
 
 function bladeSummary(blade, run) {
   const mass = run?.result?.metrics?.blade_mass_kg;
-  const kind = blade.layup?.construction === 'solid' ? 'solid' : 'shell + caps';
+  const kind = blade.layup?.construction === 'solid' ? 'solid' : blade.layup?.construction === 'composite'
+    ? `composite · ${blade.layup.components?.length || 0} components` : 'shell + caps';
   return mass ? `${kind} · ${formatValue(mass, 3)} kg` : kind;
 }
 
@@ -141,6 +146,14 @@ export default function StructureWorkspace({ context }) {
   const [tab, setTab] = useState('campbell');
   const [modes, setModes] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [layer, setLayer] = useState(null);
+  const [station, setStation] = useState(0.3);
+  const [point, setPoint] = useState({ chord: 0.3, surface: 'upper' });
+  const [history, setHistory] = useState([]);
+  const layup = config?.blade?.mode !== 'stations' ? config?.blade?.layup : null;
+  const composite = layup?.construction === 'composite';
+  const preview = useLayupPreview(simulation?.id, composite ? layup : null, station, point);
+  useEffect(() => { if (composite) setTab((t) => (t === 'campbell' && !runs.length ? 'layup' : t)); }, [composite, runs.length]);
   const dirty = record && config && JSON.stringify(record.config) !== JSON.stringify(config);
 
   const load = useCallback(async () => {
@@ -183,7 +196,9 @@ export default function StructureWorkspace({ context }) {
   const opIndex = campbell ? campbell.rpm.reduce((b, r, i) => Math.abs(r - (result.campbell.operating_rpm ?? r)) < Math.abs(campbell.rpm[b] - (result.campbell.operating_rpm ?? r)) ? i : b, 0) : 0;
   const metrics = result?.metrics || {};
   const margin = metrics.min_margin_pct;
-  const tabs = [['campbell', 'Campbell'], ['sections', 'Sections'], ['deflection', wind ? 'Deflection & Cp' : 'Deflection'], ['modes', 'Blade modes']];
+  const setLayup = (next) => { setHistory((h) => [...h.slice(-49), layup]); set('blade', { ...config.blade, layup: next }); };
+  const undo = () => { const previous = history.at(-1); if (!previous) return; setHistory((h) => h.slice(0, -1)); set('blade', { ...config.blade, layup: previous }); };
+  const tabs = [...(composite ? [['layup', 'Layup']] : []), ['campbell', 'Campbell'], ['sections', 'Sections'], ['deflection', wind ? 'Deflection & Cp' : 'Deflection'], ['modes', 'Blade modes']];
   return <div className="relative flex min-h-0 flex-1 flex-col">
     <header className="flex flex-wrap items-center gap-3 border-b border-nv-line px-4 py-2.5">
       <h2 className="m-0 text-[15px] font-semibold text-nv-ink">Structure</h2>
@@ -195,10 +210,13 @@ export default function StructureWorkspace({ context }) {
       </span>
     </header>
     {error && <div className="px-4 pt-3"><Notice tone="err" role="alert">{error}</Notice></div>}
-    <div className="grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_auto]">
+    <div className={`grid min-h-0 flex-1 ${composite ? 'grid-cols-[380px_minmax(0,1fr)_auto]' : 'grid-cols-[300px_minmax(0,1fr)_auto]'}`}>
       <aside aria-label="Structure sheet" className="flex min-h-0 flex-col overflow-y-auto border-r border-nv-line px-4 py-2">
         <Section title="Blade" summary={bladeSummary(config.blade, run)} tone="ok" defaultOpen>
-          <BladeInputs blade={config.blade} materials={record.materials || {}} onChange={(blade) => set('blade', blade)} />
+          <BladeInputs blade={config.blade} materials={record.materials || {}} catalogue={record.composite_catalogue}
+            onChange={(blade) => { setHistory((h) => [...h.slice(-49), config.blade.layup]); set('blade', blade); }}
+            editor={composite && <CompositeSheet layup={layup} catalogue={record.composite_catalogue} selected={layer} onSelect={setLayer}
+              onChange={setLayup} onUndo={undo} canUndo={history.length > 0} />} />
         </Section>
         {wind && <Section title="Hub & nacelle" tone={complete(config.hub) && complete(config.nacelle) ? 'ok' : 'warn'}
           summary={complete(config.hub) && complete(config.nacelle) ? `${formatValue(config.hub.mass_kg, 3)} + ${formatValue(config.nacelle.mass_kg, 3)} kg` : 'to fill in'}>
@@ -231,7 +249,9 @@ export default function StructureWorkspace({ context }) {
           {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             className={`h-8 rounded-md border px-3 text-[12.5px] ${tab === id ? 'border-nv-accent bg-nv-accent/15 text-nv-ink' : 'border-nv-edge bg-nv-chrome text-nv-reference hover:bg-nv-hover'}`}>{label}</button>)}
         </div>
-        {!result ? <p className="m-0 text-[13px] text-nv-muted">Fill in the structure and press Run structure.</p>
+        {tab === 'layup' && composite ? <LayupView layup={layup} preview={preview.preview} loading={preview.loading} error={preview.error} station={station} onStation={setStation}
+          selected={layer} onSelect={setLayer} onPoint={(p) => p && setPoint(p)} onChange={setLayup} />
+          : !result ? <p className="m-0 text-[13px] text-nv-muted">Fill in the structure and press Run structure.</p>
           : tab === 'campbell' ? <CampbellChart campbell={campbell} operating={result.campbell.operating_rpm} selected={current?.id} onSelect={setSelected} height={520} />
             : tab === 'sections' ? <Sections rows={result.sections} />
               : tab === 'deflection' ? <Deflection result={result} />
@@ -239,8 +259,8 @@ export default function StructureWorkspace({ context }) {
         {result?.notes?.length > 0 && <details className="text-xs text-nv-muted"><summary className="cursor-pointer text-nv-reference">Model notes</summary>
           <div className="mt-2 flex flex-col gap-1.5">{result.notes.map((n) => <p key={n} className="m-0">{n}</p>)}</div></details>}
       </main>
-      <section aria-label="3-D structure" className="flex min-h-0 flex-col gap-3 border-l border-nv-line p-4" style={{ width: 'min(36vw, calc(100vh - 200px))' }}>
-        <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-nv-line">
+      <section aria-label="3-D structure" className="flex min-h-0 flex-col gap-3 overflow-y-auto border-l border-nv-line p-4" style={{ width: 'min(36vw, calc(100vh - 200px))' }}>
+        <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl border border-nv-line">
           {result ? <ModeViewport layout={result.layout || result.campbell.layout} mode={current?.shape(opIndex)} amplitude={0.5} label={`${current?.label || ''} at the operating speed`} />
             : <div className="grid h-full place-items-center text-xs text-nv-muted">No structural run yet</div>}
         </div>
@@ -254,6 +274,7 @@ export default function StructureWorkspace({ context }) {
             <dt className="text-xs text-nv-muted">Smallest margin from the excitations{wind && metrics.cp_loss_pct != null ? ` · Cp loss from deformation ${formatValue(metrics.cp_loss_pct, 3)} %` : ''}</dt>
             <dd className={`m-0 font-mono text-[16px] ${margin != null && margin < 10 ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{margin != null ? `${formatValue(margin, 3)} %` : '—'}</dd></div>
         </dl>
+        {composite && <LayupSide preview={preview.preview} layup={layup} metrics={metrics} />}
         {pseudo && <Button onClick={() => setModes('campbell')}><Activity size={14} aria-hidden="true" className="text-nv-accent" />Open mode view</Button>}
       </section>
     </div>

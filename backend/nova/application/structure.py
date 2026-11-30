@@ -177,7 +177,11 @@ def run(spec, config, aero_run):
         for key in ('reserve_factor', 'strain_reserve_factor', 'ply_reserve_factor', 'buckling_reserve_factor'):
             if key in strength['values']:
                 metrics[key] = strength['values'][key]
-        metrics['governing_check'] = next((n for n in strength['notes'] if n.startswith('Lowest')), None)
+        reserves = {key: strength['values'].get(f'{key}_reserve_factor') for key in ('strain', 'ply', 'buckling')}
+        governing = min((k for k, v in reserves.items() if v is not None), key=lambda k: reserves[k])
+        marker = {'ply': 'first-ply', 'buckling': 'buckling'}.get(governing)
+        metrics['governing_check'] = next((n for n in strength['notes'] if marker and n.startswith('Lowest') and marker in n),
+                                          'Governed by the outer-fibre strain against the characteristic limits')
     results['layout'] = results['campbell'].get('layout')
     results['metrics'] = {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in metrics.items()}
     return results
