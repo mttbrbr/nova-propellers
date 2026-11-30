@@ -110,7 +110,7 @@ class TurbineModel(unittest.TestCase):
         self.assertLess(np.max(np.abs(s['rotor_speed'] - RATED)), 0.05 * RATED)
         self.assertAlmostEqual(s['wind_estimate'][-1], 16.0, delta=0.6)
         loops = {r['loop'] for r in controller['table']['rows']}
-        self.assertEqual(loops, {'controller', 'observer', 'gains'})
+        self.assertEqual(loops, {'open', 'controller', 'observer', 'gains'})
 
 
     def test_rate_weighted_lqr_respects_a_rate_limited_pitch_drive(self):
@@ -136,6 +136,56 @@ class TurbineModel(unittest.TestCase):
         late = t > 20.0
         self.assertLess(np.std(s['rotor_speed'][late]), 1e-3 * RATED)
         self.assertAlmostEqual(s['rotor_speed'][-1], RATED, delta=2e-3 * RATED)
+
+
+class SimpleTuning(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spec = rotors.merged({'kind': 'hawt'})
+        cls.model = control_blocks.turbine_linear_model(
+            {'config': {'wind_speeds': [13.0, 16.0], 'rated_power_w': 20000.0, 'rated_rpm': RATED_RPM, 'inertia_kg_m2': 300.0,
+                        'controls': ['pitch'], 'include_tower': False, **GRIDS}}, {'spec': cls.spec})['model']
+
+    def _chain(self):
+        op = self.model['points'][0]['operating_point']
+        plant = control_blocks.rotor_dynamics({'config': {'inertia_kg_m2': 300.0, 'initial_rpm': RATED_RPM, **GRIDS}}, {'spec': self.spec})
+        pid = {'element': 'pid', 'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': RATED, 'kp': 2.0, 'ki': 0.5, 'min': 0.0,
+               'max': 30.0, 'reverse': True, 'offset': op['pitch']}
+        return [{'element': 'source', 'output': 'wind_speed', 'kind': 'constant', 'value': 13.0},
+                {'element': 'source', 'output': 'gen_torque', 'kind': 'constant', 'value': op['gen_torque']}, pid, *plant['dynamics']]
+
+    def _design(self, tuning):
+        config = {'tuning_mode': 'goal', 'feedback': 'full_state', 'goal': {'tuning': tuning, 'speed_error_rpm': 0.5, 'pitch_excursion_deg': 2.0},
+                  'schedule_signal': 'wind_speed', 'estimate_wind': False, 'estimate_signals': {}, 'limits': {'pitch_command': [0.0, 30.0]},
+                  'preview': {'enabled': True, 'wind_speed_m_s': 13.0, 'duration_s': 20.0, 'dt_s': 0.01, 'gust_start_s': 3.0}}
+        return control_blocks.lqr_controller({'config': config}, {'model': self.model, 'dynamics': self._chain()})
+
+    def test_one_knob_and_the_gust_preview(self):
+        smooth, tight = self._design(0.2), self._design(0.9)
+        self.assertEqual(smooth['table']['tuning_mode'], 'goal')
+        speed = lambda out: out['table']['weights']['state_weights']['rotor_speed']['max']
+        self.assertAlmostEqual(speed(smooth) / speed(tight), 10 ** 1.4, delta=1e-9)
+        a, b = smooth['values'], tight['values']
+        self.assertLess(b['preview_speed_error_pct'], a['preview_speed_error_pct'])  # tighter regulation
+        self.assertGreater(b['preview_peak_pitch_rate_deg_s'], a['preview_peak_pitch_rate_deg_s'])  # at the cost of pitch activity
+        preview = tight['table']['preview']
+        self.assertEqual(preview['plant'], 'rigid rotor')
+        self.assertIsNotNone(preview['baseline'])  # the PID it replaces
+        self.assertIn('baseline_speed_error_pct', b)
+        self.assertGreater(max(preview['signals']['wind']), 13.5)  # the gust
+        self.assertLessEqual(len(preview['time']), 700)
+        # the controller element itself is unchanged by the preview
+        self.assertEqual(tight['dynamics'][-1]['element'], 'state_feedback')
+        self.assertEqual(len(tight['dynamics']), len(self._chain()))  # the PID is replaced by the LQR
+        self.assertNotIn('pid', [e['element'] for e in tight['dynamics']])
+
+    def test_explicit_weights_switch_to_weights_mode(self):
+        config = {'feedback': 'full_state', 'state_weights': {'rotor_speed': {'max': 0.1}}, 'input_weights': {'pitch_command': {'max': 2.0}},
+                  'schedule_signal': 'wind_speed',
+                  'estimate_wind': False, 'estimate_signals': {}, 'preview': {'enabled': False}}
+        out = control_blocks.lqr_controller({'config': config}, {'model': self.model})
+        self.assertEqual(out['table']['tuning_mode'], 'weights')
+        self.assertEqual(out['table']['weights']['state_weights'], {'rotor_speed': {'max': 0.1}})
 
 
 class Measurement(unittest.TestCase):

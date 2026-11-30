@@ -222,7 +222,12 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
   dynamic stall; induction faded out for a parked or idling rotor; parked / idling load cases (controllers replaced by
   fixed pitch and no torque, EWM turbulence, yaw error); statistical extrapolation of extremes to a 50-year return
   level (DLC 1.1: peaks between mean up-crossings, Weibull tail, Weibull-weighted long-term distribution).
-- Still open: UI for the composite layup editor and the new control blocks (mockups first); gravity and the wake of a
+- *Interface*: composite layup editor in Structure (parametric components and plies, presets, section and taper
+  views, ply stack, mass by material, strength reserves); controller view of the LQR block (one-knob tuning, poles,
+  gain schedule, gust preview on the plant against the replaced controller); load-case view (design figures, time
+  series, fatigue by wind speed, extremes); templates for the blade design loop, LQR on the aeroelastic turbine and
+  the design load cases.
+- Still open: gravity and the wake of a
   downwind rotor's tower in the time domain; shear stresses (torsion, transverse shear) in the blade strength check.
 - Note: the OpenFAST structural linearisation listed in Phase 1 is the `openfast_lin` block; a second implementation
   (`openfast_linear`, commit da18335) was reverted in f9152b3.

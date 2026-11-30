@@ -516,7 +516,10 @@ BLOCKS = {
         description='Linear-quadratic regulator on the connected linear model (or your A, B, C, D): weights on states and inputs (numbers '
                     'or Bryson maxima {"max": value}), optional weights on the input rates (actuator speed, e.g. pitch rate) and rate limits, optional integral action on outputs, full-state feedback or a Kalman observer on '
                     'the measured outputs (LQG, optional wind-speed estimate). With several model points the gains are scheduled on a '
-                    'signal. Emits the controller as a control element, the gains and the closed-loop poles.',
+                    'signal. Simple tuning (tuning_mode goal): one knob from smooth to tight and the allowed speed error, pitch excursion and torque '
+                    'deviation give the weights. When the chain holds the plant, the response to an IEC gust is previewed against the '
+                    'controllers it replaces. Upstream controllers commanding the same signals (e.g. a PI pitch loop) are replaced in the chain. '
+                    'Emits the controller as a control element, the gains, the closed-loop poles and the preview.',
         inputs=[port('dynamics', 'dynamics', True), port('model', 'linear_model', True)],
         outputs=[port('dynamics', 'dynamics'), port('table', 'table'), port('values', 'record')],
         defaults={'feedback': 'kalman', 'state_weights': {'rotor_speed': {'max': 0.05}},
@@ -528,7 +531,11 @@ BLOCKS = {
                   'input_rate_weights': None, 'rate_limits': {'pitch_command': 8.0},
                   'limits': {'pitch_command': [0.0, 90.0], 'torque_command': [0.0, None]}, 'schedule_signal': 'wind_estimate',
                   'A': None, 'B': None, 'C': None, 'D': None, 'Bw': None, 'x0': None, 'u0': None, 'y0': None,
-                  'states': None, 'inputs': None, 'outputs': None}),
+                  'states': None, 'inputs': None, 'outputs': None, 'tuning_mode': 'goal',
+                  'goal': {'tuning': 0.5, 'speed_error_rpm': 0.5, 'pitch_excursion_deg': 2.0, 'torque_deviation_pct': 10.0,
+                           'pitch_rate_deg_s': 8.0, 'tower_damping': 'medium'},
+                  'preview': {'enabled': True, 'wind_speed_m_s': None, 'duration_s': 30.0, 'dt_s': 0.02, 'gust_start_s': 5.0},
+                  'replace_upstream': True}),
     'abl_wind': dict(
         family='specific', category='Control', label='ABL wind field',
         description='Atmospheric boundary-layer inflow for dynamic simulations: mean profile (power law, logarithmic or Monin–Obukhov '
@@ -564,7 +571,7 @@ BLOCKS = {
                   'weibull': {'mean_speed_m_s': 8.5, 'shape': 2.0, 'scale_m_s': None}, 'fatigue': {'root_flap_moment': 10.0},
                   'extremes': ['root_flap_moment', 'tower_top_fa', 'tip_flap'], 'power_signal': 'power', 'equivalent_frequency_hz': 1.0,
                   'duration_s': 120.0, 'dt_s': 0.02, 'transient_s': 20.0, 'initial': {}, 'initial_schedule': {}, 'initial_rpm_schedule': None,
-                  'max_simulations': 60, 'return_period_years': 50.0}),
+                  'max_simulations': 60, 'return_period_years': 50.0, 'store_histories': True, 'history_points': 800}),
     'control_simulation': dict(
         family='general', category='Control', label='Control simulation',
         description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '

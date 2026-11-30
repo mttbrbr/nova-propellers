@@ -115,6 +115,15 @@ aerodynamic damping $-T_V\dot x$ is in the model), and the pitch and torque actu
 The *LQR / LQG controller* computes, at every point, $u = -Kx - K_i z$ from the continuous Riccati
 equation with Bryson weights (maximum deviations), optional integral action $z$ on chosen outputs, and
 optional input-rate weights (the input becomes a state, so the design knows the actuator rate limits).
+**Simple tuning** (`tuning_mode: goal`, the default for new blocks): the weights follow from a design goal,
+the allowed rotor-speed error $\Delta\Omega$, pitch excursion, torque deviation (as a share of the largest
+operating torque), pitch rate and a tower-damping level, as Bryson maxima; one knob $t \in [0, 1]$ scales
+the speed, integral and tower maxima by $10^{1-2t}$ (smooth to tight). Explicit weights in the block
+settings switch to `tuning_mode: weights`. Upstream controllers commanding the same signals are removed
+from the chain (the LQR replaces them) and kept as the baseline of the **gust preview**: when the chain
+holds the plant, the block simulates the response to an IEC extreme operating gust at a design point above
+rated, with the LQR and with the replaced controllers, and reports speed error, peak pitch rate and
+tower-top motion.
 With `observer` the states come from a steady-state Kalman filter on the measured outputs, optionally
 with the wind speed as a random-walk state (wind estimator). Gains are interpolated between points
 (gain scheduling) on a scheduling signal; the observer keeps an absolute estimate so the scheduling does

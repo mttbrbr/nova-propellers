@@ -251,8 +251,14 @@ class Extrapolation(unittest.TestCase):
         level = values['thrust_extrapolated_50y']
         self.assertGreater(level, max(r['thrust_max'] for r in rows))
         self.assertAlmostEqual(values['thrust_design_max'], 1.25 * level)
+        self.assertIn('return level × 1.25', out['table']['design_sources']['thrust'])
         self.assertNotIn('thrust_design_min', values)
         self.assertTrue(all('thrust_peak_threshold' in r for r in rows))
+        histories = out['table']['histories']
+        self.assertEqual(len(histories), len(rows))
+        for h, r in zip(histories, rows):  # the reduced series keeps the extremes
+            self.assertAlmostEqual(max(h['signals']['thrust']), r['thrust_max'])
+            self.assertLessEqual(len(h['time']), 800)
 
 
 if __name__ == '__main__':

@@ -30,12 +30,40 @@ ring on the render together.
 | Workspace | Contents |
 |---|---|
 | Library | Projects (search, filters, compare, export), airfoils and polars, physical models with maturity and warnings |
-| Structure | Structure of the open version: blade (layup or solid section), and for wind turbines hub, nacelle and tower; structural run on a chosen aerodynamic run: modes, Campbell diagram, deflection, aeroelastic Cp–λ, mode view |
+| Structure | Structure of the open version: blade (thin-walled layup, composite layup or solid section), and for wind turbines hub, nacelle and tower; structural run on a chosen aerodynamic run: modes, Campbell diagram, deflection, aeroelastic Cp–λ, strength reserves, mode view |
 | Comparisons | Runs from any project overlaid, with a table against a baseline |
 | Studies | Solver comparison, design comparison, parameter sweep |
-| Workflow | Project graph or block workflows with constraints |
+| Workflow | Project graph or block workflows with constraints; full-screen views of the mode, controller (LQR) and load-case blocks |
 | Integrations | External programs (PyWake, OpenFAST) and result import |
 :::
+
+### Composite layup editor
+
+In Structure, choose *Composite layup* as the construction. The sheet lists the **components** of the
+laminate from the outer surface inwards (gelcoat, skins, spar cap, root build-up, LE/TE reinforcements,
+foam and balsa sandwich panels, inner skin, bond lines): each row shows its plies, chordwise and spanwise
+extent, and the **− / +** stepper changes its ply count. Click a row to edit its plies (material,
+thickness, count, angle), surface, position and span, to move it in the stack, duplicate or remove it.
+**+ Component** adds a ready-made part, **+ Web** a shear web, *Materials* holds the library and your
+own materials; a **preset** (glass with two webs, carbon caps, three webs, single web) replaces the
+whole layup and **Undo** steps back.
+
+The *Layup* tab draws the section at the station chosen with the slider (thickness to scale or
+magnified, as noted): click a wall to select its component and see its ply stack on the right. The
+chart below gives the thickness of every component along the span; for the selected one, drag the
+handles or type the taper points. Mass by material updates as you edit; the strength reserves (strain,
+Tsai–Wu first-ply failure, panel buckling) come with **Run structure**.
+
+### Controller and load-case views
+
+After a workflow run, the *Controller* button on an LQR block opens its view: one knob from smooth to
+tight and the allowed speed error, pitch excursion, pitch rate and torque deviation set the weights;
+the poles (open and closed loop), the gain schedule, the design points and the response to an IEC gust
+on the connected plant (against the controller the LQR replaces) follow. **Design gains** re-runs the
+workflow. The *Loads* button on a Design load cases block opens the design figures (lifetime DEL,
+50-year extreme, design maxima, dynamic AEP), the time series of every simulation, the share of the
+fatigue damage by wind speed and the design extremes; its values connect to constraints and optimisers.
+Templates: *Blade design loop*, *LQR pitch control on the aeroelastic turbine*, *Design load cases*.
 
 ### Keyboard
 

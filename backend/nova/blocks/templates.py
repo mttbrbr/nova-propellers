@@ -386,6 +386,96 @@ TEMPLATES['openfast_closed_loop']['edges'] += [
 ]
 
 
+_AOC_PARTS = ('rotor', 'operating', 'hub', 'nacelle', 'tower', 'blade')
+_AOC_EDGES = lambda target: [_edge(k, k, target, k) for k in ('blade', 'tower', 'nacelle', 'hub')]  # noqa: E731
+
+TEMPLATES['blade_design_loop'] = {
+    'name': 'Blade design loop: composite layup, strength and modes, minimum mass',
+    'description': 'Composite layup (spar caps, LE/TE reinforcements, sandwich panels, webs), static strength (strain, Tsai–Wu first-ply '
+                   'failure, panel buckling, tip deflection) and blade modes; the optimiser thins the spar cap and the trailing-edge core '
+                   'for minimum mass under the reserve-factor and frequency limits.',
+    'nodes': [
+        _ROTOR(), _OPERATING(),
+        _node('optimizer', 'design_optimizer', {
+            'variables': [{'path': 'block:layup:components.2.plies.0.thickness_m', 'min': 0.0003, 'max': 0.0015, 'initial': 0.001},
+                          {'path': 'block:layup:components.7.plies.0.thickness_m', 'min': 0.005, 'max': 0.025, 'initial': 0.015}],
+            'objectives': [{'expression': 'blade_mass_kg', 'sense': 'minimize'}],
+            'checks': [{'quantity': 'reserve_factor', 'operator': '>=', 'value': 1.5, 'severity': 'hard', 'label': 'Strength reserve'},
+                       {'quantity': 'blade_flap1_hz', 'operator': '>=', 'value': 8.0, 'severity': 'hard', 'label': 'First flap frequency', 'unit': 'Hz'}],
+            'method': 'cobyla', 'max_evaluations': 30, 'evaluate_downstream': True}, 560, 0),
+        _node('layup', 'blade_layup', {'construction': 'composite', 'stations': 9}, 840, 0),
+        _node('strength', 'blade_strength', {}, 1120, -120),
+        _node('modes', 'blade_modes', {'flap_modes': 2, 'edge_modes': 1, 'torsion_modes': 0}, 1120, 120),
+        _node('report', 'report', {'title': 'Blade design'}, 1400, 0),
+    ],
+    'edges': [_edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'optimizer', 'spec'),
+              _edge('optimizer', 'spec', 'layup', 'spec'), _edge('optimizer', 'spec', 'strength', 'spec'),
+              _edge('layup', 'blade', 'strength', 'blade'), _edge('layup', 'layup', 'strength', 'layup'),
+              _edge('optimizer', 'spec', 'modes', 'spec'), _edge('layup', 'blade', 'modes', 'blade'),
+              _edge('strength', 'values', 'report', 'a'), _edge('strength', 'table', 'report', 'b')],
+}
+
+TEMPLATES['lqr_aeroelastic'] = {
+    'name': 'LQR pitch control on the aeroelastic turbine (AOC 15/50 example structure)',
+    'description': 'Linear models above rated with the tower mode, LQR tuned with one knob, previewed on an IEC gust against the PI '
+                   'pitch loop it replaces, then a closed-loop aeroelastic simulation through rated.',
+    'nodes': [
+        *(copy.deepcopy(_FLEX[k]) for k in _AOC_PARTS),
+        _node('wind', 'control_source', {'output': 'wind_speed', 'kind': 'ramp', 'value': 11.0, 'amplitude': 6.0, 'time': 5.0,
+                                         'end_time': 25.0}, 560, -200),
+        _node('law', 'torque_law', {'rated_torque_nm': 7000.0}, 840, -200),
+        _node('pitch', 'pid_controller', {'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': 6.8, 'kp': 8.0, 'ki': 3.0,
+                                          'min': 0.0, 'max': 30.0, 'reverse': True}, 1120, -200),
+        _node('plant', 'turbine_dynamics', {'initial_rpm': 64.0}, 1400, -200),
+        _node('linear', 'turbine_linear_model', {'wind_speeds': [12.0, 14.0, 17.0, 20.0], 'rated_power_w': 47600.0, 'rated_rpm': 64.9,
+                                                 'controls': ['pitch'], 'pitch_actuator': {'kind': 'ideal'}}, 1120, 80),
+        _node('lqr', 'lqr_controller', {'feedback': 'full_state', 'estimate_wind': False, 'estimate_signals': {}, 'schedule_signal': 'wind_speed',
+                                        'measured_outputs': ['rotor_speed'], 'limits': {'pitch_command': [0.0, 30.0]}}, 1680, -60),
+        _node('simulation', 'control_simulation', {'duration_s': 30.0, 'dt_s': 0.04, 'initial': {'pitch': 4.0, 'gen_torque': 7000.0},
+                                                   'record': ['wind_speed', 'rotor_speed', 'pitch', 'power', 'thrust', 'tower_top_fa',
+                                                              'root_flap_moment'], 'statistics_from_s': 25.0}, 1960, -60),
+    ],
+    'edges': [_edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'law', 'spec'), _edge('operating', 'spec', 'plant', 'spec'),
+              *_AOC_EDGES('plant'), _edge('operating', 'spec', 'linear', 'spec'), *_AOC_EDGES('linear'),
+              _edge('wind', 'dynamics', 'law', 'dynamics'), _edge('law', 'dynamics', 'pitch', 'dynamics'),
+              _edge('pitch', 'dynamics', 'plant', 'dynamics'), _edge('plant', 'dynamics', 'lqr', 'dynamics'),
+              _edge('linear', 'model', 'lqr', 'model'), _edge('lqr', 'dynamics', 'simulation', 'dynamics')],
+}
+
+TEMPLATES['design_load_cases'] = {
+    'name': 'Design load cases on the aeroelastic turbine (AOC 15/50 example structure)',
+    'description': 'Turbulent ABL inflow; fatigue (DLC 1.2), extreme turbulence (1.3), extrapolated extremes (1.1) and parked storm '
+                   '(6.1) on the closed-loop aeroelastic turbine; lifetime DEL, design extremes and dynamic AEP feed a constraint, '
+                   'and from there an optimiser. Short simulations to keep it quick: lengthen them for design use.',
+    'nodes': [
+        *(copy.deepcopy(_FLEX[k]) for k in _AOC_PARTS),
+        _node('wind', 'abl_wind', {'grid_points': 5, 'duration_s': 80.0, 'dt_s': 0.1}, 560, -200),
+        _node('law', 'torque_law', {'rated_torque_nm': 7000.0}, 840, -200),
+        _node('pitch', 'pid_controller', {'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': 6.8, 'kp': 8.0, 'ki': 3.0,
+                                          'min': 0.0, 'max': 30.0, 'reverse': True}, 1120, -200),
+        _node('plant', 'turbine_dynamics', {'initial_rpm': 60.0, 'max_step_s': 0.04}, 1400, -200),
+        _node('loads', 'load_cases', {
+            'cases': [{'name': 'DLC 1.2 fatigue', 'kind': 'fatigue', 'wind_speeds': [8.0, 12.0, 16.0], 'seeds': 1, 'turbulence': 'NTM'},
+                      {'name': 'DLC 1.3 extreme turbulence', 'kind': 'ultimate', 'wind_speeds': [14.0], 'turbulence': 'ETM', 'safety_factor': 1.35},
+                      {'name': 'DLC 1.1 extrapolation', 'kind': 'extrapolation', 'wind_speeds': [10.0, 14.0], 'seeds': 1, 'turbulence': 'NTM'},
+                      {'name': 'DLC 6.1 parked', 'kind': 'ultimate', 'operation': 'parked', 'wind_speeds': [36.0], 'turbulence': 'EWM',
+                       'yaw_misalignment_deg': 8.0, 'safety_factor': 1.35}],
+            'weibull': {'mean_speed_m_s': 7.0, 'shape': 2.0, 'scale_m_s': None}, 'fatigue': {'root_flap_moment': 10.0},
+            'extremes': ['root_flap_moment', 'tip_flap', 'tower_top_fa', 'thrust'], 'duration_s': 60.0, 'dt_s': 0.04, 'transient_s': 10.0,
+            'initial': {'pitch': 0.0, 'gen_torque': 0.0}, 'initial_rpm_schedule': [[8.0, 50.0], [12.0, 64.0], [16.0, 64.9]]}, 1680, -200),
+        _node('limits', 'constraint', {'checks': [
+            {'quantity': 'tip_flap_design_max', 'operator': '<=', 'value': 0.75, 'severity': 'soft', 'label': 'Tip deflection, design', 'unit': 'm'}],
+            'on_violation': 'report'}, 1960, -200),
+        _node('report', 'report', {'title': 'Design loads'}, 2240, -200),
+    ],
+    'edges': [_edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'wind', 'spec'), _edge('tower', 'tower', 'wind', 'tower'),
+              _edge('nacelle', 'nacelle', 'wind', 'nacelle'), _edge('operating', 'spec', 'law', 'spec'), _edge('operating', 'spec', 'plant', 'spec'),
+              *_AOC_EDGES('plant'), _edge('wind', 'dynamics', 'law', 'dynamics'), _edge('law', 'dynamics', 'pitch', 'dynamics'),
+              _edge('pitch', 'dynamics', 'plant', 'dynamics'), _edge('plant', 'dynamics', 'loads', 'dynamics'),
+              _edge('loads', 'values', 'limits', 'values'), _edge('loads', 'table', 'report', 'b'), _edge('limits', 'report', 'report', 'c')],
+}
+
+
 def templates():
     return [{'id': key, 'name': t['name'], 'description': t['description']} for key, t in TEMPLATES.items()]
 

@@ -387,7 +387,8 @@ def lqr_controller(node, args):
     gain-scheduled on the wind-speed signal when there are several points."""
     from nova.physics import control_design as cd
     from .catalog import BLOCKS
-    config = {**BLOCKS['lqr_controller']['defaults'], **node.get('config', {})}
+    own = node.get('config', {})
+    config = {**BLOCKS['lqr_controller']['defaults'], **own}
     linear = args.get('model')
     if linear is None:
         A = config.get('A')
@@ -401,6 +402,11 @@ def lqr_controller(node, args):
                               'x0': config.get('x0') or [0.0] * n, 'u0': config.get('u0') or [0.0] * len(config.get('inputs') or ['u']),
                               'y0': config.get('y0') or [0.0] * len(config.get('C') or [])}]}
     states, inputs, outputs = linear['states'], linear['inputs'], linear['outputs']
+    mode = own.get('tuning_mode') or ('weights' if any(k in own for k in WEIGHT_KEYS) else 'goal')
+    if mode not in ('goal', 'weights'):
+        raise ControlBlockError('tuning_mode must be goal or weights')
+    if mode == 'goal':
+        config.update(_goal_weights(config.get('goal') or {}, linear, states, inputs))
     feedback = config.get('feedback', 'full_state')
     if feedback not in ('full_state', 'kalman'):
         raise ControlBlockError('feedback must be full_state or kalman')
@@ -443,6 +449,8 @@ def lqr_controller(node, args):
             entry['K'] = K.tolist()
             entry['x0'] = model['x0'].tolist()
         points.append(entry)
+        for p in cd.poles_table(np.linalg.eigvals(np.asarray(model['A'], float))):
+            rows.append({'design_point': float(point['value']), 'loop': 'open', **p})
         for p in cd.poles_table(design['poles']):
             rows.append({'design_point': float(point['value']), 'loop': 'controller', **p})
             worst = min(worst, p['damping_ratio'])
@@ -472,11 +480,131 @@ def lqr_controller(node, args):
                  + (f'; {len(points)} design points scheduled on {element["schedule_signal"]}' if len(points) > 1 else ''))
     if feedback == 'kalman' and config.get('estimate_wind'):
         notes.append('The observer estimates the wind speed as a random-walk state (wind-speed estimator)')
-    out = _chain(args, element)
-    out['table'] = {'kind': 'lqr_design', 'rows': rows}
+    upstream = list(args.get('dynamics') or [])
+    commands = {i['signal'] for i in element['inputs']}
+    replaced = [e for e in upstream if e.get('element') not in PLANTS and _writes(e) & commands] if config.get('replace_upstream', True) else []
+    out = _chain({'dynamics': [e for e in upstream if e not in replaced]}, element)
+    if replaced:
+        notes.append(f'Replaces {len(replaced)} upstream controller element{"s" if len(replaced) > 1 else ""} commanding '
+                     f'{", ".join(sorted(commands))} (kept as the baseline of the gust preview)')
+    out['table'] = {'kind': 'lqr_design', 'rows': rows, 'tuning_mode': mode,
+                    'weights': {k: config.get(k) for k in WEIGHT_KEYS},
+                    'operating_points': [p.get('operating_point') for p in linear['points'] if p.get('operating_point')]}
     out['values'] = {'closed_loop_min_damping': float(worst), 'design_points': len(points)}
+    if mode == 'goal':
+        notes.append(f'Weights from the design goal (tuning {float((config.get("goal") or {}).get("tuning", 0.5)):g} between smooth and tight): '
+                     'Bryson maxima of the speed error, its integral, the pitch excursion and the torque deviation')
+    preview = config.get('preview') or {}
+    if preview.get('enabled', True) and linear['points'][0].get('operating_point'):
+        try:
+            result = _gust_preview(args.get('dynamics') or [], element, linear, preview, command_signals, estimates)
+        except (control.ControlError, KeyError, TypeError, ValueError) as exc:
+            result = None
+            notes.append(f'Gust preview not run: {exc}')
+        if isinstance(result, str):
+            notes.append(result)
+        elif result:
+            out['table']['preview'] = result
+            out['values'].update({f'preview_{k}': v for k, v in result['metrics'].items()})
+            if result.get('baseline'):
+                out['values'].update({f'baseline_{k}': v for k, v in result['baseline']['metrics'].items()})
+            notes.append(f'Gust preview: IEC EOG at {result["wind_speed_m_s"]:g} m/s on the connected plant ({result["plant"]})'
+                         + ('; baseline = the controllers of the chain that the LQR replaces' if result.get('baseline') else ''))
     out['notes'] = notes
     return out
+
+
+WEIGHT_KEYS = ('state_weights', 'input_weights', 'integral_weights', 'input_rate_weights')
+TOWER_DAMPING = {'off': None, 'low': 0.2, 'medium': 0.08, 'high': 0.03}
+
+
+def _goal_weights(goal, linear, states, inputs):
+    """Bryson weights from what a designer knows: allowed speed error, pitch excursion and torque deviation, scaled by one
+    tuning knob (0 smooth … 1 tight: the state maxima shrink tenfold from 0.5 to 1 and grow tenfold from 0.5 to 0)."""
+    tuning = min(max(float(goal.get('tuning', 0.5)), 0.0), 1.0)
+    factor = 10 ** (1 - 2 * tuning)
+    speed = float(goal.get('speed_error_rpm', 0.5)) * math.pi / 30 * factor
+    if speed <= 0:
+        raise ControlBlockError('goal.speed_error_rpm must be positive')
+    out = {'state_weights': {'rotor_speed': {'max': speed}}, 'integral_weights': {'rotor_speed': {'max': 0.4 * speed}}, 'input_weights': {},
+           'input_rate_weights': None}
+    tower = TOWER_DAMPING.get(goal.get('tower_damping', 'medium'))
+    if tower and 'tower_fa_velocity' in states:
+        out['state_weights']['tower_fa_velocity'] = {'max': tower * factor}
+    if 'pitch_command' in inputs:
+        out['input_weights']['pitch_command'] = {'max': float(goal.get('pitch_excursion_deg', 2.0))}
+    if 'torque_command' in inputs:
+        index = inputs.index('torque_command')
+        rated = max(abs(float(p['u0'][index])) for p in linear['points']) or 1.0
+        out['input_weights']['torque_command'] = {'max': float(goal.get('torque_deviation_pct', 10.0)) / 100 * rated}
+    if goal.get('pitch_rate_deg_s') and 'pitch_command' in inputs:
+        out['input_rate_weights'] = {'pitch_command': {'max': float(goal['pitch_rate_deg_s'])}}
+        out['rate_limits'] = {'pitch_command': float(goal['pitch_rate_deg_s'])}
+    return out
+
+
+def _decimate(t, signals, points=600):
+    step = max(1, len(t) // points)
+    return [float(v) for v in t[::step]], {k: [float(v) for v in x[::step]] for k, x in signals.items()}
+
+
+def _gust_preview(chain, controller, linear, preview, command_signals, estimates):
+    """Response of the chain's plant to an IEC extreme operating gust with the controller in place of the chain's own
+    controllers, and with those controllers (baseline) when there are any."""
+    from nova.physics import wind_field
+    plants = [e for e in chain if e.get('element') in PLANTS]
+    if not plants:
+        return None
+    plant = plants[-1]
+    names = {k: plant.get(k, default) for k, default in (('wind', 'wind_speed'), ('pitch', 'pitch'), ('generator_torque', 'gen_torque'),
+                                                          ('speed', 'rotor_speed'))}
+    commands = {s['signal'] for s in controller['inputs']}
+    if not commands <= {names['pitch'], names['generator_torque']}:
+        return ('Gust preview not run: the controller commands go through blocks after it (actuators); connect the preview by '
+                'naming the commands after the plant inputs')
+    ops = [p['operating_point'] for p in linear['points']]
+    V = preview.get('wind_speed_m_s')
+    if V is None:
+        above = [op for op in ops if op['pitch'] > 1.0]
+        op = above[0] if above else ops[-1]
+    else:
+        op = min(ops, key=lambda o: abs(o['wind_speed'] - float(V)))
+    V = float(op['wind_speed'] if preview.get('wind_speed_m_s') is None else preview['wind_speed_m_s'])
+    _, rotor, _ = rotors.build(rotors.merged(plant['spec'])) if plant.get('spec') else (None, None, None)
+    diameter = 2 * float(rotor.tip_radius_m) if rotor is not None else 2 * float(preview.get('rotor_radius_m', 20.0))
+    hub = float(plant.get('hub_height_m') or (plant.get('tower') or {}).get('height_m') or diameter)
+    duration, dt, start = float(preview.get('duration_s', 30.0)), float(preview.get('dt_s', 0.02)), float(preview.get('gust_start_s', 5.0))
+    times = np.arange(0.0, duration + dt, max(dt, 0.05))
+    gust = [V + wind_field.eog(float(t), V, start_s=start, rotor_diameter_m=diameter, hub_height_m=hub) for t in times]
+    wind = {'element': 'source', 'output': names['wind'], 'kind': 'table', 'times': times.tolist(), 'values': gust}
+    replaced = [e for e in chain if e.get('element') not in PLANTS and _writes(e) & commands]
+    keep = lambda e: e.get('element') not in ('wind_field', 'lidar') and not (e.get('element') == 'source' and e.get('output') == names['wind'])
+
+    def run(elements):
+        elements = copy.deepcopy(elements)
+        for e in elements:
+            if e.get('element') == 'aeroelastic_turbine':
+                e['initial_rpm'] = op['rotor_speed'] * 30 / math.pi
+                e.pop('fixed_rpm', None)
+            elif e.get('element') == 'rotor_plant':
+                e['initial_speed_rad_s'] = op['rotor_speed']
+        initial = {names['pitch']: op['pitch'], names['generator_torque']: op['gen_torque'], **{sig: V for sig in estimates.values()}}
+        t, signals = control.simulate([wind] + elements, duration=duration, dt=dt, initial=initial)
+        speed = np.asarray(signals[names['speed']])
+        pitch = np.asarray(signals.get(names['pitch'], np.zeros_like(speed)))
+        metrics = {'speed_error_pct': float(np.max(np.abs(speed - op['rotor_speed'])) / op['rotor_speed'] * 100),
+                   'peak_pitch_rate_deg_s': float(np.max(np.abs(np.diff(pitch))) / dt) if len(pitch) > 1 else 0.0}
+        if 'tower_top_fa' in signals:
+            metrics['tower_top_fa_max_m'] = float(np.max(np.abs(signals['tower_top_fa'])))
+        shown = {k: signals[n] for k, n in (('wind', names['wind']), ('rotor_speed', names['speed']), ('pitch', names['pitch']),
+                                            ('gen_torque', names['generator_torque']), ('tower_top_fa', 'tower_top_fa')) if n in signals}
+        tt, shown = _decimate(t, shown)
+        return {'time': tt, 'signals': shown, 'metrics': metrics}
+
+    result = run([e for e in chain if keep(e) and e not in replaced] + [controller])
+    baseline = run([e for e in chain if keep(e)]) if replaced else None
+    return {'wind_speed_m_s': V, 'operating_point': op, 'plant': 'aeroelastic' if plant['element'] == 'aeroelastic_turbine' else 'rigid rotor',
+            **result, 'baseline': baseline}
 
 
 # ------------------------------------------------------------------ atmospheric inflow
@@ -584,6 +712,7 @@ def load_cases(node, args, cancelled=None):
     if total > int(config['max_simulations']):
         raise ControlBlockError(f'{total} simulations exceed max_simulations ({config["max_simulations"]})')
     rows, life_terms, extremes, energy, extrapolated = [], {k: 0.0 for k in fatigue_signals}, {}, 0.0, {}
+    histories, sources = [], {}
     hours = 365.25 * 24
     done = 0
     for case in cases:
@@ -602,7 +731,7 @@ def load_cases(node, args, cancelled=None):
         width = float(case.get('bin_width_m_s', speeds[1] - speeds[0] if len(speeds) > 1 else 2.0))
         probabilities = _weibull_probability([v - width / 2 for v in speeds] + [speeds[-1] + width / 2], weibull.get('mean_speed_m_s'),
                                              float(weibull.get('shape', 2.0)), weibull.get('scale_m_s')) if kind != 'ultimate' else [0.0] * len(speeds)
-        histories = {signal: {V: [] for V in speeds} for signal in extreme_signals} if kind == 'extrapolation' else None
+        extrapolating = {signal: {V: [] for V in speeds} for signal in extreme_signals} if kind == 'extrapolation' else None
         for V, probability in zip(speeds, probabilities):
             for seed in range(seeds):
                 if cancelled and cancelled():
@@ -650,21 +779,28 @@ def load_cases(node, args, cancelled=None):
                         raise ControlBlockError(f'Extreme signal {signal} is not produced by the chain')
                     part = signals[signal][keep]
                     row[f'{signal}_max'], row[f'{signal}_min'] = float(part.max()), float(part.min())
-                    if histories is not None:
-                        histories[signal][V].append(part)
+                    if extrapolating is not None:
+                        extrapolating[signal][V].append(part)
                         continue
                     low, high = extremes.get(signal, (math.inf, -math.inf))
+                    if gamma * float(part.max()) > high:
+                        sources[signal] = f'{name} at {V:g} m/s, seed {seed + 1}: maximum × {gamma:g}'
                     extremes[signal] = (min(low, gamma * float(part.min())), max(high, gamma * float(part.max())))
                 if kind == 'fatigue' and power_signal in signals and operation == 'power_production':
                     mean_power = float(signals[power_signal][keep].mean())
                     row['power_mean_w'] = mean_power
                     energy += probability / seeds * mean_power * hours
                 rows.append(row)
+                if config.get('store_histories', True):
+                    shown = [k for k in dict.fromkeys(['wind_speed', 'rotor_speed', 'pitch', 'power', *extreme_signals, *fatigue_signals])
+                             if k in signals]
+                    histories.append({'case': name, 'kind': kind, 'wind_speed_m_s': V, 'seed': seed + 1,
+                                      **_envelope(times[keep], {k: signals[k][keep] for k in shown}, int(config.get('history_points', 800)))})
                 done += 1
                 _progress_note(f'{done}/{total} simulations')
-        if histories is not None:
+        if extrapolating is not None:
             years = float(config['return_period_years'])
-            for signal, by_speed in histories.items():
+            for signal, by_speed in extrapolating.items():
                 try:
                     models = [ex.fit(by_speed[V]) for V in speeds]
                     level = ex.return_level(models, probabilities, span, years)
@@ -672,6 +808,8 @@ def load_cases(node, args, cancelled=None):
                     raise ControlBlockError(f'{name}, {signal}: {exc}') from exc
                 extrapolated[f'{signal}_extrapolated_{years:g}y'] = level
                 low, high = extremes.get(signal, (math.inf, -math.inf))
+                if gamma * level > high:
+                    sources[signal] = f'{name}: {years:g}-year return level × {gamma:g}'
                 extremes[signal] = (low, max(high, gamma * level))
                 for V, model in zip(speeds, models):
                     for row in rows:
@@ -698,7 +836,27 @@ def load_cases(node, args, cancelled=None):
         notes.append(f'Parked / idling cases ({", ".join(standing)}): pitch and generator-torque commands replaced by constants '
                      '(blades at pitch_deg, default 90°, no torque); the rotor is held (parked) or free (idling); the BEMT induction '
                      'fades out below a tip-speed ratio of 1.5')
-    return {'table': {'kind': 'load_cases', 'rows': rows}, 'values': values, 'notes': notes}
+    table = {'kind': 'load_cases', 'rows': rows, 'histories': histories, 'design_sources': sources, 'fatigue': fatigue_signals, 'extremes': extreme_signals,
+             'weibull': weibull, 'duration_s': duration, 'transient_s': transient}
+    return {'table': table, 'values': values, 'notes': notes}
+
+
+def _envelope(t, signals, points):
+    """Time series reduced to at most `points` samples, keeping the minimum and the maximum of every signal in every bucket
+    so the plotted peaks stay those of the simulation."""
+    n = len(t)
+    if n <= points:
+        return {'time': [float(v) for v in t], 'signals': {k: [float(v) for v in x] for k, x in signals.items()}}
+    buckets = np.array_split(np.arange(n), max(points // (2 * len(signals) + 1), 1))
+    index = []
+    for b in buckets:
+        chosen = {int(b[0])}
+        for x in signals.values():
+            part = np.asarray(x)[b]
+            chosen.update((int(b[np.argmin(part)]), int(b[np.argmax(part)])))
+        index.extend(sorted(chosen))
+    index = np.array(sorted(set(index)))
+    return {'time': [float(v) for v in np.asarray(t)[index]], 'signals': {k: [float(v) for v in np.asarray(x)[index]] for k, x in signals.items()}}
 
 
 OPERATIONS = ('power_production', 'parked', 'idling')

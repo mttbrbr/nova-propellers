@@ -7,6 +7,17 @@ import LineChart from '../ui/LineChart.jsx';
 import { LinearizationComparison, ModalView } from '../ui/ModalCharts.jsx';
 import WindFarmLayout from '../components/WindFarmLayout.jsx';
 import ModesView, { modalOf } from './ModesView.jsx';
+import ControllerView from './ControllerView.jsx';
+import LoadsView from './LoadsView.jsx';
+
+// Which full-screen view a block result opens: modes, the controller design or the load cases.
+const focusOf = (blockResult) => {
+  if (blockResult?.status !== 'succeeded') return null;
+  if (modalOf(blockResult)) return 'modes';
+  const kind = blockResult.outputs?.table?.kind;
+  return kind === 'lqr_design' ? 'controller' : kind === 'load_cases' ? 'loads' : null;
+};
+const FOCUS_LABEL = { modes: ['Modes', 'Open mode view'], controller: ['Controller', 'Open controller view'], loads: ['Loads', 'Open load view'] };
 import { Button, Disclosure, IconButton, KeyValue, MenuItem, Notice, Popover, StatusDot } from '../ui/controls.jsx';
 import { formatValue, niceTicks } from '../lib/blade.js';
 
@@ -71,8 +82,8 @@ function BlockNode({ data }) {
     <div className="flex items-center gap-2 border-b border-nv-line px-3 py-2">
       {data.status && <StatusDot tone={statusTone[data.status] || 'muted'} />}
       <span className="truncate text-[13px] font-medium">{data.id}</span>
-      {data.hasModes && <ModesButton onClick={(e) => { e.stopPropagation(); data.openModes(data.id); }} label={`Open the mode view of ${data.id}`} className="nodrag ml-auto h-6 px-2" />}
-      <span className={`${data.hasModes ? '' : 'ml-auto '}rounded px-1.5 py-px text-[10.5px] uppercase tracking-wide ${spec.family === 'general' ? 'bg-nv-active text-nv-reference' : 'bg-nv-accent/15 text-nv-accent'}`}>{spec.family === 'general' ? 'gen' : 'spec'}</span>
+      {data.focus && <ModesButton onClick={(e) => { e.stopPropagation(); data.openModes(data.id); }} label={`${FOCUS_LABEL[data.focus][1]} of ${data.id}`} className="nodrag ml-auto h-6 px-2">{FOCUS_LABEL[data.focus][0]}</ModesButton>}
+      <span className={`${data.focus ? '' : 'ml-auto '}rounded px-1.5 py-px text-[10.5px] uppercase tracking-wide ${spec.family === 'general' ? 'bg-nv-active text-nv-reference' : 'bg-nv-accent/15 text-nv-accent'}`}>{spec.family === 'general' ? 'gen' : 'spec'}</span>
     </div>
     <div className="px-3 pb-1 pt-1.5 text-[11.5px] text-nv-muted">{spec.label}</div>
     <div className="relative" style={{ height: rows * 22 + 6 }}>
@@ -300,7 +311,7 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
   }, [flow]);
 
   const display = nodes.map((n) => ({ ...n, data: { ...n.data, status: result?.blocks?.[n.id]?.status, selected: n.id === selected,
-    hasModes: Boolean(modalOf(result?.blocks?.[n.id])), openModes: setModesFor } }));
+    focus: focusOf(result?.blocks?.[n.id]), openModes: setModesFor } }));
   const chosen = nodes.find((n) => n.id === selected);
   const tone = !result ? null : result.status === 'succeeded' ? (result.feasible === false ? 'warn' : 'ok') : result.status === 'failed' ? 'err' : 'warn';
 
@@ -361,7 +372,12 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
     {palette && catalog && <BlockSearch palette={palette} blocks={catalog.blocks} onChange={setPalette} onPick={(type) => addBlock(type, palette.flow)} onClose={() => setPalette(null)} bounds={canvas.current?.getBoundingClientRect()} />}
 
     {panel === 'results' && result && <div role="region" aria-label="Run summary" className="absolute bottom-16 right-3.5 z-20 max-h-[70%] w-[380px] overflow-y-auto rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-4 shadow-2xl shadow-black/60"><RunSummary result={result} onOpenModes={setModesFor} /></div>}
-    {modesFor && result && <ModesView result={result} blockId={modesFor} onBlock={setModesFor} onClose={() => setModesFor(null)} />}
+    {modesFor && result && focusOf(result.blocks[modesFor]) === 'modes' && <ModesView result={result} blockId={modesFor} onBlock={setModesFor} onClose={() => setModesFor(null)} />}
+    {modesFor && result && focusOf(result.blocks[modesFor]) === 'controller' && <ControllerView result={result} blockId={modesFor}
+      config={nodes.find((n) => n.id === modesFor)?.data.config || {}} onConfig={(config) => setNodes((list) => list.map((n) => n.id === modesFor ? { ...n, data: { ...n.data, config } } : n))}
+      onRun={run} running={Boolean(progress)} onClose={() => setModesFor(null)} />}
+    {modesFor && result && focusOf(result.blocks[modesFor]) === 'loads' && <LoadsView result={result} blockId={modesFor} onRun={run} running={Boolean(progress)} onClose={() => setModesFor(null)} />}
+    {modesFor && progress && <div role="status" className="absolute inset-0 z-40 grid place-items-center bg-nv-canvas/80 text-[13px] text-nv-reference">{progress.message || 'Running…'}</div>}
     {panel === 'keys' && <div role="dialog" aria-label="Keyboard shortcuts" className="absolute left-1/2 top-1/2 z-30 w-[min(560px,90%)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-5 shadow-2xl shadow-black/60">
       <div className="mb-3 flex items-center"><h2 className="m-0 text-[15px] font-semibold">Shortcuts</h2><button type="button" aria-label="Close" className="ml-auto text-nv-muted hover:text-nv-ink" onClick={() => setPanel(null)}><X size={16} /></button></div>
       <div className="grid grid-cols-1 gap-x-9 sm:grid-cols-2">{shortcuts.map(([label, combo]) => <div key={label} className="flex items-center justify-between border-b border-nv-line py-1.5 text-[12.5px] text-nv-reference">
@@ -410,8 +426,8 @@ function RunSummary({ result, onOpenModes }) {
     <h2 className="m-0 text-[15px] font-semibold">Run summary</h2>
     <div className="flex flex-col gap-1">{result.order.map((id) => <div key={id} className="flex items-center gap-2 text-[13px]">
       <StatusDot tone={statusTone[result.blocks[id].status]} /><span className="w-40 truncate">{id}</span><span className="text-nv-muted">{result.blocks[id].status}</span>
-      {modalOf(result.blocks[id]) && onOpenModes && <ModesButton onClick={() => onOpenModes(id)} label={`Open the mode view of ${id}`} className="ml-auto h-7" />}
-      {result.blocks[id].seconds != null && <span className={`${modalOf(result.blocks[id]) && onOpenModes ? '' : 'ml-auto '}whitespace-nowrap font-mono text-xs text-nv-muted`}>{result.blocks[id].seconds.toFixed(2)} s</span>}</div>)}</div>
+      {focusOf(result.blocks[id]) && onOpenModes && <ModesButton onClick={() => onOpenModes(id)} label={`${FOCUS_LABEL[focusOf(result.blocks[id])][1]} of ${id}`} className="ml-auto h-7">{FOCUS_LABEL[focusOf(result.blocks[id])][0]}</ModesButton>}
+      {result.blocks[id].seconds != null && <span className={`${focusOf(result.blocks[id]) && onOpenModes ? '' : 'ml-auto '}whitespace-nowrap font-mono text-xs text-nv-muted`}>{result.blocks[id].seconds.toFixed(2)} s</span>}</div>)}</div>
     {result.reports.map((report) => <ConstraintTable key={report.block} report={report} title={`Constraints · ${report.block}`} />)}
   </div>;
 }
@@ -571,7 +587,7 @@ function BindingsEditor({ value, onChange }) {
 function BlockResult({ result, onOpenModes }) {
   return <section aria-label="Block result" className="flex flex-col gap-3 border-t border-nv-line pt-4">
     <h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold"><StatusDot tone={statusTone[result.status]} />Result · {result.status}
-      {modalOf(result) && onOpenModes && <ModesButton onClick={onOpenModes} label="Open the mode view" className="ml-auto">Open mode view</ModesButton>}</h3>
+      {focusOf(result) && onOpenModes && <ModesButton onClick={onOpenModes} label={FOCUS_LABEL[focusOf(result)][1]} className="ml-auto">{FOCUS_LABEL[focusOf(result)][1]}</ModesButton>}</h3>
     {result.error && <Notice tone={result.status === 'blocked' ? 'info' : 'err'}>{result.error}</Notice>}
     {result.outputs && Object.entries(result.outputs).map(([port, value]) => <PortValue key={port} port={port} value={value} />)}
   </section>;

@@ -55,11 +55,24 @@ class ConstraintTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     def test_every_template_validates_and_runs(self):
         for item in templates.templates():
-            if item['id'] in ('openfast_limits', 'openfast_rigid_vs_bemt', 'openfast_flexible_example', 'openfast_closed_loop'):  # needs a user-chosen case folder and a configured executable
+            # OpenFAST templates need a user-chosen case folder and a configured executable; the load-case template runs
+            # seven aeroelastic simulations (minutes), its blocks are covered by test_loads_strength
+            if item['id'] in ('openfast_limits', 'openfast_rigid_vs_bemt', 'openfast_flexible_example', 'openfast_closed_loop', 'design_load_cases'):
                 self.assertTrue(engine.validate(templates.template(item['id']))['valid'])
                 continue
             result = engine.execute(templates.template(item['id']))
             self.assertEqual(result['status'], 'succeeded', (item['id'], {k: v.get('error') for k, v in result['blocks'].items()}))
+            if item['id'] == 'lqr_aeroelastic':  # the LQR regulates the aeroelastic turbine and beats the PI it replaces in the gust
+                values = result['blocks']['lqr']['outputs']['values']
+                self.assertLess(values['preview_speed_error_pct'], values['baseline_speed_error_pct'])
+                self.assertLessEqual(values['preview_peak_pitch_rate_deg_s'], 8.0 + 1e-9)
+                sim = result['blocks']['simulation']['outputs']['values']
+                self.assertAlmostEqual(sim['rotor_speed_mean'], 6.8, delta=0.05)
+                self.assertLess(sim['rotor_speed_std'], 0.02)
+            if item['id'] == 'blade_design_loop':
+                best = result['blocks']['optimizer']['outputs']['values']
+                self.assertEqual(best['feasible'], 1.0)
+                self.assertGreaterEqual(best['reserve_factor'], 1.5 - 1e-3)
 
     def test_structural_errors(self):
         rotor = {'id': 'r', 'type': 'rotor_hawt', 'config': {}}
