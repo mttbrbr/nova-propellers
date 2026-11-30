@@ -337,6 +337,16 @@ BLOCKS = {
                   'webs': [{'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.2},
                            {'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.4}],
                   **default_composite()}),
+    'blade_strength': dict(
+        family='specific', category='Structural dynamics', label='Blade strength & deflection',
+        description='Static design check of the blade: factored operating loads (BEMT at the connected operating point, weight, '
+                    'centrifugal tension) and parked extreme-wind loads; spanwise flap and edge moments, outer-fibre strains against '
+                    'the characteristic limits with γ_m (reserve factor), tip deflection and tower clearance. For constraints such as '
+                    'strain_reserve_factor ≥ 1 and tower_clearance_m ≥ 0.',
+        inputs=[port('spec', 'rotor_spec'), port('blade', 'blade'), port('layup', 'layup')],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'cases': ['operating', 'parked'], 'gamma_f': 1.35, 'gamma_m': 2.2, 'strain_limit_tension': 0.0157,
+                  'strain_limit_compression': 0.011, 'extreme_wind_m_s': 50.0, 'parked_drag_coefficient': 1.5, 'unloaded_clearance_m': None}),
     'calculix_blade_modes': dict(
         family='specific', category='Structural dynamics', label='Blade shell modes (CalculiX)',
         description='3-D shell finite-element model of the blade from the layup (S4 shells, webs, clamped root), natural frequencies with the '
@@ -537,9 +547,14 @@ BLOCKS = {
     'control_simulation': dict(
         family='general', category='Control', label='Control simulation',
         description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '
-                    'final, mean, minimum, maximum and standard deviation (from statistics_from_s) for constraints and reports.',
+                    'final, mean, minimum, maximum and standard deviation (from statistics_from_s) for constraints and reports. '
+                    'fatigue {signal: Wöhler exponent} adds rainflow damage-equivalent loads <signal>_del; with sn_curves '
+                    '{signal: {reference_range, reference_cycles}} also Miner damage and the lifetime damage (occurrence = share of '
+                    'the lifetime this case represents).',
         inputs=[port('dynamics', 'dynamics')], outputs=[port('table', 'table'), port('values', 'record')],
-        defaults={'duration_s': 60.0, 'dt_s': 0.01, 'initial': {}, 'record': [], 'statistics_from_s': 0.0}),
+        defaults={'duration_s': 60.0, 'dt_s': 0.01, 'initial': {}, 'record': [], 'statistics_from_s': 0.0,
+                  'fatigue': {}, 'equivalent_frequency_hz': 1.0, 'sn_curves': {}, 'lifetime_years': 20.0, 'occurrence': 1.0,
+                  'availability': 1.0}),
 }
 
 

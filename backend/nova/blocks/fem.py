@@ -110,7 +110,8 @@ def blade_layup(node, args):
                      'flap_shear_stiffness_n': p['GA_flap_n'], 'torsional_inertia_kg_m': p['torsional_inertia_kg_m'],
                      'flap_inertia_kg_m': p['flap_inertia_kg_m'], 'edge_inertia_kg_m': p['edge_inertia_kg_m'], 'cm_offset_m': p['cm_offset_m'],
                      'elastic_axis_offset_m': p['elastic_centre_m'][0] - 0.25 * c})
-        layup_stations.append({'fraction': float(x), 'chord_m': c, 'twist_deg': aero, 'blend': blend})
+        layup_stations.append({'fraction': float(x), 'chord_m': c, 'twist_deg': aero, 'blend': blend,
+                               'elastic_centre_m': list(p['elastic_centre_m'])})
     damping = {k: config.get(k, 1.0) for k in ('flap_damping_pct', 'edge_damping_pct')}
     try:
         blade = st.blade_record({'stations': rows, 'tip_mass_kg': float(config.get('tip_mass_kg', 0.0)), **damping})
@@ -189,3 +190,71 @@ def modes_outputs(found, mesh, modal_input=None):
             row['difference_pct'] = (nearest['frequency_hz'] - row['frequency_hz']) / row['frequency_hz'] * 100
         notes.append('Each shell mode is paired with the nearest-frequency beam mode of the connected modal output (no shape matching)')
     return {'table': {'kind': 'shell_modes', 'rows': rows, 'mesh': mesh}, 'values': record, 'notes': notes}
+
+
+def blade_strength(node, args):
+    """Static strength and stiffness of the blade under factored operating and parked extreme loads."""
+    from nova.physics import strength
+    from .catalog import BLOCKS
+    config = {**BLOCKS['blade_strength']['defaults'], **node.get('config', {})}
+    spec = rotors.merged(args['spec'])
+    built, rotor, fluid = rotors.build(spec)
+    if built['kind'] not in ('hawt', 'propeller', 'marine'):
+        raise FemError('The strength check applies to axial rotors')
+    blade, layup = args['blade'], args['layup']
+    columns = list(zip(*blade['stations']))
+    x = np.asarray(columns[0], float)
+    hub, tip = float(rotor.hub_radius_m), float(rotor.tip_radius_m)
+    r = hub + x * (tip - hub)
+    mass, ei_flap, ei_edge = (np.asarray(c, float) for c in columns[1:4])
+    ea = blade.get('extended', {}).get('axial_stiffness_n')
+    ea = np.asarray(ea, float) if ea is not None and len(ea) == len(x) else None
+    gamma_f, gamma_m = float(config['gamma_f']), float(config['gamma_m'])
+    limits = (float(config['strain_limit_tension']), float(config['strain_limit_compression']))
+    if min(gamma_f, gamma_m, *limits) <= 0:
+        raise FemError('Safety factors and strain limits must be positive')
+    cases = config.get('cases') or ['operating', 'parked']
+    common = dict(r=r, mass=mass, ei_flap=ei_flap, ei_edge=ei_edge, ea=ea, gamma_f=gamma_f, layup_stations=layup['stations'],
+                  airfoil=layup['airfoil'], hub_radius=hub, strain_limits=limits, gamma_m=gamma_m)
+    results, notes = {}, []
+    for case in cases:
+        if case == 'operating':
+            result = rotors.analyze(spec)
+            st_ = result['stations']
+            rr = np.array([s['radius_m'] for s in st_])
+            B = int(rotor.blades)
+            flap = np.interp(r, rr, [s['d_thrust_n_m'] / B for s in st_], left=0.0, right=0.0)
+            edge = np.interp(r, rr, [s['d_torque_nm_m'] / (B * s['radius_m']) for s in st_], left=0.0, right=0.0)
+            omega = float(result['operating']['omega_rad_s'])
+            notes.append(f'Operating: BEMT loads at {result["operating"]["velocity_m_s"]:g} m/s, {result["operating"]["rpm"]:.4g} rpm')
+        elif case == 'parked':
+            V = float(config['extreme_wind_m_s'])
+            chord = np.interp(r, np.asarray(rotor.radius_m), np.asarray(rotor.chord_m))
+            flap = 0.5 * fluid.density_kg_m3 * V**2 * chord * float(config['parked_drag_coefficient'])
+            edge = np.zeros_like(r)
+            omega = 0.0
+            notes.append(f'Parked: extreme wind {V:g} m/s, drag coefficient {config["parked_drag_coefficient"]:g} flapwise')
+        else:
+            raise FemError('cases must be operating and/or parked')
+        try:
+            results[case] = strength.analyse(**common, flap_load=flap, edge_load=edge, omega=omega)
+        except strength.StrengthError as exc:
+            raise FemError(str(exc)) from exc
+    rows = [{'case': case, **row} for case, res in results.items() for row in res['rows']]
+    reserve = min(min(row['reserve_tension'], row['reserve_compression']) for row in rows)
+    values = {'strain_reserve_factor': float(reserve),
+              'max_tension_strain': float(max(res['max_tension_strain'] for res in results.values())),
+              'max_compression_strain': float(max(res['max_compression_strain'] for res in results.values())),
+              'tip_deflection_m': max(res['tip_deflection_m'] for res in results.values()),
+              'tip_deflection_factored_m': max(res['tip_deflection_factored_m'] for res in results.values()),
+              'root_flap_moment_design_nm': max(res['root_flap_moment_nm'] for res in results.values()),
+              'root_edge_moment_design_nm': max(abs(res['root_edge_moment_nm']) for res in results.values())}
+    for case, res in results.items():
+        values[f'{case}_tip_deflection_m'] = res['tip_deflection_m']
+        values[f'{case}_root_flap_moment_nm'] = res['root_flap_moment_nm']
+    if config.get('unloaded_clearance_m') is not None:
+        values['tower_clearance_m'] = float(config['unloaded_clearance_m']) - values['tip_deflection_factored_m']
+    notes.insert(0, f'Static check per blade with γ_f = {gamma_f:g} on the loads and γ_m = {gamma_m:g} on the characteristic strain limits '
+                    f'({limits[0]:.3%} tension, {limits[1]:.3%} compression); bending about the flap and edge axes (no principal-axis '
+                    'rotation), weight edgewise with the blade horizontal, centrifugal tension; no buckling or per-ply criteria')
+    return {'table': {'kind': 'blade_strength', 'rows': rows}, 'values': values, 'notes': notes}

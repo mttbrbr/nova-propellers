@@ -179,11 +179,44 @@ def control_simulation(node, args, cancelled=None):
         part = series[keep]
         values.update({f'{name}_final': float(series[-1]), f'{name}_mean': float(part.mean()), f'{name}_min': float(part.min()),
                        f'{name}_max': float(part.max()), f'{name}_std': float(part.std())})
+    fatigue_rows = []
+    fatigue = config.get('fatigue') or {}
+    if fatigue:
+        from nova.physics import fatigue as ft
+        span = float(times[keep][-1] - times[keep][0]) or dt
+        frequency = float(config.get('equivalent_frequency_hz', 1.0))
+        curves = config.get('sn_curves') or {}
+        for name, m in fatigue.items():
+            if name not in signals:
+                raise ControlBlockError(f'Fatigue signal {name} is not recorded')
+            try:
+                m = ft.check_exponent(m, name)
+                stats = ft.statistics(signals[name][keep], m=m, duration_s=span, frequency_hz=frequency)
+            except ft.FatigueError as exc:
+                raise ControlBlockError(str(exc)) from exc
+            values[f'{name}_del'] = stats['del']
+            row = {'signal': name, 'wohler_exponent': m, 'del': stats['del'], 'cycles': stats['cycles'], 'range': stats['range']}
+            if name in curves:
+                curve = curves[name]
+                try:
+                    damage = ft.miner(signals[name][keep], m, float(curve['reference_range']), float(curve['reference_cycles']))
+                except (ft.FatigueError, KeyError, TypeError) as exc:
+                    raise ControlBlockError(f'S–N curve of {name}: {exc}') from exc
+                life = ft.lifetime_damage(damage, span, lifetime_years=float(config.get('lifetime_years', 20.0)),
+                                          occurrence=float(config.get('occurrence', 1.0)), availability=float(config.get('availability', 1.0)))
+                values[f'{name}_damage'] = damage
+                values[f'{name}_lifetime_damage'] = life
+                row.update(damage=damage, lifetime_damage=life)
+            fatigue_rows.append(row)
     stride = max(1, len(times) // 2000)
     rows = [{'time_s': float(times[i]), **{k: float(v[i]) for k, v in signals.items()}} for i in range(0, len(times), stride)]
     notes = [f'{len(times) - 1} steps of {dt:g} s; elements evaluated in chain order, signals written later in the chain are read '
              f'with a one-step delay; statistics from t = {window:g} s']
-    return {'table': {'kind': 'time_series', 'rows': rows, 'signals': list(signals)}, 'values': values, 'notes': notes}
+    if fatigue_rows:
+        notes.append(f'Fatigue: rainflow counting (ASTM E1049) on the full-resolution signals from t = {window:g} s, damage-equivalent '
+                     f'loads at {float(config.get("equivalent_frequency_hz", 1.0)):g} Hz' + ('; Miner damage on the given S–N curves, scaled '
+                     'to the lifetime by the share of time this case represents' if config.get('sn_curves') else '') + '; no mean-stress correction')
+    return {'table': {'kind': 'time_series', 'rows': rows, 'signals': list(signals), 'fatigue': fatigue_rows}, 'values': values, 'notes': notes}
 
 
 DYNAMIC_SIGNALS = (('wind', 'wind_speed'), ('generator_torque', 'gen_torque'), ('pitch', 'pitch'), ('speed', 'rotor_speed'), ('power', 'power'),

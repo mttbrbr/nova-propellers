@@ -708,7 +708,7 @@ HANDLERS = {
     'tower_modes': structural.tower_modes, 'campbell': structural.campbell,
     'operating_strategy': performance.operating_strategy,
     'annual_energy': economics.annual_energy, 'cost_model': economics.cost_model,
-    'blade_layup': fem.blade_layup,
+    'blade_layup': fem.blade_layup, 'blade_strength': fem.blade_strength,
     'farm_turbine': farm.farm_turbine, 'farm_layout': farm.farm_layout, 'wind_climate': farm.wind_climate,
     'control_source': control.element_block('source', control.SOURCE_KEYS), 'pid_controller': control.element_block('pid', control.PID_KEYS),
     'pitch_schedule': control.element_block('lookup', control.LOOKUP_KEYS),
