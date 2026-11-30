@@ -14,6 +14,12 @@ class StructureRequest(BaseModel):
     expected_revision: int | None = None
 
 
+class LayupPreviewRequest(BaseModel):
+    layup: dict
+    station: float = 0.3
+    point: dict | None = None
+
+
 class StructureRunRequest(BaseModel):
     aero_run_id: str
 
@@ -39,8 +45,9 @@ def get_structure(simulation_id: str):
     spec = stored['configuration']['spec']
     try:
         record = _record(simulation_id)
-        return record or {'simulation_id': simulation_id, 'config': service.default(spec), 'revision': None,
-                          'materials': service.SOLID_MATERIALS}
+        from nova.physics.layup import catalogue
+        base = record or {'simulation_id': simulation_id, 'config': service.default(spec), 'revision': None}
+        return {**base, 'materials': service.SOLID_MATERIALS, 'composite_catalogue': catalogue()}
     except service.StructureError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -55,6 +62,15 @@ def save_structure(simulation_id: str, request: StructureRequest):
                     'config': request.config}
         return library.save('structure', document, existing['id'] if existing else None, request.expected_revision)
     except (service.StructureError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post('/layup-preview')
+def layup_preview(simulation_id: str, request: LayupPreviewRequest):
+    stored = _simulation(simulation_id)
+    try:
+        return service.layup_preview(stored['configuration']['spec'], request.layup, request.station, request.point)
+    except (service.StructureError, ValueError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

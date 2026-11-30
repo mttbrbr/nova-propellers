@@ -69,6 +69,38 @@ class StructureApi(unittest.TestCase):
         self.assertNotIn('aeroelastic', result)
         self.assertGreater(result['metrics']['tip_deflection_m'], 0)
 
+    def test_composite_preview_presets_and_strength(self):
+        simulation, aero = self.rotor('hawt')
+        base = self.client.get(f"/api/v2/simulations/{simulation['id']}/structure").json()
+        catalogue = base['composite_catalogue']
+        self.assertEqual({p['id'] for p in catalogue['presets']}, {'glass_two_webs', 'carbon_caps', 'three_webs', 'single_web'})
+        self.assertIn('adhesive', catalogue['materials'])
+        layup = {**base['config']['blade']['layup'], 'construction': 'composite'}
+        preview = self.post(f"/api/v2/simulations/{simulation['id']}/structure/layup-preview",
+                            {'layup': layup, 'station': 0.4, 'point': {'chord': 0.3, 'surface': 'upper'}})
+        self.assertEqual(len(preview['webs']), 2)
+        self.assertEqual(len(preview['walls']), 160)
+        owners = {layer['component'] for layer in preview['stack']}
+        self.assertTrue({'Spar cap', 'Outer skin', 'Inner skin'} <= owners)
+        self.assertAlmostEqual(sum(l['thickness_m'] for l in preview['stack']), preview['point']['thickness_m'])
+        self.assertAlmostEqual(sum(preview['mass_by_material'].values()), preview['mass_kg'], delta=1e-6 * preview['mass_kg'])
+        cap = next(c for c in preview['span']['components'] if c['name'] == 'Spar cap')
+        self.assertEqual(len(cap['thickness_m']), len(preview['span']['fraction']))
+        # every preset is a valid layup
+        for preset in catalogue['presets']:
+            self.post(f"/api/v2/simulations/{simulation['id']}/structure/layup-preview", {'layup': {**layup, **preset['composite']}})
+        bad = self.client.post(f"/api/v2/simulations/{simulation['id']}/structure/layup-preview",
+                               json={'layup': {**layup, 'components': [{'region': 'spar_cap', 'plies': []}]}})
+        self.assertEqual(bad.status_code, 422)
+        config = {**base['config'], 'blade': {**base['config']['blade'], 'layup': layup}}
+        self.post(f"/api/v2/simulations/{simulation['id']}/structure", {'config': config}, method='put')
+        run = self.post(f"/api/v2/simulations/{simulation['id']}/structure/runs", {'aero_run_id': aero['id']})
+        metrics = run['result']['metrics']
+        self.assertGreater(metrics['reserve_factor'], 0)
+        self.assertIn('buckling_reserve_factor', metrics)
+        self.assertTrue(run['result']['strength']['rows'])
+        self.assertIn('glass_ud', run['result']['mass_by_material'])
+
     def test_run_of_another_simulation_is_refused(self):
         first, _ = self.rotor('hawt')
         _, other = self.rotor('hawt')

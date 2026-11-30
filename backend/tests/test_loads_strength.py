@@ -164,7 +164,7 @@ class LaminateStrength(unittest.TestCase):
         # a thicker trailing-edge core stiffens the governing panel
         components = [dict(c) for c in defaults['components']]
         for c in components:
-            if c['name'] == 'TE panel core':
+            if c['name'] == 'TE panel (balsa)':
                 c['thickness_scale'] = 2.0
         self.assertGreater(run(components=components)['values']['buckling_reserve_factor'], values['buckling_reserve_factor'])
         thin = fem.blade_layup({'config': {**engine.BLOCKS['blade_layup']['defaults']}}, {'spec': spec})

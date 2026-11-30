@@ -69,13 +69,15 @@ def _records(config, spec):
     if blade_config.get('mode', 'layup') == 'layup':
         out = fem.blade_layup({'config': blade_config.get('layup') or {}}, {'spec': spec})
         blade, sections, notes = out['blade'], out['table']['rows'], out['notes']
+        layup_record, layup_values = out['layup'], out['values']
     else:
         try:
             blade = st.blade_record({'stations': blade_config.get('stations') or [], 'tip_mass_kg': blade_config.get('tip_mass_kg', 0.0)})
         except st.StructureError as exc:
             raise StructureError(str(exc)) from exc
         sections = []
-    parts = {'blade': blade}
+        layup_record, layup_values = None, {}
+    parts = {'blade': blade, '_layup': layup_record, '_layup_values': layup_values}
     if kind in WIND:
         for name, build in (('hub', st.hub_record), ('nacelle', st.nacelle_record), ('tower', st.tower_record)):
             item = config.get(name)
@@ -110,6 +112,7 @@ def run(spec, config, aero_run):
     if operating:
         spec['operating'] = copy.deepcopy(operating)
     parts, sections, notes = _records(config, spec)
+    layup_record, layup_values = parts.pop('_layup'), parts.pop('_layup_values')
     blade = parts['blade']
     rotor_info = structural._rotor(spec)
     rpm = rotor_info['rpm']
@@ -164,6 +167,82 @@ def run(spec, config, aero_run):
     else:
         results['notes'].append('Propellers: blade only (no hub, nacelle or tower); deflection under the aerodynamic run’s thrust and '
                                 'torque, one way (the aerodynamics are not recomputed on the deflected blade)')
+    if layup_record is not None and layup_record.get('composite'):
+        results['mass_by_material'] = {k[11:-3]: v for k, v in layup_values.items() if k.startswith('blade_mass_') and k != 'blade_mass_kg'}
+        strength = fem.blade_strength({'config': (config.get('analysis') or {}).get('strength') or {}},
+                                      {'spec': spec, 'blade': blade, 'layup': layup_record})
+        finite = lambda row: {k: (v if not isinstance(v, float) or math.isfinite(v) else None) for k, v in row.items()}
+        results['strength'] = {'rows': [finite(r) for r in strength['table']['rows']], 'values': finite(strength['values']),
+                               'notes': strength['notes']}
+        for key in ('reserve_factor', 'strain_reserve_factor', 'ply_reserve_factor', 'buckling_reserve_factor'):
+            if key in strength['values']:
+                metrics[key] = strength['values'][key]
+        metrics['governing_check'] = next((n for n in strength['notes'] if n.startswith('Lowest')), None)
     results['layout'] = results['campbell'].get('layout')
     results['metrics'] = {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in metrics.items()}
     return results
+
+
+def _station_geometry(layup, rotor, x):
+    """Chord and root blend at span fraction x, as the Blade layup block computes them."""
+    hub, tip = float(rotor.hub_radius_m), float(rotor.tip_radius_m)
+    r = hub + x * (tip - hub)
+    chord = float(np.interp(r, np.asarray(rotor.radius_m), np.asarray(rotor.chord_m)))
+    root_cylinder = float(layup.get('root_cylinder_fraction', 0.0) or 0.0)
+    transition = float(layup.get('transition_fraction', 0.15))
+    blend = 1.0 if x >= root_cylinder + transition else (0.0 if x <= root_cylinder else (x - root_cylinder) / transition)
+    if blend < 1 and layup.get('root_diameter_m') is not None:
+        chord = blend * chord + (1 - blend) * float(layup['root_diameter_m'])
+    return r, chord, blend
+
+
+def layup_preview(spec, layup, station=0.3, point=None):
+    """What the composite layup editor draws, without the structural analysis: the walls of the section at one span
+    station (component, thickness), the webs there, the ply stack at one point, the thickness of every component
+    along the span and the blade mass by material."""
+    from nova.physics.layup import Layup, LayupError
+    from nova.physics.section_properties import SectionError, outline
+    family(spec)
+    spec = rotors.merged(copy.deepcopy(spec))
+    _, rotor, _ = rotors.build(spec)
+    if layup.get('construction') != 'composite':
+        raise StructureError('The layup preview needs the composite construction')
+    try:
+        composite = Layup({k: layup.get(k) for k in ('materials', 'components', 'shear_webs')})
+    except LayupError as exc:
+        raise StructureError(str(exc)) from exc
+    x = min(max(float(station), 0.0), 1.0)
+    r, chord, blend = _station_geometry(layup, rotor, x)
+    code = fem._airfoil(layup, rotor)
+    try:
+        region, webs = composite.station(x, chord)
+        upper, lower = outline(code, blend, 81)
+        walls = []
+        for curve, surface in ((upper, 'upper'), (lower, 'lower')):
+            for a, b in zip(curve[:-1], curve[1:]):
+                wall = region(float((a[0] + b[0]) / 2), surface)
+                walls.append({'surface': surface, 'from': [float(a[0]), float(a[1])], 'to': [float(b[0]), float(b[1])],
+                              'thickness_m': wall['t'], 'components': wall['components']})
+        point = point or {}
+        at, side = min(max(float(point.get('chord', 0.3)), 0.0), 1.0), point.get('surface', 'upper')
+        laminate = region(at, side)['laminate']
+    except (LayupError, SectionError, ValueError) as exc:
+        raise StructureError(f'Station {x:.2f}: {exc}') from exc
+    stack = [{'material': m, 'angle_deg': angle, 'thickness_m': t, 'component': owner} for m, angle, t, _, _, owner in laminate.layers]
+    fractions = np.linspace(0.0, 1.0, 41)
+    span = [{'name': c['name'], 'region': c['region'], 'thickness_m': [composite.thickness(c, float(f)) for f in fractions]}
+            for c in composite.components]
+    span += [{'name': w['name'], 'region': 'web', 'thickness_m': [composite.thickness(w, float(f)) for f in fractions]} for w in composite.webs]
+    try:
+        built = fem.blade_layup({'config': {**layup, 'stations': int(layup.get('stations', 11))}}, {'spec': spec})
+    except (fem.FemError, ValueError) as exc:
+        raise StructureError(str(exc)) from exc
+    values = built['values']
+    return {'station': x, 'radius_m': r, 'chord_m': chord, 'airfoil': code, 'walls': walls,
+            'webs': [{'name': w['name'], 'position': w['position'], 'thickness_m': w['thickness_m'],
+                      'top': float(np.interp(w['position'], upper[:, 0], upper[:, 1])),
+                      'bottom': float(np.interp(w['position'], lower[:, 0], lower[:, 1]))} for w in webs],
+            'point': {'chord': at, 'surface': side, 'thickness_m': laminate.t}, 'stack': stack,
+            'span': {'fraction': fractions.tolist(), 'components': span},
+            'mass_kg': values['blade_mass_kg'],
+            'mass_by_material': {k[11:-3]: v for k, v in values.items() if k.startswith('blade_mass_') and k != 'blade_mass_kg'}}

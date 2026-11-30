@@ -47,10 +47,12 @@ LIBRARY = {
     'balsa': {'E_pa': 5.0e7, 'G_pa': 1.5e8, 'density_kg_m3': 150.0, 'Xt_pa': 6.5e6, 'Xc_pa': 6.5e6, 'S12_pa': 2.8e6, 'label': 'End-grain balsa core'},
     'foam': {'E_pa': 1.3e8, 'G_pa': 5.0e7, 'density_kg_m3': 130.0, 'Xt_pa': 3.5e6, 'Xc_pa': 2.2e6, 'S12_pa': 1.6e6, 'label': 'PVC foam core'},
     'gelcoat': {'E_pa': 3.44e9, 'G_pa': 1.38e9, 'density_kg_m3': 1235.0, 'label': 'Gelcoat'},
+    'adhesive': {'E_pa': 3.5e9, 'G_pa': 1.3e9, 'density_kg_m3': 1250.0, 'Xt_pa': 4.0e7, 'Xc_pa': 8.0e7, 'S12_pa': 3.0e7,
+                 'label': 'Bonding paste (epoxy)'},
     'resin': {'E_pa': 3.0e9, 'G_pa': 1.1e9, 'density_kg_m3': 1150.0, 'Xt_pa': 7.0e7, 'Xc_pa': 1.0e8, 'S12_pa': 5.0e7, 'label': 'Epoxy resin'},
 }
 STRENGTHS = ('Xt_pa', 'Xc_pa', 'Yt_pa', 'Yc_pa', 'S12_pa')
-REGIONS = ('shell', 'spar_cap', 'le_reinforcement', 'te_reinforcement', 'core', 'other')
+REGIONS = ('shell', 'spar_cap', 'le_reinforcement', 'te_reinforcement', 'core', 'root_buildup', 'adhesive', 'other')
 SURFACES = ('both', 'upper', 'lower')
 
 
@@ -100,10 +102,10 @@ class Laminate:
         self.t = 0.0
         self.mass = 0.0
         self.by_material = {}
-        self.layers = []  # (material, angle, thickness, Q in material axes, Q̄), outer surface first
+        self.layers = []  # (material, angle, thickness, Q in material axes, Q̄, component), outer surface first
         self._allowable = None
 
-    def add(self, Q, rho, thickness, angle, material):
+    def add(self, Q, rho, thickness, angle, material, component=None):
         if thickness <= 0:
             return
         Qbar = _rotated_cached(tuple(Q.ravel()), float(angle))
@@ -111,7 +113,7 @@ class Laminate:
         self.t += thickness
         self.mass += rho * thickness
         self.by_material[material] = self.by_material.get(material, 0.0) + rho * thickness
-        self.layers.append((material, float(angle), thickness, Q, Qbar))
+        self.layers.append((material, float(angle), thickness, Q, Qbar, component))
 
     def merge(self, other):
         self.A = self.A + other.A
@@ -125,7 +127,7 @@ class Laminate:
         """Reduced bending stiffness D* = D − B A⁻¹ B (N m) about the geometric mid-plane of the stack."""
         B, D = np.zeros((3, 3)), np.zeros((3, 3))
         z = -self.t / 2
-        for _, _, thickness, _, Qbar in self.layers:
+        for _, _, thickness, _, Qbar, _ in self.layers:
             z1 = z + thickness
             B += Qbar * (z1**2 - z**2) / 2
             D += Qbar * (z1**3 - z**3) / 3
@@ -139,7 +141,7 @@ class Laminate:
         a = np.linalg.inv(self.A)
         eps0 = a[:, 0] / a[0, 0]  # mid-plane strains (ε_x, ε_y, γ_xy) for a unit ε_x under N_x alone
         out = {'tension': (math.inf, None, None), 'compression': (math.inf, None, None)}
-        for material, angle, _, Q, _ in self.layers:
+        for material, angle, _, Q, _, _ in self.layers:
             s = strengths.get(material)
             if not s:
                 continue
@@ -281,7 +283,17 @@ class Layup:
             Q, rho = self.plies[ply['material']]
             thickness = _at(ply['thickness_m'], x, f'{item["label"]} ply thickness') * scale
             for _ in range(ply['count']):
-                laminate.add(Q, rho, thickness, ply['angle_deg'], ply['material'])
+                laminate.add(Q, rho, thickness, ply['angle_deg'], ply['material'], item['name'])
+
+    def thickness(self, item, x):
+        """Total laminate thickness of a component or web at span fraction x (0 outside its span)."""
+        if not item['span'][0] <= x <= item['span'][1]:
+            return 0.0
+        scale = _at(item['scale'], x, f'{item["label"]} thickness_scale')
+        return sum(_at(p['thickness_m'], x, f'{item["label"]} ply thickness') * p['count'] for p in item['plies']) * max(scale, 0.0)
+
+    def interval(self, item, x, chord):
+        return self._interval(item, x, chord)
 
     def station(self, x, chord):
         """Region function region(y, surface) → wall for the station at span fraction x, plus the webs there."""
@@ -324,38 +336,107 @@ class Layup:
         return region, webs
 
 
+def _ply(material, thickness, count=1, angle=0.0):
+    return {'material': material, 'thickness_m': thickness, 'angle_deg': angle, 'count': count}
+
+
+SKIN_TAPER = [[0.0, 2.0], [0.2, 1.0], [1.0, 0.6]]
+CORE_TAPER = [[0.0, 1.0], [1.0, 0.4]]
+
+# Building blocks of a blade laminate, offered by "+ Component" (each a complete, editable starting point).
+COMPONENTS = {
+    'skin': {'name': 'Outer skin', 'region': 'shell', 'surface': 'both', 'plies': [_ply('glass_triax', 0.001, 2)], 'thickness_scale': SKIN_TAPER},
+    'spar_cap': {'name': 'Spar cap', 'region': 'spar_cap', 'surface': 'both', 'centre': 0.3, 'width': 0.2, 'span_start': 0.0, 'span_end': 0.98,
+                 'plies': [_ply('glass_ud', 0.001, 20)], 'thickness_scale': [[0.0, 0.4], [0.15, 1.0], [0.6, 0.7], [1.0, 0.2]]},
+    'le_reinforcement': {'name': 'LE reinforcement', 'region': 'le_reinforcement', 'surface': 'both', 'chord_start': 0.0, 'chord_end': 0.05,
+                         'plies': [_ply('glass_ud', 0.001, 2)]},
+    'te_reinforcement': {'name': 'TE reinforcement', 'region': 'te_reinforcement', 'surface': 'both', 'chord_start': 0.85, 'chord_end': 1.0,
+                         'span_start': 0.05, 'span_end': 0.9, 'plies': [_ply('glass_ud', 0.001, 4)]},
+    'le_panel': {'name': 'LE panel (foam)', 'region': 'core', 'surface': 'both', 'chord_start': 0.05, 'chord_end': 0.2,
+                 'plies': [_ply('foam', 0.01)], 'thickness_scale': CORE_TAPER},
+    'te_panel': {'name': 'TE panel (balsa)', 'region': 'core', 'surface': 'both', 'chord_start': 0.4, 'chord_end': 0.85,
+                 'plies': [_ply('balsa', 0.015)], 'thickness_scale': CORE_TAPER},
+    'inner_skin': {'name': 'Inner skin', 'region': 'shell', 'surface': 'both', 'plies': [_ply('glass_triax', 0.001)], 'thickness_scale': SKIN_TAPER},
+    'root_buildup': {'name': 'Root build-up', 'region': 'root_buildup', 'surface': 'both', 'chord_start': 0.0, 'chord_end': 1.0,
+                     'span_start': 0.0, 'span_end': 0.2,
+                     'plies': [_ply('glass_triax', 0.001, 10)], 'thickness_scale': [[0.0, 1.0], [0.08, 0.5], [0.2, 0.0]]},
+    'le_bond': {'name': 'LE bond line', 'region': 'adhesive', 'surface': 'both', 'chord_start': 0.0, 'chord_end': 0.02,
+                'span_start': 0.0, 'span_end': 0.98, 'plies': [_ply('adhesive', 0.003)]},
+    'te_bond': {'name': 'TE bond line', 'region': 'adhesive', 'surface': 'both', 'chord_start': 0.97, 'chord_end': 1.0,
+                'span_start': 0.02, 'span_end': 0.98, 'plies': [_ply('adhesive', 0.005)]},
+    'gelcoat': {'name': 'Gelcoat', 'region': 'shell', 'surface': 'both', 'plies': [_ply('gelcoat', 0.0005)]},
+}
+WEB = {'name': 'web', 'position': 0.3, 'span_start': 0.05, 'span_end': 0.95,
+       'plies': [_ply('glass_biax', 0.002), _ply('foam', 0.01), _ply('glass_biax', 0.002)]}
+
+
+def _component(key, **changes):
+    import copy
+    return {**copy.deepcopy(COMPONENTS[key]), **changes}
+
+
+def _web(name, position, **changes):
+    import copy
+    return {**copy.deepcopy(WEB), 'name': name, 'position': position, **changes}
+
+
 def default_composite():
-    """A complete starting layup (gelcoat, outer and inner triax skins, spar caps, LE/TE reinforcements, sandwich panels, two webs)."""
-    return {
-        'materials': {},
-        'components': [
-            {'name': 'gelcoat', 'region': 'shell', 'surface': 'both', 'plies': [{'material': 'gelcoat', 'thickness_m': 0.0005, 'angle_deg': 0.0}]},
-            {'name': 'skin', 'region': 'shell', 'surface': 'both',
-             'plies': [{'material': 'glass_triax', 'thickness_m': 0.002, 'angle_deg': 0.0}],
-             'thickness_scale': [[0.0, 2.0], [0.2, 1.0], [1.0, 0.6]]},
-            {'name': 'spar cap', 'region': 'spar_cap', 'surface': 'both', 'centre': 0.3, 'width': 0.2, 'span_start': 0.0, 'span_end': 0.98,
-             'plies': [{'material': 'glass_ud', 'thickness_m': 0.001, 'angle_deg': 0.0, 'count': 20}],
-             'thickness_scale': [[0.0, 0.4], [0.15, 1.0], [0.6, 0.7], [1.0, 0.2]]},
-            {'name': 'LE reinforcement', 'region': 'le_reinforcement', 'surface': 'both', 'chord_start': 0.0, 'chord_end': 0.05,
-             'plies': [{'material': 'glass_ud', 'thickness_m': 0.001, 'angle_deg': 0.0, 'count': 2}]},
-            {'name': 'TE reinforcement', 'region': 'te_reinforcement', 'surface': 'both', 'chord_start': 0.85, 'chord_end': 1.0,
-             'span_start': 0.05, 'span_end': 0.9, 'plies': [{'material': 'glass_ud', 'thickness_m': 0.001, 'angle_deg': 0.0, 'count': 4}]},
-            {'name': 'LE panel core', 'region': 'core', 'surface': 'both', 'chord_start': 0.05, 'chord_end': 0.2,
-             'plies': [{'material': 'foam', 'thickness_m': 0.01, 'angle_deg': 0.0}], 'thickness_scale': [[0.0, 1.0], [1.0, 0.4]]},
-            {'name': 'TE panel core', 'region': 'core', 'surface': 'both', 'chord_start': 0.4, 'chord_end': 0.85,
-             'plies': [{'material': 'balsa', 'thickness_m': 0.015, 'angle_deg': 0.0}], 'thickness_scale': [[0.0, 1.0], [1.0, 0.4]]},
-            {'name': 'inner skin', 'region': 'shell', 'surface': 'both',
-             'plies': [{'material': 'glass_triax', 'thickness_m': 0.001, 'angle_deg': 0.0}],
-             'thickness_scale': [[0.0, 2.0], [0.2, 1.0], [1.0, 0.6]]},
-        ],
-        'shear_webs': [
-            {'name': 'front web', 'position': 0.2, 'span_start': 0.05, 'span_end': 0.95,
-             'plies': [{'material': 'glass_biax', 'thickness_m': 0.002, 'angle_deg': 0.0},
-                       {'material': 'foam', 'thickness_m': 0.01, 'angle_deg': 0.0},
-                       {'material': 'glass_biax', 'thickness_m': 0.002, 'angle_deg': 0.0}]},
-            {'name': 'rear web', 'position': 0.4, 'span_start': 0.05, 'span_end': 0.95,
-             'plies': [{'material': 'glass_biax', 'thickness_m': 0.002, 'angle_deg': 0.0},
-                       {'material': 'foam', 'thickness_m': 0.01, 'angle_deg': 0.0},
-                       {'material': 'glass_biax', 'thickness_m': 0.002, 'angle_deg': 0.0}]},
-        ],
-    }
+    """A complete starting layup, outer surface first: gelcoat, outer triax skin, spar caps,
+    root build-up, LE/TE reinforcements, sandwich panels (foam at the nose, balsa aft), inner skin, LE/TE bond lines, two shear webs."""
+    keys = ('gelcoat', 'skin', 'spar_cap', 'root_buildup', 'le_reinforcement', 'te_reinforcement', 'le_panel', 'te_panel', 'inner_skin',
+            'le_bond', 'te_bond')
+    return {'materials': {}, 'components': [_component(k) for k in keys],
+            'shear_webs': [_web('front web', 0.2), _web('rear web', 0.4)]}
+
+
+def _preset_carbon():
+    out = default_composite()
+    for c in out['components']:
+        if c['region'] == 'spar_cap':
+            c.update(name='Spar cap (carbon)', width=0.16, plies=[_ply('carbon_ud', 0.001, 8)])
+    out['shear_webs'] = [_web('front web', 0.22), _web('rear web', 0.38)]
+    return out
+
+
+def _preset_three_webs():
+    out = default_composite()
+    for c in out['components']:
+        if c['name'] == 'TE panel (balsa)':
+            c['chord_end'] = 0.6
+    te = out['components'].index(next(c for c in out['components'] if c['name'] == 'TE panel (balsa)'))
+    out['components'].insert(te + 1, _component('te_panel', name='Aft TE panel (foam)', chord_start=0.6, chord_end=0.85,
+                                                plies=[_ply('foam', 0.012)]))
+    out['shear_webs'].append(_web('trailing-edge web', 0.6, span_start=0.1, span_end=0.75))
+    return out
+
+
+def _preset_single_web():
+    out = default_composite()
+    for c in out['components']:
+        if c['region'] == 'spar_cap':
+            c.update(centre=0.3, width=0.12)
+        if c['name'] == 'LE panel (foam)':
+            c['chord_end'] = 0.24
+        if c['name'] == 'TE panel (balsa)':
+            c['chord_start'] = 0.36
+    out['shear_webs'] = [_web('box web', 0.3, plies=[_ply('glass_biax', 0.003), _ply('foam', 0.012), _ply('glass_biax', 0.003)])]
+    return out
+
+
+PRESETS = {
+    'glass_two_webs': ('Glass, two webs', 'Glass spar caps between two webs, foam and balsa sandwich panels', default_composite),
+    'carbon_caps': ('Carbon spar caps', 'Narrower pultruded carbon caps, fewer plies, glass shell', _preset_carbon),
+    'three_webs': ('Three webs (large blade)', 'Extra trailing-edge web over the inner span, split aft panel', _preset_three_webs),
+    'single_web': ('Single web (small blade)', 'One web in the middle of a narrow spar cap', _preset_single_web),
+}
+
+
+def presets():
+    return [{'id': key, 'label': label, 'description': text, 'composite': build()} for key, (label, text, build) in PRESETS.items()]
+
+
+def catalogue():
+    """What an editor needs: materials, component templates, a web template and the presets."""
+    import copy
+    return {'materials': copy.deepcopy(LIBRARY), 'components': copy.deepcopy(COMPONENTS), 'web': copy.deepcopy(WEB), 'presets': presets(),
+            'regions': list(REGIONS)}

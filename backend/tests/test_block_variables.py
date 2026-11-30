@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from nova.blocks import engine, optimization
+from nova.blocks import engine, fem, optimization
 from nova.physics import rotors
 
 
@@ -71,7 +71,8 @@ class BlockSettings(unittest.TestCase):
         mass = best['values']['blade_mass_kg']
         self.assertAlmostEqual(result['blocks']['modes']['outputs']['values']['blade_mass_kg'], mass, delta=1e-9 * mass)
         self.assertAlmostEqual(result['blocks']['layup']['outputs']['values']['blade_mass_kg'], mass, delta=1e-6 * mass)
-        self.assertLess(best['values']['blade_mass_kg'], 66.4)
+        reference = fem.blade_layup({'config': layup}, {'spec': engine._rotor({'type': 'rotor_hawt', 'config': engine.BLOCKS['rotor_hawt']['defaults']}, {})['spec']})['values']['blade_mass_kg']
+        self.assertLess(best['values']['blade_mass_kg'], reference)  # lighter than the 1 mm starting plies
 
 
 if __name__ == '__main__':
