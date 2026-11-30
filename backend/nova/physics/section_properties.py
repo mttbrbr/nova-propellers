@@ -64,44 +64,52 @@ def outline(code, blend=1.0, points=80):
     return blend * au + (1 - blend) * cu, blend * al + (1 - blend) * cl
 
 
-def _segments(curve, chord, region, materials):
+def _segments(curve, chord, region, surface):
     """Wall segments along a surface curve: midpoints, lengths, angle and the material of the region they lie in."""
     pts = curve * chord
     mid = (pts[1:] + pts[:-1]) / 2
     d = np.diff(pts, axis=0)
     length = np.hypot(d[:, 0], d[:, 1])
     angle = np.arctan2(d[:, 1], d[:, 0])
-    props = [region(m[0] / chord, materials) for m in mid]
+    props = [region(m[0] / chord, surface) for m in mid]
     return mid, length, angle, props
 
 
-def properties(chord, code='4418', *, shell, spar_cap=None, webs=(), blend=1.0, points=120):
+def properties(chord, code='4418', *, shell=None, spar_cap=None, webs=(), blend=1.0, points=120, region=None):
     """Section properties per unit length. `shell`, `spar_cap` and every web are dicts with E_pa, G_pa, density_kg_m3,
-    thickness_m (spar cap also centre and width as chord fractions; web also position as chord fraction)."""
+    thickness_m (spar cap also centre and width as chord fractions; web also position as chord fraction).
+
+    `region(y, surface)` (y chord fraction, surface 'upper', 'lower' or 'te') replaces shell and spar cap: it returns the
+    smeared wall {'t', 'E', 'G', 'rho'} (optionally 'materials': mass per area by material) at that point."""
     if chord <= 0:
         raise SectionError('Chord must be positive')
-    for name, m in (('shell', shell), *((f'web {i + 1}', w) for i, w in enumerate(webs)), *((('spar cap', spar_cap),) if spar_cap else ())):
+    if region is None and shell is None:
+        raise SectionError('Give the shell (or a region function)')
+    for name, m in ((('shell', shell),) if region is None else ()) + tuple((f'web {i + 1}', w) for i, w in enumerate(webs)) + \
+            ((('spar cap', spar_cap),) if spar_cap and region is None else ()):
         for key in ('E_pa', 'G_pa', 'density_kg_m3', 'thickness_m'):
             if not isinstance(m.get(key), (int, float)) or m[key] < 0:
                 raise SectionError(f'{name}: {key} must be a non-negative number')
     upper, lower = outline(code, blend, points)
 
-    def region(y, _):
+    def layered(y, _):
         if spar_cap and abs(y - spar_cap['centre']) <= spar_cap['width'] / 2:
             t = shell['thickness_m'] + spar_cap['thickness_m']
             return {'t': t, 'E': (shell['E_pa'] * shell['thickness_m'] + spar_cap['E_pa'] * spar_cap['thickness_m']) / t,
                     'G': (shell['G_pa'] * shell['thickness_m'] + spar_cap['G_pa'] * spar_cap['thickness_m']) / t,
                     'rho': (shell['density_kg_m3'] * shell['thickness_m'] + spar_cap['density_kg_m3'] * spar_cap['thickness_m']) / t}
         return {'t': shell['thickness_m'], 'E': shell['E_pa'], 'G': shell['G_pa'], 'rho': shell['density_kg_m3']}
+    if region is None:
+        region = layered
 
     walls = []  # (midpoint, length, angle, props, tag)
     for curve, tag in ((upper, 'upper'), (lower, 'lower')):
-        mid, length, angle, props = _segments(curve, chord, region, None)
+        mid, length, angle, props = _segments(curve, chord, region, tag)
         walls += [(m, ln, a, p, tag) for m, ln, a, p in zip(mid, length, angle, props)]
     # trailing-edge closure (open NACA trailing edge) and webs
     te = [upper[-1] * chord, lower[-1] * chord]
     if np.hypot(*(te[0] - te[1])) > 1e-9:
-        walls.append(((te[0] + te[1]) / 2, float(np.hypot(*(te[0] - te[1]))), math.pi / 2, region(1.0, None), 'te'))
+        walls.append(((te[0] + te[1]) / 2, float(np.hypot(*(te[0] - te[1]))), math.pi / 2, region(1.0, 'te'), 'te'))
     web_lines = []
     for w in sorted(webs, key=lambda w: w['position']):
         y = w['position']
@@ -113,7 +121,8 @@ def properties(chord, code='4418', *, shell, spar_cap=None, webs=(), blend=1.0, 
         for k in range(n):
             a, b = bottom + (top - bottom) * k / n, bottom + (top - bottom) * (k + 1) / n
             walls.append(((a + b) / 2, float(np.hypot(*(b - a))), math.pi / 2,
-                          {'t': w['thickness_m'], 'E': w['E_pa'], 'G': w['G_pa'], 'rho': w['density_kg_m3']}, f'web{len(web_lines)}'))
+                          {'t': w['thickness_m'], 'E': w['E_pa'], 'G': w['G_pa'], 'rho': w['density_kg_m3'], 'materials': w.get('materials')},
+                          f'web{len(web_lines)}'))
         web_lines.append((y * chord, top, bottom, w))
     mid = np.array([w[0] for w in walls])
     ds = np.array([w[1] for w in walls])
@@ -142,7 +151,11 @@ def properties(chord, code='4418', *, shell, spar_cap=None, webs=(), blend=1.0, 
     i_flap = float(np.sum(rho * t * ds * (mid[:, 1] - zm) ** 2))
     i_edge = float(np.sum(rho * t * ds * (mid[:, 0] - ym) ** 2))
     GJ, cells = _torsion(upper * chord, lower * chord, web_lines, walls)
-    return {'mass_kg_m': mass, 'EA_n': EA, 'EI_flap_nm2': EI_flap, 'EI_edge_nm2': EI_edge, 'principal_angle_deg': math.degrees(principal),
+    by_material = {}
+    for w in walls:
+        for name, per_area in (w[3].get('materials') or {}).items():
+            by_material[name] = by_material.get(name, 0.0) + float(per_area * w[1])
+    return {'mass_by_material_kg_m': by_material,'mass_kg_m': mass, 'EA_n': EA, 'EI_flap_nm2': EI_flap, 'EI_edge_nm2': EI_edge, 'principal_angle_deg': math.degrees(principal),
             'EI_chord_normal_nm2': EIzz, 'EI_chordwise_nm2': EIyy, 'GJ_nm2': GJ, 'cells': cells,
             'GA_edge_n': float(np.sum(G * t * ds * np.cos(ang) ** 2)), 'GA_flap_n': float(np.sum(G * t * ds * np.sin(ang) ** 2)),
             'elastic_centre_m': (float(yc), float(zc)), 'mass_centre_m': (float(ym), float(zm)),

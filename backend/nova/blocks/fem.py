@@ -48,9 +48,18 @@ def blade_layup(node, args):
     if built['kind'] not in ('hawt', 'propeller', 'marine'):
         raise FemError('The blade layup applies to axial rotors (HAWT, air and marine propellers)')
     construction = config.get('construction', 'thin_wall')
-    if construction not in ('thin_wall', 'solid'):
-        raise FemError('construction must be thin_wall or solid')
-    if construction == 'solid':
+    if construction not in ('thin_wall', 'solid', 'composite'):
+        raise FemError('construction must be thin_wall, solid or composite')
+    composite = None
+    if construction == 'composite':
+        from nova.physics.layup import Layup, LayupError
+        definition = {k: config.get(k) for k in ('materials', 'components', 'shear_webs')}
+        try:
+            composite = Layup(definition)
+        except LayupError as exc:
+            raise FemError(str(exc)) from exc
+        shell, cap, webs = None, None, []
+    elif construction == 'solid':
         solid = dict(config.get('solid') or {})
         for key in ('E_pa', 'G_pa', 'density_kg_m3'):
             if isinstance(solid.get(key), bool) or not isinstance(solid.get(key), (int, float)) or solid[key] <= 0:
@@ -82,12 +91,19 @@ def blade_layup(node, args):
         if cap:
             local_cap = {**cap, 'thickness_m': cap['thickness_m'] + x * (cap['tip_thickness_m'] - cap['thickness_m'])}
         try:
-            p = solid_properties(c, code, material=solid, blend=blend) if construction == 'solid' else \
-                properties(c, code, shell=shell, spar_cap=local_cap, webs=webs, blend=blend)
-        except SectionError as exc:
+            if construction == 'solid':
+                p = solid_properties(c, code, material=solid, blend=blend)
+            elif composite is not None:
+                region, station_webs = composite.station(float(x), c)
+                p = properties(c, code, region=region, webs=station_webs, blend=blend)
+            else:
+                p = properties(c, code, shell=shell, spar_cap=local_cap, webs=webs, blend=blend)
+        except (SectionError, ValueError) as exc:
             raise FemError(f'Station {x:.2f}: {exc}') from exc
+        by_material = p.pop('mass_by_material_kg_m', {}) or {}
         aero = float(np.interp(r, radius, twist))
-        sections.append({'fraction': float(x), 'radius_m': r, 'chord_m': c, 'blend': blend, **{k: v for k, v in p.items() if k != 'cells'}})
+        sections.append({'fraction': float(x), 'radius_m': r, 'chord_m': c, 'blend': blend, **{k: v for k, v in p.items() if k != 'cells'},
+                         **{f'mass_{name}_kg_m': value for name, value in by_material.items()}})
         rows.append({'span_fraction': float(x), 'mass_per_length_kg_m': p['mass_kg_m'], 'flap_stiffness_nm2': p['EI_flap_nm2'],
                      'edge_stiffness_nm2': p['EI_edge_nm2'], 'structural_twist_deg': aero + p['principal_angle_deg'],
                      'axial_stiffness_n': p['EA_n'], 'torsional_stiffness_nm2': p['GJ_nm2'], 'edge_shear_stiffness_n': p['GA_edge_n'],
@@ -104,15 +120,26 @@ def blade_layup(node, args):
     mass = float(np.trapezoid([s['mass_kg_m'] for s in sections], x) * length)
     layup = {'kind': 'layup', 'construction': construction, 'airfoil': code, 'length_m': length, 'hub_radius_m': hub, 'pitch_axis': pitch_axis, 'shell': shell,
              'spar_cap': cap, 'webs': webs, 'stations': layup_stations, 'blades': int(rotor.blades)}
+    values = {}
+    if composite is not None:
+        layup['composite'] = definition
+        materials = sorted({k[5:-5] for s_ in sections for k in s_ if k.startswith('mass_') and k.endswith('_kg_m') and k != 'mass_kg_m'})
+        for name in materials:
+            values[f'blade_mass_{name}_kg'] = float(np.trapezoid([s_.get(f'mass_{name}_kg_m', 0.0) for s_ in sections],
+                                                                 [s_['fraction'] for s_ in sections]) * length)
     notes = [f'Solid homogeneous sections (NACA {code}): polygon area properties, Saint-Venant torsion J ≈ A⁴/(4π² Ip), shear 5/6 G A; '
              'structural twist = aerodynamic twist + principal-axis angle'] if construction == 'solid' else \
+        [f'Composite thin-walled sections (NACA {code}): {len(composite.components)} components and {len(composite.webs)} shear webs; '
+         'every wall is the laminate of the components covering it, membrane E_x and G_xy from classical lamination theory '
+         '(A matrix of the plies); E-weighted centroid and principal bending stiffnesses, multi-cell Bredt–Batho torsion, '
+         'mass by material. Bending–membrane coupling, wall bending and warping are not modelled'] if composite is not None else \
         [f'Thin-walled sections (NACA {code}, smeared isotropic layers): E-weighted centroid and principal bending stiffnesses, '
          'multi-cell Bredt–Batho torsion with the webs, shear stiffness without correction factor; structural twist = aerodynamic '
          'twist + principal-axis angle. Laminate couplings and warping are not modelled']
     if root_cylinder or transition and root_diameter is not None:
         notes.append(f'Circular root to {root_cylinder:g} of the span, blended into the airfoil over {transition:g}')
     return {'blade': blade, 'layup': layup, 'table': {'kind': 'sections', 'rows': sections},
-            'values': {'blade_mass_kg': mass, 'root_flap_stiffness_nm2': rows[0]['flap_stiffness_nm2'],
+            'values': {**values, 'blade_mass_kg': mass, 'root_flap_stiffness_nm2': rows[0]['flap_stiffness_nm2'],
                        'tip_flap_stiffness_nm2': rows[-1]['flap_stiffness_nm2']}, 'notes': notes}
 
 

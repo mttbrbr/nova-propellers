@@ -16,6 +16,7 @@ report. A ``record`` is the universal currency between general blocks.
 """
 import copy
 
+from nova.physics.layup import default_composite
 from nova.physics.rotors import DEFAULTS
 
 TYPES = ('record', 'rotor_spec', 'rotor_result', 'table', 'report', 'openfast_case', 'hub', 'nacelle', 'tower', 'blade',
@@ -316,7 +317,11 @@ BLOCKS = {
     # ------------------------------------------------------------ structural dynamics (no aerodynamics)
     'blade_layup': dict(
         family='specific', category='Structural dynamics', label='Blade layup (2-D sections)',
-        description='Blade structure from the connected rotor (chord, twist, airfoil) and a layup: shell, spar caps and shear webs. Thin-walled '
+        description='Blade structure from the connected rotor (chord, twist, airfoil) and a layup. construction "composite": a material '
+                    'library and laminates ply by ply (material, thickness, angle, count) placed as components — shell, spar caps, '
+                    'leading- and trailing-edge reinforcements, sandwich cores or any region — on the upper/lower surface over chordwise '
+                    'and spanwise intervals, with spanwise tables for positions, widths and thickness scales, and shear webs with their own '
+                    'laminate and position. "thin_wall": one shell, one spar cap and isotropic webs. Thin-walled '
                     'section properties (mass, EA, principal EI, multi-cell GJ, GA, inertias, centre-of-mass offset, structural twist) feed the '
                     'modal, Campbell and flexible-performance blocks; the layup feeds the CalculiX shell model.',
         inputs=[port('spec', 'rotor_spec')],
@@ -328,7 +333,8 @@ BLOCKS = {
                   'spar_cap': {'E_pa': 4.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1950.0, 'thickness_m': 0.02, 'tip_thickness_m': 0.004,
                                'centre': 0.3, 'width': 0.2},
                   'webs': [{'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.2},
-                           {'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.4}]}),
+                           {'E_pa': 1.0e10, 'G_pa': 4.0e9, 'density_kg_m3': 1900.0, 'thickness_m': 0.008, 'position': 0.4}],
+                  **default_composite()}),
     'calculix_blade_modes': dict(
         family='specific', category='Structural dynamics', label='Blade shell modes (CalculiX)',
         description='3-D shell finite-element model of the blade from the layup (S4 shells, webs, clamped root), natural frequencies with the '

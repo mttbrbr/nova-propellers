@@ -36,7 +36,22 @@ def deck(layup, *, span_elements=30, perimeter_points=48, modes=10):
     fractions = np.array([s['fraction'] for s in stations])
     x_grid = np.linspace(0.0, 1.0, span_elements + 1)
     shell, cap, webs = layup['shell'], layup.get('spar_cap'), layup.get('webs') or []
+    composite = None
+    if layup.get('composite'):
+        from .layup import Layup, LayupError, _at
+        try:
+            composite = Layup(layup['composite'])
+        except LayupError as exc:
+            raise ShellError(str(exc)) from exc
+        webs = composite.webs
     half = perimeter_points // 2
+    groups = {}  # composite: rounded wall properties → element set
+
+    def composite_set(wall):
+        key = tuple(float(f'{v:.4g}') for v in (wall['E'], wall['G'], wall['rho'], wall['t']))
+        if key not in groups:
+            groups[key] = f'LAM{len(groups)}'
+        return groups[key]
     nodes = []
     rings = []
     for i, x in enumerate(x_grid):
@@ -69,19 +84,27 @@ def deck(layup, *, span_elements=30, perimeter_points=48, modes=10):
         a, b = rings[i], rings[i + 1]
         band = min(int(i / span_elements * bands), bands - 1)
         n = len(a['nodes'])
+        if composite is not None:
+            xm = 0.5 * (x_grid[i] + x_grid[i + 1])
+            region_at, _ = composite.station(xm, 0.5 * (a['chord'] + b['chord']))
         for k in range(n):
             k2 = (k + 1) % n
             chordwise = 0.5 * (a['chordwise'][k] + a['chordwise'][k2])
+            if composite is not None:
+                surface = 'upper' if k < a['upper_count'] - 1 else ('te' if k == a['upper_count'] - 1 else 'lower')
+                add(composite_set(region_at(chordwise, surface)), (a['nodes'][k], a['nodes'][k2], b['nodes'][k2], b['nodes'][k]))
+                continue
             region = 'CAP' if cap and abs(chordwise - cap['centre']) <= cap['width'] / 2 else 'SHELL'
             add(f'{region}{band}', (a['nodes'][k], a['nodes'][k2], b['nodes'][k2], b['nodes'][k]))
     # shear webs: strips between the upper and lower surface points nearest to the web position
     for j, web in enumerate(webs):
         divisions = 4
         strips = []
-        for ring in rings:
-            upper_index = int(np.argmin(np.abs(ring['upper'][:, 0] - web['position'])))
+        for ring, xr in zip(rings, x_grid):
+            position = _at(web['position'], xr, 'web position') if composite is not None else web['position']
+            upper_index = int(np.argmin(np.abs(ring['upper'][:, 0] - position)))
             lower_loop = ring['chordwise'][ring['upper_count']:]
-            lower_index = ring['upper_count'] + int(np.argmin(np.abs(lower_loop - web['position'])))
+            lower_index = ring['upper_count'] + int(np.argmin(np.abs(lower_loop - position)))
             top, bottom = np.array(nodes[ring['nodes'][upper_index] - 1]), np.array(nodes[ring['nodes'][lower_index] - 1])
             column = [ring['nodes'][lower_index]]
             for d in range(1, divisions):
@@ -91,8 +114,17 @@ def deck(layup, *, span_elements=30, perimeter_points=48, modes=10):
             strips.append(column)
         for i in range(span_elements):
             band = min(int(i / span_elements * bands), bands - 1)
+            if composite is not None:
+                xm = 0.5 * (x_grid[i] + x_grid[i + 1])
+                if not web['span'][0] <= xm <= web['span'][1]:
+                    continue
+                _, station_webs = composite.station(xm, 0.5 * (rings[i]['chord'] + rings[i + 1]['chord']))
+                found = next(w for w in station_webs if w['name'] == web['name'])
+                name = composite_set({'E': found['E_pa'], 'G': found['G_pa'], 'rho': found['density_kg_m3'], 't': found['thickness_m']})
+            else:
+                name = f'WEB{j}_{band}'
             for d in range(divisions):
-                add(f'WEB{j}_{band}', (strips[i][d], strips[i][d + 1], strips[i + 1][d + 1], strips[i + 1][d]))
+                add(name, (strips[i][d], strips[i][d + 1], strips[i + 1][d + 1], strips[i + 1][d]))
     lines = ['** Nova blade shell model (CalculiX)', '*NODE']
     lines += [f'{n}, {p[0]:.8e}, {p[1]:.8e}, {p[2]:.8e}' for n, p in enumerate(nodes, 1)]
     lines.append('*ELEMENT, TYPE=S4, ELSET=EALL')
@@ -103,7 +135,13 @@ def deck(layup, *, span_elements=30, perimeter_points=48, modes=10):
     lines.append('*NSET, NSET=ROOT')
     root = rings[0]['nodes']
     lines += [', '.join(str(m) for m in root[k:k + 16]) for k in range(0, len(root), 16)]
+    properties = {name: key for key, name in groups.items()}
     for name in sets:
+        if name in properties:
+            E, G, rho, t = properties[name]
+            lines += _material_lines(f'M_{name}', E, G, rho)
+            lines += [f'*SHELL SECTION, ELSET={name}, MATERIAL=M_{name}', f'{t:.6e}']
+            continue
         band = int(re.search(r'(\d+)$', name)[1])
         x = (band + 0.5) / bands
         if name.startswith('SHELL'):
