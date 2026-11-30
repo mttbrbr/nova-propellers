@@ -33,9 +33,13 @@ def _check(element):
     return element
 
 
-def element_block(kind, keys):
+def element_block(kind, keys, defaults_of=None):
+    """Handler appending one element; `defaults_of` names the catalogue block whose defaults fill missing settings."""
     def handler(node, args):
         config = node.get('config', {})
+        if defaults_of:
+            from .catalog import BLOCKS
+            config = {**BLOCKS[defaults_of]['defaults'], **config}
         return _chain(args, _check({'element': kind, **{k: copy.deepcopy(config[k]) for k in keys if k in config}}))
     return handler
 
@@ -76,12 +80,8 @@ def torque_law(node, args):
     return out
 
 
-def rotor_dynamics(node, args, cancelled=None):
-    config = node.get('config', {})
-    spec = rotors.merged(args['spec'])
-    built, rotor, fluid = rotors.build(spec)
-    if built['kind'] != 'hawt':
-        raise ControlBlockError('The rotor plant models horizontal-axis turbines')
+def _aero_tables(spec, built, rotor, config, cancelled=None):
+    """Cp(λ, β) and C_T(λ, β) from Nova's BEMT on a grid of tip-speed ratios and pitch angles (relative to the geometry)."""
     tsr = np.asarray(config.get('tsr_grid') or np.linspace(1.0, 14.0, 14), float)
     pitch = np.asarray(config.get('pitch_grid') or [-2.0, 0.0, 2.0, 4.0, 6.0, 9.0, 12.0, 16.0, 20.0, 25.0, 30.0], float)
     if len(tsr) < 2 or len(pitch) < 2 or np.any(np.diff(tsr) <= 0) or np.any(np.diff(pitch) <= 0):
@@ -109,8 +109,11 @@ def rotor_dynamics(node, args, cancelled=None):
             if not good.any():
                 raise ControlBlockError(f'No BEMT solution at pitch {pitch[j]:g}°')
             table[:, j] = np.interp(tsr, tsr[good], table[good, j])
+    return tsr, pitch, cp, ct
+
+
+def _rotor_inertia(config, args, rotor, notes):
     inertia = config.get('inertia_kg_m2')
-    notes = []
     if inertia is None:
         blade = args.get('blade')
         if blade is None:
@@ -123,6 +126,18 @@ def rotor_dynamics(node, args, cancelled=None):
         inertia += float(config.get('generator_inertia_kg_m2', 0.0)) * float(config.get('gearbox_ratio', 1.0)) ** 2
         notes.append(f'Rotor inertia {inertia:.4g} kg·m² from the blade structure' + (', hub' if args.get('hub') else '')
                      + ' and the generator reflected through the gearbox')
+    return float(inertia)
+
+
+def rotor_dynamics(node, args, cancelled=None):
+    config = node.get('config', {})
+    spec = rotors.merged(args['spec'])
+    built, rotor, fluid = rotors.build(spec)
+    if built['kind'] != 'hawt':
+        raise ControlBlockError('The rotor plant models horizontal-axis turbines')
+    tsr, pitch, cp, ct = _aero_tables(spec, built, rotor, config, cancelled)
+    notes = []
+    inertia = _rotor_inertia(config, args, rotor, notes)
     names = {k: config.get(k, default) for k, default in (('wind', 'wind_speed'), ('generator_torque', 'gen_torque'), ('pitch', 'pitch'),
                                                           ('speed', 'rotor_speed'), ('aero_torque', 'aero_torque'), ('power', 'power'),
                                                           ('thrust', 'thrust'), ('tsr', 'tsr'))}
@@ -173,7 +188,8 @@ def control_simulation(node, args, cancelled=None):
 
 DYNAMIC_SIGNALS = (('wind', 'wind_speed'), ('generator_torque', 'gen_torque'), ('pitch', 'pitch'), ('speed', 'rotor_speed'), ('power', 'power'),
                    ('aero_power', 'aero_power'), ('thrust', 'thrust'), ('tower_top_fa', 'tower_top_fa'), ('tower_top_ss', 'tower_top_ss'),
-                   ('tip_flap', 'tip_flap'), ('root_flap_moment', 'root_flap_moment'), ('tsr', 'tsr'))
+                   ('tip_flap', 'tip_flap'), ('root_flap_moment', 'root_flap_moment'), ('tsr', 'tsr'),
+                   ('tower_top_fa_velocity', 'tower_top_fa_velocity'), ('tower_top_fa_acceleration', 'tower_top_fa_acceleration'))
 
 
 def turbine_dynamics(node, args):
@@ -195,5 +211,220 @@ def turbine_dynamics(node, args):
     if item.get('tower') is None:
         notes.append('No tower connected: the hub is fixed (blade dynamics and rotor speed only)')
     out = _chain(args, item)
+    out['notes'] = notes
+    return out
+
+
+# ------------------------------------------------------------------ sensors, actuators, filters
+
+SENSOR_KEYS = ('input', 'output', 'gain', 'bias', 'drift_per_s', 'noise_std', 'time_constant_s', 'delay_s', 'sample_rate_hz', 'resolution',
+               'min', 'max', 'seed', 'failure')
+ACTUATOR_KEYS = ('input', 'output', 'kind', 'time_constant_s', 'frequency_hz', 'damping', 'rate_limit', 'min', 'max', 'delay_s', 'initial')
+FILTER_KEYS = ('input', 'output', 'kind', 'frequency_hz', 'damping', 'notch_damping')
+
+# Typical measurement chains (values are starting points, to be replaced with the datasheet of the actual sensor).
+SENSOR_PRESETS = {
+    'rotor_speed_encoder': {'input': 'rotor_speed', 'output': 'rotor_speed_measured', 'noise_std': 0.002, 'sample_rate_hz': 100.0,
+                            'resolution': 0.0005, 'time_constant_s': 0.0},
+    'generator_speed': {'input': 'rotor_speed', 'output': 'generator_speed_measured', 'noise_std': 0.001, 'sample_rate_hz': 200.0},
+    'pitch_encoder': {'input': 'pitch', 'output': 'pitch_measured', 'noise_std': 0.02, 'resolution': 0.01, 'sample_rate_hz': 100.0},
+    'nacelle_anemometer': {'input': 'wind_speed', 'output': 'wind_measured', 'gain': 0.9, 'noise_std': 0.3, 'time_constant_s': 1.0,
+                           'sample_rate_hz': 4.0},
+    'tower_accelerometer': {'input': 'tower_top_fa_acceleration', 'output': 'tower_acc_measured', 'noise_std': 0.01, 'sample_rate_hz': 200.0,
+                            'time_constant_s': 0.005},
+    'blade_root_strain': {'input': 'root_flap_moment', 'output': 'root_moment_measured', 'gain': 1.0, 'noise_std': 1000.0,
+                          'drift_per_s': 0.0, 'sample_rate_hz': 100.0},
+    'power_meter': {'input': 'power', 'output': 'power_measured', 'noise_std': 500.0, 'sample_rate_hz': 50.0, 'time_constant_s': 0.02},
+}
+
+
+def sensor(node, args):
+    config = dict(node.get('config', {}))
+    preset = config.pop('preset', None)
+    if preset:
+        if preset not in SENSOR_PRESETS:
+            raise ControlBlockError(f'Unknown sensor preset {preset!r} ({", ".join(SENSOR_PRESETS)})')
+        config = {**SENSOR_PRESETS[preset], **{k: v for k, v in config.items() if v is not None}}
+    element = _check({'element': 'sensor', **{k: copy.deepcopy(config[k]) for k in SENSOR_KEYS if config.get(k) is not None}})
+    out = _chain(args, element)
+    out['notes'] = [f'Sensor {element["input"]} → {element["output"]}' + (f' (preset {preset})' if preset else '')]
+    return out
+
+
+# ------------------------------------------------------------------ linear model and LQR / LQG
+
+def turbine_linear_model(node, args, cancelled=None):
+    """Linear models of the turbine about steady operating points over a list of wind speeds."""
+    from nova.physics import control_design as cd
+    config = node.get('config', {})
+    spec = rotors.merged(args['spec'])
+    built, rotor, fluid = rotors.build(spec)
+    if built['kind'] != 'hawt':
+        raise ControlBlockError('The linear turbine model applies to horizontal-axis turbines')
+    rated_power, rated_rpm = config.get('rated_power_w'), config.get('rated_rpm')
+    if not rated_power or not rated_rpm:
+        raise ControlBlockError('Set rated_power_w and rated_rpm')
+    winds = sorted(float(v) for v in config.get('wind_speeds') or [])
+    if not 1 <= len(winds) <= 30 or winds[0] <= 0:
+        raise ControlBlockError('Give 1–30 positive wind speeds')
+    tsr, pitch, cp, ct = _aero_tables(spec, built, rotor, config, cancelled)
+    notes = []
+    inertia = _rotor_inertia(config, args, rotor, notes)
+    aero = cd.AeroTable(tsr, pitch, cp, ct, float(rotor.tip_radius_m), fluid.density_kg_m3)
+    N, eta = float(config.get('gearbox_ratio', 1.0)), float(config.get('generator_efficiency', 1.0))
+    tower = None
+    if config.get('include_tower', True) and (args.get('tower') is not None or config.get('tower_frequency_hz')):
+        if config.get('tower_frequency_hz'):
+            mass = config.get('tower_modal_mass_kg')
+            if not mass:
+                raise ControlBlockError('tower_frequency_hz needs tower_modal_mass_kg')
+            w = 2 * math.pi * float(config['tower_frequency_hz'])
+            zeta = float(config.get('tower_damping_pct') or 1.0) / 100
+            tower = {'mass_kg': float(mass), 'stiffness_n_m': float(mass) * w**2, 'damping_ns_m': 2 * zeta * float(mass) * w,
+                     'frequency_hz': float(config['tower_frequency_hz'])}
+        else:
+            blade = args.get('blade')
+            rotor_mass = 0.0
+            if blade is not None:
+                x, mass = (np.array(c) for c in list(zip(*blade['stations']))[:2])
+                rotor_mass = int(rotor.blades) * (np.trapezoid(mass, x) * float(rotor.tip_radius_m - rotor.hub_radius_m) + blade.get('tip_mass_kg', 0.0))
+            rotor_mass += (args.get('hub') or {}).get('mass_kg', 0.0) or 0.0
+            try:
+                tower = cd.tower_mode(args['tower'], args.get('nacelle'), rotor_mass, config.get('tower_damping_pct'))
+            except (ValueError, KeyError) as exc:
+                raise ControlBlockError(f'Tower mode: {exc}') from exc
+            notes.append(f'First fore-aft tower mode {tower["frequency_hz"]:.3f} Hz, equivalent tower-top mass {tower["mass_kg"]:.4g} kg '
+                         f'(nacelle and {rotor_mass:.4g} kg of rotor on top)')
+    controls = tuple(config.get('controls') or ('pitch', 'torque'))
+    points, rows = [], []
+    for V in winds:
+        try:
+            op = cd.operating_point(aero, V, rated_power_w=float(rated_power), rated_speed_rad_s=float(rated_rpm) * math.pi / 30,
+                                    gearbox_ratio=N, efficiency=eta, fine_pitch_deg=float(config.get('fine_pitch_deg', 0.0)),
+                                    min_speed_rad_s=float(config.get('min_rpm', 0.0)) * math.pi / 30)
+            model = cd.linear_model(aero, op, inertia_kg_m2=inertia, gearbox_ratio=N, efficiency=eta, tower=tower,
+                                    pitch_actuator=config.get('pitch_actuator'), torque_actuator=config.get('torque_actuator'),
+                                    controls=controls, torque_law=config.get('torque_law'))
+        except cd.DesignError as exc:
+            raise ControlBlockError(f'{V:g} m/s: {exc}') from exc
+        region = config.get('region', 'all')
+        if region == 'above_rated' and op['region'] != '3' or region == 'below_rated' and op['region'] == '3':
+            continue
+        poles = np.linalg.eigvals(model['A'])
+        d = model['derivatives']
+        rows.append({'wind_speed_m_s': V, 'region': op['region'], 'rotor_rpm': op['rotor_speed'] * 30 / math.pi, 'pitch_deg': op['pitch'],
+                     'generator_torque_nm': op['gen_torque'], 'power_w': op['power'], 'thrust_n': op['thrust'],
+                     'dQ_dpitch_nm_deg': d['dQ_dbeta'], 'dQ_domega_nms': d['dQ_domega'], 'dQ_dV_ns': d['dQ_dV'],
+                     'dT_dpitch_n_deg': d['dT_dbeta'], 'dT_dV_ns_m': d['dT_dV'],
+                     'least_damped_pole_real': float(max(poles.real))})
+        points.append({'value': V, **{k: np.asarray(v).tolist() for k, v in model.items() if k in ('A', 'B', 'Bw', 'C', 'D', 'Dw', 'x0', 'u0', 'y0')},
+                       'operating_point': {k: v for k, v in op.items()}})
+    if not points:
+        raise ControlBlockError('No operating point in the selected region')
+    notes.insert(0, f'{len(points)} linear models (states {", ".join(model["states"])}; inputs {", ".join(model["inputs"])}; disturbance: '
+                    'wind speed) from a bicubic fit of the BEMT Cp(λ, β), C_T(λ, β); rigid drivetrain, quasi-steady aerodynamics')
+    linear = {'kind': 'linear_model', 'states': model['states'], 'inputs': model['inputs'], 'outputs': model['outputs'],
+              'schedule': 'wind_speed', 'points': points, 'tower': tower}
+    above = [r for r in rows if r['region'] == '3']
+    values = {'rotor_inertia_kg_m2': inertia, 'linear_points': len(points)}
+    if above:
+        values['rated_wind_speed_m_s'] = min(r['wind_speed_m_s'] for r in above)
+    return {'model': linear, 'table': {'kind': 'operating_points', 'rows': rows}, 'values': values, 'notes': notes}
+
+
+def _point_model(point):
+    return {k: np.atleast_2d(np.asarray(point[k], float)) if k not in ('x0', 'u0', 'y0') else np.asarray(point[k], float)
+            for k in ('A', 'B', 'Bw', 'C', 'D', 'Dw', 'x0', 'u0', 'y0')}
+
+
+def lqr_controller(node, args):
+    """LQR state feedback (optionally with integral action and a Kalman observer: LQG), one design per linear-model point,
+    gain-scheduled on the wind-speed signal when there are several points."""
+    from nova.physics import control_design as cd
+    from .catalog import BLOCKS
+    config = {**BLOCKS['lqr_controller']['defaults'], **node.get('config', {})}
+    linear = args.get('model')
+    if linear is None:
+        A = config.get('A')
+        if not A:
+            raise ControlBlockError('Connect a linear model or set A, B, C, D, states, inputs and outputs')
+        n = len(A)
+        linear = {'states': config.get('states') or [f'x{i + 1}' for i in range(n)], 'inputs': config.get('inputs') or ['u'],
+                  'outputs': config.get('outputs') or [f'y{i + 1}' for i in range(len(config.get('C') or []))],
+                  'points': [{'value': 0.0, 'A': A, 'B': config.get('B'), 'C': config.get('C'), 'D': config.get('D'),
+                              'Bw': config.get('Bw') or [[0.0]] * n, 'Dw': [[0.0]] * len(config.get('C') or []),
+                              'x0': config.get('x0') or [0.0] * n, 'u0': config.get('u0') or [0.0] * len(config.get('inputs') or ['u']),
+                              'y0': config.get('y0') or [0.0] * len(config.get('C') or [])}]}
+    states, inputs, outputs = linear['states'], linear['inputs'], linear['outputs']
+    feedback = config.get('feedback', 'full_state')
+    if feedback not in ('full_state', 'kalman'):
+        raise ControlBlockError('feedback must be full_state or kalman')
+    state_signals = {**cd.STATE_SIGNALS, **(config.get('state_signals') or {})}
+    output_signals = {o: o for o in outputs}
+    output_signals.update(config.get('measurement_signals') or {})
+    command_signals = {'pitch_command': 'pitch', 'torque_command': 'gen_torque', **(config.get('command_signals') or {})}
+    limits = config.get('limits') or {}
+    integral = list(config.get('integral_outputs') or [])
+    measured = list(config.get('measured_outputs') or [])
+    estimates = config.get('estimate_signals') or {}
+    points, rows, notes = [], [], []
+    worst = math.inf
+    for point in linear['points']:
+        model = {**_point_model(point), 'states': states, 'inputs': inputs, 'outputs': outputs}
+        try:
+            design = cd.lqr(model, state_weights=config.get('state_weights'), input_weights=config.get('input_weights'),
+                            integral_outputs=integral, integral_weights=config.get('integral_weights'))
+            observer = cd.kalman(model, measured=measured, measurement_noise=config.get('measurement_noise'),
+                                 wind_intensity=float(config.get('wind_intensity', 1.0)), state_noise=config.get('state_noise'),
+                                 estimate_wind=bool(config.get('estimate_wind', False))) if feedback == 'kalman' else None
+        except cd.DesignError as exc:
+            raise ControlBlockError(f'Design point {point["value"]:g}: {exc}') from exc
+        K = design['K']
+        entry = {'value': float(point['value']), 'u0': model['u0'].tolist(),
+                 'r': [float(model['y0'][outputs.index(o)]) for o in integral]}
+        if design['Ki'] is not None:
+            entry['Ki'] = design['Ki'].tolist()
+        if observer:
+            extra = len(observer['states']) - len(states)
+            entry['K'] = np.hstack([K, np.zeros((K.shape[0], extra))]).tolist()
+            entry.update({k: observer[k].tolist() for k in ('A', 'B', 'C', 'D', 'L')})
+            entry['y0'] = [float(model['y0'][outputs.index(o)]) for o in measured]
+            xo = model['x0'].tolist() + ([float(point['operating_point']['wind_speed'])] if extra else [])
+            entry['xo'] = xo
+        else:
+            entry['K'] = K.tolist()
+            entry['x0'] = model['x0'].tolist()
+        points.append(entry)
+        for p in cd.poles_table(design['poles']):
+            rows.append({'design_point': float(point['value']), 'loop': 'controller', **p})
+            worst = min(worst, p['damping_ratio'])
+        if observer:
+            for p in cd.poles_table(observer['poles']):
+                rows.append({'design_point': float(point['value']), 'loop': 'observer', **p})
+        gains = {f'K_{u}_{s}': float(K[i, j]) for i, u in enumerate(inputs) for j, s in enumerate(states)}
+        if design['Ki'] is not None:
+            gains.update({f'Ki_{u}_{o}': float(design['Ki'][i, j]) for i, u in enumerate(inputs) for j, o in enumerate(integral)})
+        rows.append({'design_point': float(point['value']), 'loop': 'gains', **gains})
+    element = {'element': 'state_feedback', 'full_state': feedback == 'full_state',
+               'inputs': [{'signal': command_signals.get(u, u), 'min': (limits.get(u) or [None, None])[0], 'max': (limits.get(u) or [None, None])[1]}
+                          for u in inputs],
+               'measurements': [state_signals.get(s, s) for s in states] if feedback == 'full_state' else [output_signals[o] for o in measured],
+               'integral_signals': [output_signals.get(o, o) for o in integral],
+               'schedule_signal': config.get('schedule_signal', 'wind_speed') if len(points) > 1 else None, 'points': points}
+    if estimates and feedback == 'kalman':
+        observer_states = states + (['wind_speed'] if config.get('estimate_wind') else [])
+        unknown = set(estimates) - set(observer_states)
+        if unknown:
+            raise ControlBlockError(f'estimate_signals: unknown states {", ".join(sorted(unknown))}')
+        element['estimates'] = [{'index': observer_states.index(s), 'signal': sig} for s, sig in estimates.items()]
+    _check(element)
+    notes.append(f'{"LQG (LQR + steady-state Kalman observer)" if feedback == "kalman" else "LQR full-state feedback"} on states '
+                 f'{", ".join(states)}' + (f' with integral action on {", ".join(integral)}' if integral else '')
+                 + (f'; {len(points)} design points scheduled on {element["schedule_signal"]}' if len(points) > 1 else ''))
+    if feedback == 'kalman' and config.get('estimate_wind'):
+        notes.append('The observer estimates the wind speed as a random-walk state (wind-speed estimator)')
+    out = _chain(args, element)
+    out['table'] = {'kind': 'lqr_design', 'rows': rows}
+    out['values'] = {'closed_loop_min_damping': float(worst), 'design_points': len(points)}
     out['notes'] = notes
     return out

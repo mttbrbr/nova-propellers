@@ -19,7 +19,7 @@ import copy
 from nova.physics.rotors import DEFAULTS
 
 TYPES = ('record', 'rotor_spec', 'rotor_result', 'table', 'report', 'openfast_case', 'hub', 'nacelle', 'tower', 'blade',
-         'attachment', 'modal', 'layup', 'farm_turbine', 'farm_layout', 'wind_climate', 'dynamics')
+         'attachment', 'modal', 'layup', 'farm_turbine', 'farm_layout', 'wind_climate', 'dynamics', 'linear_model')
 
 
 def port(name, kind, optional=False, label=None):
@@ -450,7 +450,63 @@ BLOCKS = {
                   'generator_inertia_kg_m2': 0.0, 'gearbox_ratio': 1.0, 'generator_efficiency': 1.0, 'max_step_s': 0.02,
                   'wind': 'wind_speed', 'generator_torque': 'gen_torque', 'pitch': 'pitch', 'speed': 'rotor_speed', 'power': 'power',
                   'aero_power': 'aero_power', 'thrust': 'thrust', 'tower_top_fa': 'tower_top_fa', 'tower_top_ss': 'tower_top_ss',
-                  'tip_flap': 'tip_flap', 'root_flap_moment': 'root_flap_moment', 'tsr': 'tsr'}),
+                  'tip_flap': 'tip_flap', 'root_flap_moment': 'root_flap_moment', 'tsr': 'tsr',
+                  'tower_top_fa_velocity': 'tower_top_fa_velocity', 'tower_top_fa_acceleration': 'tower_top_fa_acceleration'}),
+    'sensor': dict(
+        family='general', category='Control', label='Sensor',
+        description='Measurement of a signal as the controller sees it: bandwidth (first-order lag), delay, gain error, bias, drift, '
+                    'Gaussian noise, resolution, range, sample rate and an optional failure (stuck, zero, offset) from a given time. Presets '
+                    'for the rotor-speed encoder, generator speed, pitch encoder, nacelle anemometer, tower accelerometer, blade-root '
+                    'strain gauge and power meter; set fields override the preset.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'preset': 'rotor_speed_encoder', 'input': None, 'output': None, 'gain': None, 'bias': None, 'drift_per_s': None,
+                  'noise_std': None, 'time_constant_s': None, 'delay_s': None, 'sample_rate_hz': None, 'resolution': None, 'min': None,
+                  'max': None, 'seed': 0, 'failure': None}),
+    'actuator': dict(
+        family='general', category='Control', label='Actuator',
+        description='From a command to the applied value: ideal, first-order lag or second-order dynamics with rate and position limits '
+                    'and a delay (pitch drive, generator torque converter, yaw drive).',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'input': 'pitch_command', 'output': 'pitch', 'kind': 'second_order', 'time_constant_s': 0.1, 'frequency_hz': 1.6,
+                  'damping': 0.8, 'rate_limit': 8.0, 'min': 0.0, 'max': 90.0, 'delay_s': 0.0, 'initial': None}),
+    'signal_filter': dict(
+        family='general', category='Control', label='Filter',
+        description='Low-pass (first or second order), high-pass, band-pass or notch filter between two signals (e.g. a notch at the '
+                    'tower frequency on the measured rotor speed), discretised with the bilinear transform.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'input': 'rotor_speed_measured', 'output': 'rotor_speed_filtered', 'kind': 'lowpass2', 'frequency_hz': 1.0,
+                  'damping': 0.7, 'notch_damping': 0.01}),
+    'turbine_linear_model': dict(
+        family='specific', category='Control', label='Linear turbine model',
+        description='Linear models of the turbine for control design at a list of wind speeds: steady operating point (optimal λ below '
+                    'rated, rated speed and power with pitch above), rotor speed, first fore-aft tower mode with aerodynamic damping, '
+                    'pitch and torque actuators. Aerodynamic derivatives from the BEMT Cp(λ, β), C_T(λ, β).',
+        inputs=[port('spec', 'rotor_spec'), port('blade', 'blade', True), port('tower', 'tower', True), port('nacelle', 'nacelle', True),
+                port('hub', 'hub', True)],
+        outputs=[port('model', 'linear_model'), port('table', 'table'), port('values', 'record')],
+        defaults={'wind_speeds': [6.0, 8.0, 10.0, 12.0, 14.0, 17.0, 20.0, 24.0], 'rated_power_w': None, 'rated_rpm': None, 'min_rpm': 0.0,
+                  'fine_pitch_deg': 0.0, 'region': 'all', 'controls': ['pitch', 'torque'], 'torque_law': None,
+                  'pitch_actuator': {'kind': 'first_order', 'time_constant_s': 0.1}, 'torque_actuator': {'kind': 'ideal'},
+                  'include_tower': True, 'tower_frequency_hz': None, 'tower_modal_mass_kg': None, 'tower_damping_pct': None,
+                  'inertia_kg_m2': None, 'generator_inertia_kg_m2': 0.0, 'gearbox_ratio': 1.0, 'generator_efficiency': 1.0,
+                  'tsr_grid': None, 'pitch_grid': None}),
+    'lqr_controller': dict(
+        family='general', category='Control', label='LQR / LQG controller',
+        description='Linear-quadratic regulator on the connected linear model (or your A, B, C, D): weights on states and inputs (numbers '
+                    'or Bryson maxima {"max": value}), optional integral action on outputs, full-state feedback or a Kalman observer on '
+                    'the measured outputs (LQG, optional wind-speed estimate). With several model points the gains are scheduled on a '
+                    'signal. Emits the controller as a control element, the gains and the closed-loop poles.',
+        inputs=[port('dynamics', 'dynamics', True), port('model', 'linear_model', True)],
+        outputs=[port('dynamics', 'dynamics'), port('table', 'table'), port('values', 'record')],
+        defaults={'feedback': 'kalman', 'state_weights': {'rotor_speed': {'max': 0.05}},
+                  'input_weights': {'pitch_command': {'max': 2.0}, 'torque_command': {'max': 1.0e5}},
+                  'integral_outputs': ['rotor_speed'], 'integral_weights': {'rotor_speed': {'max': 0.02}},
+                  'measured_outputs': ['rotor_speed', 'pitch'], 'measurement_noise': {'rotor_speed': 1.0e-4, 'pitch': 1.0e-3},
+                  'measurement_signals': {}, 'state_signals': {}, 'command_signals': {}, 'wind_intensity': 1.0, 'state_noise': None,
+                  'estimate_wind': True, 'estimate_signals': {'wind_speed': 'wind_estimate'},
+                  'limits': {'pitch_command': [0.0, 90.0], 'torque_command': [0.0, None]}, 'schedule_signal': 'wind_estimate',
+                  'A': None, 'B': None, 'C': None, 'D': None, 'Bw': None, 'x0': None, 'u0': None, 'y0': None,
+                  'states': None, 'inputs': None, 'outputs': None}),
     'control_simulation': dict(
         family='general', category='Control', label='Control simulation',
         description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '

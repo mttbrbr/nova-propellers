@@ -263,9 +263,11 @@ class Turbine:
         self.psi = (self.psi + self.omega * dt) % (2 * math.pi)
         nt, nb = self.system.nt, self.system.nb
         top = self.tower.A_u @ self.x[:nt]
+        top_v, top_a = self.tower.A_u @ self.v[:nt], self.tower.A_u @ self.a[:nt]
         q1 = self.x[nt:nt + nb]
         return {'aero_torque': torque, 'thrust': thrust, 'aero_power': torque * self.omega,
-                'tower_top_fa': float(top[2]), 'tower_top_ss': float(top[1]), 'tip_flap_b1': float(self.tip_w @ q1),
+                'tower_top_fa': float(top[2]), 'tower_top_ss': float(top[1]),
+                'tower_top_fa_velocity': float(top_v[2]), 'tower_top_fa_acceleration': float(top_a[2]), 'tip_flap_b1': float(self.tip_w @ q1),
                 'root_flap_moment_b1': float(self.root_moment @ q1),
                 'alpha_tip_b1': float(alpha[0, -1]) if alpha is not None else None}
 
