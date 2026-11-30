@@ -281,15 +281,31 @@ def _weights(names, spec, label):
     return np.diag(out)
 
 
-def lqr(model, *, state_weights, input_weights, integral_outputs=(), integral_weights=None):
-    """Continuous LQR with optional integral action on outputs. Returns K, Ki and the closed-loop poles."""
+def lqr(model, *, state_weights, input_weights, integral_outputs=(), integral_weights=None, input_rate_weights=None):
+    """Continuous LQR with optional integral action on outputs. Returns K, Ki and the closed-loop poles.
+
+    With `input_rate_weights` the inputs become states and their rates the control variables (u̇ = v), so the design
+    penalises how fast the actuators move (pitch rate); then `input_weights` act on the input levels and may be zero,
+    and the result also holds Ku, the feedback of the current input deviation."""
     from scipy.linalg import solve_continuous_are
     A, B, C, D = model['A'], model['B'], model['C'], model['D']
     n, m = B.shape
     Q = _weights(model['states'], state_weights, 'State weights')
     R = _weights(model['inputs'], input_weights, 'Input weights')
-    if np.any(np.diag(R) <= 0):
+    rate = input_rate_weights is not None
+    if rate:
+        Rv = _weights(model['inputs'], input_rate_weights, 'Input-rate weights')
+        if np.any(np.diag(Rv) <= 0):
+            raise DesignError('Every control input needs a positive rate weight')
+        A = np.block([[A, B], [np.zeros((m, n + m))]])
+        Q = np.block([[Q, np.zeros((n, m))], [np.zeros((m, n)), R]])
+        C = np.hstack([C, D])
+        D = np.zeros_like(D)
+        B = np.vstack([np.zeros((n, m)), np.eye(m)])
+        R = Rv
+    elif np.any(np.diag(R) <= 0):
         raise DesignError('Every control input needs a positive weight')
+    size = A.shape[0]
     rows = []
     for name in integral_outputs:
         if name not in model['outputs']:
@@ -299,13 +315,13 @@ def lqr(model, *, state_weights, input_weights, integral_outputs=(), integral_we
     if k:
         if np.any(np.abs(D[rows]) > 0):
             raise DesignError('Integrated outputs must not depend directly on the inputs')
-        Aa = np.zeros((n + k, n + k))
-        Aa[:n, :n] = A
-        Aa[n:, :n] = C[rows]
+        Aa = np.zeros((size + k, size + k))
+        Aa[:size, :size] = A
+        Aa[size:, :size] = C[rows]
         Ba = np.vstack([B, np.zeros((k, m))])
-        Qa = np.zeros((n + k, n + k))
-        Qa[:n, :n] = Q
-        Qa[n:, n:] = _weights(list(integral_outputs), integral_weights, 'Integral weights')
+        Qa = np.zeros((size + k, size + k))
+        Qa[:size, :size] = Q
+        Qa[size:, size:] = _weights(list(integral_outputs), integral_weights, 'Integral weights')
     else:
         Aa, Ba, Qa = A, B, Q
     try:
@@ -316,7 +332,8 @@ def lqr(model, *, state_weights, input_weights, integral_outputs=(), integral_we
     poles = np.linalg.eigvals(Aa - Ba @ Ka)
     if np.any(poles.real >= 0):
         raise DesignError('The LQR closed loop is not stable; increase the state or integral weights')
-    return {'K': Ka[:, :n], 'Ki': Ka[:, n:] if k else None, 'poles': poles, 'integral_rows': rows}
+    return {'K': Ka[:, :n], 'Ku': Ka[:, n:size] if rate else None, 'Ki': Ka[:, size:] if k else None, 'poles': poles,
+            'integral_rows': rows}
 
 
 def kalman(model, *, measured, measurement_noise, wind_intensity, state_noise=None, estimate_wind=False):

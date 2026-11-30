@@ -373,7 +373,8 @@ def lqr_controller(node, args):
         model = {**_point_model(point), 'states': states, 'inputs': inputs, 'outputs': outputs}
         try:
             design = cd.lqr(model, state_weights=config.get('state_weights'), input_weights=config.get('input_weights'),
-                            integral_outputs=integral, integral_weights=config.get('integral_weights'))
+                            integral_outputs=integral, integral_weights=config.get('integral_weights'),
+                            input_rate_weights=config.get('input_rate_weights'))
             observer = cd.kalman(model, measured=measured, measurement_noise=config.get('measurement_noise'),
                                  wind_intensity=float(config.get('wind_intensity', 1.0)), state_noise=config.get('state_noise'),
                                  estimate_wind=bool(config.get('estimate_wind', False))) if feedback == 'kalman' else None
@@ -384,6 +385,8 @@ def lqr_controller(node, args):
                  'r': [float(model['y0'][outputs.index(o)]) for o in integral]}
         if design['Ki'] is not None:
             entry['Ki'] = design['Ki'].tolist()
+        if design['Ku'] is not None:
+            entry['Ku'] = design['Ku'].tolist()
         if observer:
             extra = len(observer['states']) - len(states)
             entry['K'] = np.hstack([K, np.zeros((K.shape[0], extra))]).tolist()
@@ -406,8 +409,8 @@ def lqr_controller(node, args):
             gains.update({f'Ki_{u}_{o}': float(design['Ki'][i, j]) for i, u in enumerate(inputs) for j, o in enumerate(integral)})
         rows.append({'design_point': float(point['value']), 'loop': 'gains', **gains})
     element = {'element': 'state_feedback', 'full_state': feedback == 'full_state',
-               'inputs': [{'signal': command_signals.get(u, u), 'min': (limits.get(u) or [None, None])[0], 'max': (limits.get(u) or [None, None])[1]}
-                          for u in inputs],
+               'inputs': [{'signal': command_signals.get(u, u), 'min': (limits.get(u) or [None, None])[0], 'max': (limits.get(u) or [None, None])[1],
+                           'rate': (config.get('rate_limits') or {}).get(u)} for u in inputs],
                'measurements': [state_signals.get(s, s) for s in states] if feedback == 'full_state' else [output_signals[o] for o in measured],
                'integral_signals': [output_signals.get(o, o) for o in integral],
                'schedule_signal': config.get('schedule_signal', 'wind_speed') if len(points) > 1 else None, 'points': points}
@@ -420,6 +423,7 @@ def lqr_controller(node, args):
     _check(element)
     notes.append(f'{"LQG (LQR + steady-state Kalman observer)" if feedback == "kalman" else "LQR full-state feedback"} on states '
                  f'{", ".join(states)}' + (f' with integral action on {", ".join(integral)}' if integral else '')
+                 + ('; input rates weighted (the controller integrates the command rate)' if config.get('input_rate_weights') else '')
                  + (f'; {len(points)} design points scheduled on {element["schedule_signal"]}' if len(points) > 1 else ''))
     if feedback == 'kalman' and config.get('estimate_wind'):
         notes.append('The observer estimates the wind speed as a random-walk state (wind-speed estimator)')

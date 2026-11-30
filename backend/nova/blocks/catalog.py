@@ -493,7 +493,7 @@ BLOCKS = {
     'lqr_controller': dict(
         family='general', category='Control', label='LQR / LQG controller',
         description='Linear-quadratic regulator on the connected linear model (or your A, B, C, D): weights on states and inputs (numbers '
-                    'or Bryson maxima {"max": value}), optional integral action on outputs, full-state feedback or a Kalman observer on '
+                    'or Bryson maxima {"max": value}), optional weights on the input rates (actuator speed, e.g. pitch rate) and rate limits, optional integral action on outputs, full-state feedback or a Kalman observer on '
                     'the measured outputs (LQG, optional wind-speed estimate). With several model points the gains are scheduled on a '
                     'signal. Emits the controller as a control element, the gains and the closed-loop poles.',
         inputs=[port('dynamics', 'dynamics', True), port('model', 'linear_model', True)],
@@ -504,6 +504,7 @@ BLOCKS = {
                   'measured_outputs': ['rotor_speed', 'pitch'], 'measurement_noise': {'rotor_speed': 1.0e-4, 'pitch': 1.0e-3},
                   'measurement_signals': {}, 'state_signals': {}, 'command_signals': {}, 'wind_intensity': 1.0, 'state_noise': None,
                   'estimate_wind': True, 'estimate_signals': {'wind_speed': 'wind_estimate'},
+                  'input_rate_weights': None, 'rate_limits': {'pitch_command': 8.0},
                   'limits': {'pitch_command': [0.0, 90.0], 'torque_command': [0.0, None]}, 'schedule_signal': 'wind_estimate',
                   'A': None, 'B': None, 'C': None, 'D': None, 'Bw': None, 'x0': None, 'u0': None, 'y0': None,
                   'states': None, 'inputs': None, 'outputs': None}),

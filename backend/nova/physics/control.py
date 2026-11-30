@@ -540,6 +540,7 @@ class StateFeedback:
         if not self.inputs:
             raise ControlError('The state-feedback controller needs at least one output signal')
         self.limits = [(i.get('min'), i.get('max')) for i in item['inputs']]
+        self.rates = [i.get('rate') for i in item['inputs']]
         self.measurements = [_name(m, 'Measured signal') for m in item.get('measurements') or []]
         self.full_state = bool(item.get('full_state', False))
         self.integral_signals = [_name(s, 'Integrated signal') for s in item.get('integral_signals') or []]
@@ -565,6 +566,7 @@ class StateFeedback:
         self.estimates = [(int(e['index']), _name(e['signal'], 'Estimate signal')) for e in item.get('estimates') or []]
         self.xhat = None
         self.z = np.zeros(len(self.integral_signals))
+        self.u = None  # absolute command, integrated from the rate when the design weights input rates
         self.discrete = None
 
     def _blend(self, s):
@@ -600,15 +602,26 @@ class StateFeedback:
             if self.xhat is None:  # absolute estimate, so a moving scheduled operating point stays consistent
                 self.xhat = point['xo'].copy()
             dx = self.xhat - point['xo']
-        du = -point['K'] @ dx
+        law = -point['K'] @ dx
         if self.integral_signals:
-            du -= point['Ki'] @ self.z
-        u = point['u0'] + du
-        saturated = np.zeros(len(u), bool)
+            law -= point['Ki'] @ self.z
+        saturated = np.zeros(len(self.inputs), bool)
+        if 'Ku' in point:
+            if self.u is None:
+                self.u = np.array([signals.get(name, u0) for name, u0 in zip(self.inputs, point['u0'])], float)
+            rate = law - point['Ku'] @ (self.u - point['u0'])
+            for k, limit in enumerate(self.rates):
+                if limit is not None and abs(rate[k]) > limit:
+                    rate[k], saturated[k] = math.copysign(limit, rate[k]), True
+            u = self.u + rate * dt
+        else:
+            u = point['u0'] + law
         for k, (low, high) in enumerate(self.limits):
             clipped = min(max(u[k], low if low is not None else -math.inf), high if high is not None else math.inf)
-            saturated[k] = clipped != u[k]
+            saturated[k] |= clipped != u[k]
             u[k] = clipped
+        if self.u is not None:
+            self.u = u.copy()
         for name, value in zip(self.inputs, u):
             signals[name] = float(value)
         if self.integral_signals:

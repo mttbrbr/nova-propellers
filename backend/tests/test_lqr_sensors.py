@@ -113,6 +113,31 @@ class TurbineModel(unittest.TestCase):
         self.assertEqual(loops, {'controller', 'observer', 'gains'})
 
 
+    def test_rate_weighted_lqr_respects_a_rate_limited_pitch_drive(self):
+        """A pitch drive limited to 8 °/s: weighting the pitch rate in the design keeps the loop well damped."""
+        model = control_blocks.turbine_linear_model(
+            {'config': {'wind_speeds': [13.0, 16.0], 'rated_power_w': 20000.0, 'rated_rpm': RATED_RPM, 'inertia_kg_m2': 300.0,
+                        'controls': ['pitch'], 'include_tower': False, **GRIDS}}, {'spec': self.spec})['model']
+        config = {'feedback': 'full_state', 'state_weights': {'rotor_speed': {'max': 0.1}}, 'input_weights': {'pitch_command': 0.0},
+                  'input_rate_weights': {'pitch_command': {'max': 4.0}}, 'rate_limits': {'pitch_command': 8.0},
+                  'integral_outputs': ['rotor_speed'], 'integral_weights': {'rotor_speed': {'max': 0.05}},
+                  'limits': {'pitch_command': [0.0, 30.0]}, 'schedule_signal': 'wind_speed', 'estimate_wind': False, 'estimate_signals': {}}
+        controller = control_blocks.lqr_controller({'config': config}, {'model': model})
+        op = model['points'][0]['operating_point']
+        plant = control_blocks.rotor_dynamics({'config': {'inertia_kg_m2': 300.0, 'initial_rpm': RATED_RPM, **GRIDS}}, {'spec': self.spec})
+        elements = [{'element': 'source', 'output': 'wind_speed', 'kind': 'step', 'value': 13.0, 'amplitude': 2.0, 'time': 5.0},
+                    {'element': 'source', 'output': 'gen_torque', 'kind': 'constant', 'value': op['gen_torque']},
+                    *controller['dynamics'],
+                    {'element': 'actuator', 'input': 'pitch', 'output': 'pitch_applied', 'kind': 'first_order', 'time_constant_s': 0.1,
+                     'rate_limit': 8.0},
+                    {**plant['dynamics'][0], 'pitch': 'pitch_applied'}]
+        t, s = control.simulate(elements, duration=30.0, dt=0.01, initial={'pitch': op['pitch'], 'pitch_applied': op['pitch']})
+        self.assertLessEqual(np.max(np.abs(np.diff(s['pitch']))) / 0.01, 8.0 + 1e-6)
+        late = t > 20.0
+        self.assertLess(np.std(s['rotor_speed'][late]), 1e-3 * RATED)
+        self.assertAlmostEqual(s['rotor_speed'][-1], RATED, delta=2e-3 * RATED)
+
+
 class Measurement(unittest.TestCase):
     def _run(self, element, source, duration=10.0, dt=0.01):
         return control.simulate([source, element], duration=duration, dt=dt)
