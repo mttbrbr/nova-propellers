@@ -88,7 +88,9 @@ BLOCKS = {
                   'max_evaluations': 80, 'grid_levels': 5}),
     'design_optimizer': dict(
         family='general', category='Studies', label='Design optimiser',
-        description='Optimises specification fields for one objective (or a weighted sum of several) over ANY quantity computed downstream '
+        description='Optimises specification fields (including the planform control points geometry.chord_cp1…6 and twist_cp1…6) '
+                    'and settings of the blocks after it (block:<id>:<setting path>, e.g. a spar-cap ply thickness or a controller '
+                    'weight) for one objective (or a weighted sum of several) over ANY quantity computed downstream '
                     '(mass, power, thrust, frequencies, cost, LCOE…): every candidate re-runs the blocks after this one. SQP (SLSQP) or '
                     'COBYLA; hard checks and downstream hard constraints are constraints.',
         inputs=[port('spec', 'rotor_spec')],
@@ -548,4 +550,7 @@ def catalog():
         'blocks': [{'type': key, **copy.deepcopy(spec)} for key, spec in BLOCKS.items()],
         'constraint_presets': preset_catalog(), 'operators': list(OPERATORS),
         'spec_paths': ['geometry.*', 'operating.*', 'fluid.*', 'corrections.*', 'marine.*', 'method', 'section.name'],
+        'planform_paths': [f'geometry.chord_cp{i}' for i in range(1, 7)] + [f'geometry.twist_cp{i}' for i in range(1, 7)],
+        'block_paths': 'block:<block id>:<setting>.<sub>.<index> (blocks downstream of the optimiser, e.g. '
+                       'block:layup:components.2.plies.0.thickness_m)',
     }

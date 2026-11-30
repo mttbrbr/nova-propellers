@@ -760,11 +760,14 @@ def _downstream(nid, checked, lookup, order, outputs, cancelled):
         if lookup[m]['type'] in SUBGRAPH:
             raise BlockError(f'Optimiser {m} is downstream of optimiser {nid}: nested optimisation is not supported')
 
-    def evaluate_chain(own):
+    def evaluate_chain(own, settings=None):
         local = {**outputs, nid: own}
         record, feasible, violation = {}, True, 0.0
+        for target in settings or {}:
+            if target not in chain:
+                raise BlockError(f'Block {target} is not downstream of optimiser {nid}: only blocks after it can be optimised')
         for m in chain:
-            node = lookup[m]
+            node = with_settings(lookup[m], (settings or {}).get(m))
             inbound = checked['inbound'][m]
             missing = sorted({src for src, _ in inbound.values() if src not in local})
             if missing:
@@ -780,6 +783,41 @@ def _downstream(nid, checked, lookup, order, outputs, cancelled):
                 violation += penalty(node.get('config', {}).get('checks') or [], args['values'])
         return record, feasible, violation
     return evaluate_chain
+
+
+def with_settings(node, settings):
+    """Copy of a block with some settings replaced (paths `setting.sub.index`), starting from the catalogue defaults for a
+    setting the block does not override."""
+    if not settings:
+        return node
+    node = copy.deepcopy(node)
+    config = node.setdefault('config', {})
+    defaults = BLOCKS[node['type']]['defaults']
+    for path, value in settings.items():
+        parts = path.split('.')
+        if parts[0] not in defaults:
+            raise BlockError(f'Block {node["id"]} has no setting {parts[0]}')
+        if parts[0] not in config:
+            config[parts[0]] = copy.deepcopy(defaults[parts[0]])
+        if len(parts) == 1:
+            config[parts[0]] = value
+            continue
+        target = config[parts[0]]
+        try:
+            for part in parts[1:-1]:
+                target = target[int(part)] if isinstance(target, list) else target[part]
+            last = parts[-1]
+            if isinstance(target, list):
+                target[int(last)] = value
+            elif isinstance(target, dict):
+                if last not in target and target:
+                    raise KeyError(last)
+                target[last] = value
+            else:
+                raise TypeError(path)
+        except (KeyError, IndexError, ValueError, TypeError):
+            raise BlockError(f'Block {node["id"]}: setting path {path} does not exist') from None
+    return node
 
 
 def execute(workflow, *, progress=None, cancelled=None):
@@ -818,6 +856,8 @@ def execute(workflow, *, progress=None, cancelled=None):
                 if not result['report']['feasible'] and node.get('config', {}).get('on_violation') == 'stop':
                     status = 'violated'
             outputs[nid] = result
+            for target, settings in (result.get('block_settings') or {}).items() if node['type'] in SUBGRAPH else ():
+                lookup[target] = with_settings(lookup[target], settings)  # downstream blocks run with the optimum
             blocks[nid] = {'status': status, 'outputs': result, 'seconds': round(time.perf_counter() - started, 4)}
         except InterruptedError:
             raise

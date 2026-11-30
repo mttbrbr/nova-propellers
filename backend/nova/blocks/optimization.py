@@ -17,6 +17,7 @@ constraints when their checks are hard.
 import contextvars
 import copy
 import math
+import re
 
 import numpy as np
 
@@ -50,6 +51,33 @@ def _integer(config, key, low, high, default):
     return value
 
 
+BLOCK = 'block:'
+STEP = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]{0,63}|\d{1,4})$')
+
+
+def block_path(path):
+    """`block:<node id>:<setting>.<sub>.<index>…` → (node id, path parts); None for a specification path."""
+    if not isinstance(path, str) or not path.startswith(BLOCK):
+        return None
+    try:
+        _, node, setting = path.split(':', 2)
+    except ValueError:
+        raise OptimizationError(f'{path}: write block:<block id>:<setting path>') from None
+    parts = setting.split('.')
+    if not node or not all(STEP.match(p) for p in parts) or parts[0].isdigit():
+        raise OptimizationError(f'{path}: the setting path is names and list indices separated by dots')
+    return node, parts
+
+
+def variable_label(path):
+    """Identifier for a variable in the result record (the last part of a specification path; the block id and the
+    setting path for block settings)."""
+    parsed = block_path(path)
+    if parsed is None:
+        return path.split('.')[-1]
+    return re.sub(r'\W', '_', f'{parsed[0]}_{"_".join(parsed[1])}')
+
+
 def _variables(config):
     from .performance import apply
     variables = config.get('variables') or []
@@ -57,7 +85,8 @@ def _variables(config):
         raise OptimizationError('Optimise 1–12 variables')
     bounds = []
     for item in variables:
-        apply({}, item.get('path'), 0.0)
+        if block_path(item.get('path')) is None:
+            apply({}, item.get('path'), 0.0)
         lo, hi = _number(item.get('min'), f'{item.get("path")} minimum'), _number(item.get('max'), f'{item.get("path")} maximum')
         if hi <= lo:
             raise OptimizationError(f'{item["path"]}: maximum must exceed minimum')
@@ -98,8 +127,18 @@ class Evaluator:
         for path, value in self.overrides.items():
             self.apply(spec, path, value)
         for item, value in zip(self.variables, x):
-            self.apply(spec, item['path'], float(value))
+            if block_path(item['path']) is None:
+                self.apply(spec, item['path'], float(value))
         return spec
+
+    def block_settings(self, x):
+        """Settings of downstream blocks set by the candidate: {block id: {setting path: value}}."""
+        out = {}
+        for item, value in zip(self.variables, x):
+            parsed = block_path(item['path'])
+            if parsed is not None:
+                out.setdefault(parsed[0], {})[item['path'].split(':', 2)[2]] = float(value)
+        return out
 
     def __call__(self, x):
         key = (self.label, tuple(round(float(v), 10) for v in x))
@@ -112,6 +151,9 @@ class Evaluator:
         entry = {'evaluation': len(self.history) + 1, **({'level': self.label} if self.label is not None else {}),
                  **{item['path']: float(v) for item, v in zip(self.variables, x)}}
         spec = self.spec(x)
+        settings = self.block_settings(x)
+        if settings and self.downstream is None:
+            raise OptimizationError('Block-setting variables need evaluate_downstream (the blocks after the optimiser re-run)')
         outcome = None
         try:
             record = {}
@@ -126,13 +168,13 @@ class Evaluator:
             if self.downstream is not None:
                 values = dict(record)
                 extra, feasible, violation = self.downstream({'spec': spec, 'values': values, 'history': {'kind': 'optimization', 'rows': []},
-                                                              'table': {'kind': 'pareto', 'rows': []}})
+                                                              'table': {'kind': 'pareto', 'rows': []}}, settings)
                 record.update(extra)
             own = report(self.checks, record)
             feasible = feasible and own['feasible']
             violation += penalty(self.checks, record)
             entry.update(state='succeeded', feasible=feasible, penalty=violation)
-            outcome = {'record': record, 'feasible': feasible, 'penalty': violation, 'spec': spec}
+            outcome = {'record': record, 'feasible': feasible, 'penalty': violation, 'spec': spec, 'settings': settings}
         except (ValueError, ExpressionError) as exc:
             entry.update(state='failed', error=str(exc), feasible=False, penalty=1.0)
         self.history.append(entry)
@@ -155,7 +197,7 @@ def _finish(evaluator, best, variables, objectives, extra_values=None):
             pass
     values.update({'feasible': 1.0 if outcome['feasible'] else 0.0, 'evaluations': float(len(evaluator.history)), **(extra_values or {})})
     for item in variables:
-        values[item['path'].split('.')[-1]] = best[1][item['path']]
+        values[variable_label(item['path'])] = best[1][item['path']]
     return values
 
 
@@ -249,7 +291,7 @@ def design_optimizer(node, args, cancelled=None):
              f'{len(evaluator.history)} evaluations' + (', each re-running the downstream blocks' if evaluator.downstream else '')]
     if not best[0]['feasible']:
         notes.append('No feasible design found: the least-violating one is reported')
-    return {'spec': best[0]['spec'], 'values': _finish(evaluator, best, variables, objectives),
+    return {'spec': best[0]['spec'], 'block_settings': best[0].get('settings') or {}, 'values': _finish(evaluator, best, variables, objectives),
             'history': {'kind': 'optimization', 'variables': [v['path'] for v in variables], 'objective': objectives[0]['expression'],
                         'sense': objectives[0]['sense'], 'method': method, 'rows': evaluator.history,
                         'best_evaluation': best[1]['evaluation']}, 'notes': notes}
@@ -419,7 +461,7 @@ def pareto_optimizer(node, args, cancelled=None):
     values = _finish(evaluator, (knee['outcome'], knee['entry']), variables, objectives, {'pareto_points': float(len(front))})
     notes = [f'NSGA-II: population {size}, {generations} generations, {len(evaluator.history)} evaluations; constrained domination; '
              'the knee point (closest to the ideal point after normalising each objective) is emitted']
-    return {'spec': knee['outcome']['spec'], 'values': values,
+    return {'spec': knee['outcome']['spec'], 'block_settings': knee['outcome'].get('settings') or {}, 'values': values,
             'table': {'kind': 'pareto', 'objectives': [o['expression'] for o in objectives], 'senses': [o['sense'] for o in objectives],
                       'rows': rows, 'history': evaluator.history}, 'notes': notes}
 
@@ -475,7 +517,7 @@ def multi_fidelity(node, args, cancelled=None):
     values = _finish(evaluator, best, variables, base_objectives, {'levels': float(len(levels)), 'evaluations': float(len(history))})
     notes = ['Multi-fidelity: each level optimises in a trust region around the previous optimum; '
              + '; '.join(f'{s["level"]} ({s["evaluations"]} evaluations{", downstream chain" if s["downstream"] else ""})' for s in summary)]
-    return {'spec': best[0]['spec'], 'values': values,
+    return {'spec': best[0]['spec'], 'block_settings': best[0].get('settings') or {}, 'values': values,
             'history': {'kind': 'optimization', 'variables': [v['path'] for v in variables], 'objective': base_objectives[0]['expression'],
                         'sense': base_objectives[0]['sense'], 'method': 'multi_fidelity', 'rows': history, 'levels': summary},
             'notes': notes}

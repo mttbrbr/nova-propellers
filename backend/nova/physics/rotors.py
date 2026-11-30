@@ -132,7 +132,40 @@ def merged(spec):
     return result
 
 
+SHAPE_POINTS = 6
+
+
+def shape_modifiers(geometry, x):
+    """Planform shaping for optimisation: chord scale factors chord_cp1…chord_cp6 and twist offsets twist_cp1…twist_cp6
+    (degrees) at six control points equally spaced from the hub to the tip, interpolated with a monotone cubic (PCHIP).
+    Missing control points are 1 (chord) and 0 (twist); without any, the blade is unchanged."""
+    from scipy.interpolate import PchipInterpolator
+    keys_c = [f'chord_cp{i + 1}' for i in range(SHAPE_POINTS)]
+    keys_t = [f'twist_cp{i + 1}' for i in range(SHAPE_POINTS)]
+    if not any(k in geometry for k in keys_c + keys_t):
+        return None, None
+    nodes = np.linspace(float(x[0]), float(x[-1]), SHAPE_POINTS)
+    scale = np.array([float(geometry.get(k, 1.0)) for k in keys_c])
+    if np.any(scale <= 0):
+        raise ValueError('Chord control factors must be positive')
+    offset = np.array([float(geometry.get(k, 0.0)) for k in keys_t])
+    return PchipInterpolator(nodes, scale)(x), PchipInterpolator(nodes, offset)(x)
+
+
+def _shaped(rotor, geometry):
+    x = np.asarray(rotor.radius_m) / float(rotor.tip_radius_m)
+    scale, offset = shape_modifiers(geometry, x)
+    if scale is None:
+        return rotor
+    return AxialRotor(rotor.blades, rotor.tip_radius_m, rotor.hub_radius_m, rotor.radius_m, np.asarray(rotor.chord_m) * scale,
+                      np.asarray(rotor.twist_deg) + offset, rotor.section, rotor.pitch_deg)
+
+
 def _hawt_rotor(geometry, section):
+    return _shaped(_hawt_base(geometry, section), geometry)
+
+
+def _hawt_base(geometry, section):
     B, R = int(geometry['blades']), float(geometry['radius_m'])
     Rh = float(geometry.get('hub_radius_m', 0.1 * R))
     if 'r_over_R' in geometry:
