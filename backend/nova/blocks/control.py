@@ -432,3 +432,69 @@ def lqr_controller(node, args):
     out['values'] = {'closed_loop_min_damping': float(worst), 'design_points': len(points)}
     out['notes'] = notes
     return out
+
+
+# ------------------------------------------------------------------ atmospheric inflow
+
+FIELD_KEYS = ('hub_speed_m_s', 'profile', 'alpha', 'z0_m', 'stability', 'veer_deg_per_m', 'turbulence', 'turbulence_class',
+              'turbulence_intensity', 'average_speed_m_s', 'grid_points', 'duration_s', 'dt_s', 'seed', 'components')
+
+
+def abl_wind(node, args):
+    """Atmospheric boundary-layer inflow as a control element (hub-height and rotor-averaged speed signals, and the 3-D
+    field sampled by the aeroelastic turbine and the LiDAR)."""
+    from nova.physics import wind_field
+    from .catalog import BLOCKS
+    config = {**BLOCKS['abl_wind']['defaults'], **node.get('config', {})}
+    radius = None
+    if args.get('spec') is not None:
+        _, rotor, _ = rotors.build(rotors.merged(args['spec']))
+        radius = float(rotor.tip_radius_m)
+    hub_height = config.get('hub_height_m')
+    if hub_height is None:
+        tower, nacelle = args.get('tower'), args.get('nacelle')
+        if tower is None:
+            raise ControlBlockError('Set hub_height_m or connect the tower (and nacelle)')
+        hub_height = tower['height_m'] + tower.get('base_height_m', 0.0) + ((nacelle or {}).get('tower_top_to_shaft_m', 0.0) or 0.0)
+    width = config.get('width_m') or (2.2 * radius if radius else None)
+    if not width:
+        raise ControlBlockError('Set width_m or connect the rotor (the grid spans 2.2 rotor radii)')
+    field = {k: config[k] for k in FIELD_KEYS if config.get(k) is not None}
+    field.update({'hub_height_m': float(hub_height), 'width_m': float(width)})
+    if config.get('gust'):
+        gust = dict(config['gust'])
+        if gust.get('rotor_diameter_m') is None:
+            if not radius:
+                raise ControlBlockError('The EOG gust needs the rotor (or gust.rotor_diameter_m)')
+            gust['rotor_diameter_m'] = 2 * radius
+        field['gust'] = gust
+    try:
+        generated = wind_field.field(field)
+    except wind_field.WindFieldError as exc:
+        raise ControlBlockError(str(exc)) from exc
+    stats = wind_field.statistics(generated)
+    heights = np.linspace(max(hub_height - width / 2, 1.0), hub_height + width / 2, 11)
+    rows = []
+    for z in heights:
+        u, v = generated.mean(float(z))
+        rows.append({'height_m': float(z), 'mean_speed_m_s': u, 'lateral_m_s': v, 'direction_deg': math.degrees(math.atan2(v, u))})
+    element = {'element': 'wind_field', 'field': field, 'output': config.get('output', 'wind_speed'),
+               'rotor_average_output': config.get('rotor_average_output'), 'rotor_radius_m': radius}
+    _check(element)
+    stability = config.get('stability')
+    notes = [f'{generated.config["profile"]} mean profile, stability {stability} (Obukhov length {generated.L:g} m), '
+             f'veer {config.get("veer_deg_per_m") or 0:g}°/m; ' +
+             ('no turbulence' if generated.box is None else
+              f'{generated.config["components"]}-component Kaimal turbulence (Veers method, IEC coherence) on a '
+              f'{len(generated.y)}×{len(generated.z)} grid of {width:.3g} m, {generated.period:g} s periodic, σ₁ = {generated.sigma:.3g} m/s'),
+             'The aeroelastic turbine samples the field at every blade element; the rotor plant reads the signals']
+    if field.get('gust'):
+        notes.append(f'IEC extreme operating gust from t = {field["gust"].get("start_s", 0.0):g} s')
+    out = _chain(args, element)
+    out['table'] = {'kind': 'wind_profile', 'rows': rows}
+    out['values'] = {**stats, 'hub_height_m': float(hub_height), 'grid_width_m': float(width)}
+    out['notes'] = notes
+    return out
+
+
+LIDAR_KEYS = ('output', 'distance_m', 'cone_half_angle_deg', 'range_gate_m', 'beams')

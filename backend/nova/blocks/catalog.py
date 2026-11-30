@@ -508,6 +508,24 @@ BLOCKS = {
                   'limits': {'pitch_command': [0.0, 90.0], 'torque_command': [0.0, None]}, 'schedule_signal': 'wind_estimate',
                   'A': None, 'B': None, 'C': None, 'D': None, 'Bw': None, 'x0': None, 'u0': None, 'y0': None,
                   'states': None, 'inputs': None, 'outputs': None}),
+    'abl_wind': dict(
+        family='specific', category='Control', label='ABL wind field',
+        description='Atmospheric boundary-layer inflow for dynamic simulations: mean profile (power law, logarithmic or Monin–Obukhov '
+                    'with stability class or Obukhov length), wind veer, 3-D turbulence (IEC Kaimal spectra and coherence, Veers method; '
+                    'NTM/ETM turbulence class or a given intensity) and the IEC extreme operating gust. The aeroelastic turbine samples '
+                    'the field at every blade element; the hub-height and rotor-averaged speeds are signals.',
+        inputs=[port('dynamics', 'dynamics', True), port('spec', 'rotor_spec', True), port('tower', 'tower', True), port('nacelle', 'nacelle', True)],
+        outputs=[port('dynamics', 'dynamics'), port('table', 'table'), port('values', 'record')],
+        defaults={'hub_speed_m_s': 12.0, 'hub_height_m': None, 'width_m': None, 'profile': 'power', 'alpha': 0.2, 'z0_m': 0.03,
+                  'stability': 'neutral', 'veer_deg_per_m': 0.0, 'turbulence': 'NTM', 'turbulence_class': 'B', 'turbulence_intensity': None,
+                  'average_speed_m_s': None, 'grid_points': 9, 'duration_s': 600.0, 'dt_s': 0.1, 'seed': 1, 'components': 3, 'gust': None,
+                  'output': 'wind_speed', 'rotor_average_output': 'rotor_wind'}),
+    'lidar': dict(
+        family='specific', category='Control', label='Nacelle LiDAR',
+        description='Preview wind measurement from the ABL wind field upstream of the rotor (frozen turbulence): range gate, beams on a '
+                    'cone, line-of-sight reconstruction. Chain a Sensor after it for noise, sample rate and availability.',
+        inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
+        defaults={'output': 'lidar_wind', 'distance_m': 80.0, 'cone_half_angle_deg': 15.0, 'range_gate_m': 30.0, 'beams': 4}),
     'control_simulation': dict(
         family='general', category='Control', label='Control simulation',
         description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '

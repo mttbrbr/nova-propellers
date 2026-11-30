@@ -262,6 +262,13 @@ class AeroelasticTurbine:
         self.fixed = item.get('fixed_rpm')
         self.efficiency = float(item.get('generator_efficiency', 1.0))
         self.max_dt = float(item.get('max_step_s', 0.02))
+        self.field = None
+
+    def attach_field(self, field):
+        """Inflow from a 3-D wind field: every blade element samples it (the wind signal is then not used)."""
+        self.field = field
+        if self.model.hub_height is None:
+            self.model.hub_height = field.zh
 
     def publish(self, signals):
         n = self.names
@@ -271,13 +278,13 @@ class AeroelasticTurbine:
 
     def step(self, t, signals, dt):
         n = self.names
-        wind = _value(signals, n['wind'])
+        wind = self.field.hub(t) if self.field is not None else _value(signals, n['wind'])
         pitch = signals.get(n['pitch'], 0.0)
         torque = signals.get(n['generator_torque'], 0.0)
         steps = max(1, math.ceil(dt / self.max_dt - 1e-9))
         fixed = None if self.fixed is None else float(self.fixed) * math.pi / 30
-        for _ in range(steps):
-            out = self.model.step(dt / steps, wind, pitch, torque, fixed_speed=fixed)
+        for k in range(steps):
+            out = self.model.step(dt / steps, wind, pitch, torque, fixed_speed=fixed, field=self.field, t=t + k * dt / steps)
         omega = self.model.omega
         signals[n['speed']] = omega
         signals[n['power']] = self.model.gear * torque * omega * self.efficiency
@@ -290,6 +297,8 @@ class AeroelasticTurbine:
         signals[n['tip_flap']] = out['tip_flap_b1']
         signals[n['root_flap_moment']] = out['root_flap_moment_b1']
         signals[n['tsr']] = omega * self.model.R / max(wind, 1e-6)
+        if self.field is not None:
+            signals[n['wind']] = wind
 
 
 class FMU:
@@ -635,6 +644,76 @@ class StateFeedback:
                 signals[name] = float(self.xhat[index])
 
 
+class WindFieldSource:
+    """3-D ABL wind field (``nova.physics.wind_field``) in the simulation: writes the hub-height speed and the
+    rotor-averaged speed, and is the inflow of every aeroelastic turbine and LiDAR in the same chain."""
+
+    def __init__(self, item):
+        from . import wind_field
+        self.output = _name(item.get('output', 'wind_speed'), 'Wind output')
+        self.average = item.get('rotor_average_output')
+        if self.average:
+            _name(self.average, 'Rotor-average output')
+        self.radius = float(item.get('rotor_radius_m') or 0.0)
+        try:
+            self.field = wind_field.field(item['field'])
+        except (wind_field.WindFieldError, KeyError, TypeError) as exc:
+            raise ControlError(f'Wind field: {exc}') from exc
+
+    def publish(self, signals):
+        signals[self.output] = self.field.hub(0.0)
+        if self.average:
+            signals[self.average] = self.field.rotor_average(0.0, self.radius) if self.radius else self.field.hub(0.0)
+
+    def step(self, t, signals, dt):
+        signals[self.output] = self.field.hub(t)
+        if self.average:
+            signals[self.average] = self.field.rotor_average(t, self.radius) if self.radius else signals[self.output]
+
+
+class Lidar:
+    """Nacelle LiDAR: the hub-height (or rotor-averaged) longitudinal wind at a preview distance upstream, from the
+    frozen turbulence of the wind field (the point upstream sees now what reaches the rotor after d / U), averaged
+    over the range gate and the beams; the line-of-sight speed is reconstructed as longitudinal, so lateral and vertical
+turbulence leak in through the cone angle as in a real instrument."""
+
+    def __init__(self, item):
+        self.output = _name(item.get('output', 'lidar_wind'), 'LiDAR output')
+        self.distance = _number(item, 'distance_m', 80.0, 0.0)
+        self.cone = math.radians(_number(item, 'cone_half_angle_deg', 15.0, 0.0))
+        self.gate = _number(item, 'range_gate_m', 30.0, 0.0)
+        self.beams = int(item.get('beams', 4))
+        if not 1 <= self.beams <= 16:
+            raise ControlError('LiDAR beams must be 1–16')
+        self.field = None
+
+    def attach_field(self, field):
+        self.field = field
+
+    def _measure(self, t):
+        f = self.field
+        lead = self.distance / f.U
+        gates = (-0.5, 0.0, 0.5) if self.gate else (0.0,)
+        total = 0.0
+        for g in gates:
+            d = self.distance + g * self.gate
+            radius = d * math.tan(self.cone)
+            for b in range(self.beams):
+                a = 2 * math.pi * b / self.beams
+                u, v, w = f.sample(radius * math.sin(a), f.zh + radius * math.cos(a), t + d / f.U)
+                los = u * math.cos(self.cone) + (v * math.sin(a) + w * math.cos(a)) * math.sin(self.cone)
+                total += los / math.cos(self.cone)  # longitudinal reconstruction assuming no lateral or vertical flow
+        return total / (len(gates) * self.beams), lead
+
+    def publish(self, signals):
+        if self.field is None:
+            raise ControlError('The LiDAR needs a wind field earlier in the chain')
+        signals[self.output] = self._measure(0.0)[0]
+
+    def step(self, t, signals, dt):
+        signals[self.output] = self._measure(t)[0]
+
+
 def build(elements):
     out = []
     for item in elements:
@@ -665,8 +744,18 @@ def build(elements):
             out.append(signal_filter(item))
         elif kind == 'state_feedback':
             out.append(StateFeedback(item))
+        elif kind == 'wind_field':
+            out.append(WindFieldSource(item))
+        elif kind == 'lidar':
+            out.append(Lidar(item))
         else:
             raise ControlError(f'Unknown control element {kind!r}')
+    fields = [e.field for e in out if isinstance(e, WindFieldSource)]
+    if len(fields) > 1:
+        raise ControlError('Use one wind field per simulation')
+    for element in out:
+        if fields and hasattr(element, 'attach_field'):
+            element.attach_field(fields[0])
     return out
 
 

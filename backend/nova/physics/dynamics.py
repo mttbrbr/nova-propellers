@@ -179,8 +179,9 @@ class Turbine:
         phi, st, _ = _solve_points('turbine', args, station)
         return phi, st
 
-    def loads(self, wind, pitch_deg, dt):
-        """Element loads (per unit length) in the current state; updates the dynamic-inflow states by dt."""
+    def loads(self, wind, pitch_deg, dt, field=None, t=0.0):
+        """Element loads (per unit length) in the current state; updates the dynamic-inflow states by dt. With a wind
+        field (``nova.physics.wind_field``) every element samples it at its own position at time t."""
         kin = self._kinematics(self.psi)
         nt, nb = self.system.nt, self.system.nb
         eta_dot = self.v[:nt]
@@ -192,7 +193,10 @@ class Turbine:
                 ax = vel[2] + self.phi_w[j] @ qd
                 tg = vel @ e_t + self.phi_v[j] @ qd
                 height = (self.hub_height or 0.0) + r * math.cos(a)
-                local = wind * (max(height, 0.1) / self.hub_height) ** self.shear if self.shear else wind
+                if field is not None:
+                    local = field.sample(r * math.sin(a), height, t)[0]
+                else:
+                    local = wind * (max(height, 0.1) / self.hub_height) ** self.shear if self.shear else wind
                 axial_v.append(ax)
                 tang_v.append(tg)
                 V.append(max(local - ax, 0.1))
@@ -206,7 +210,7 @@ class Turbine:
         W_qs = a_qs * V
         if self.dynamic_inflow and dt > 0 and np.any(self.W):
             r = np.tile(self.r, self.B)
-            tau1 = 1.1 / (1 - 1.3 * np.minimum(a_qs, 0.5)) * self.R / max(wind, 0.5)
+            tau1 = 1.1 / (1 - 1.3 * np.minimum(a_qs, 0.5)) * self.R / max(wind if field is None else field.hub(t), 0.5)
             tau2 = (0.39 - 0.26 * (r / self.R) ** 2) * tau1
             H = W_qs + 0.6 * tau1 * (W_qs - self.W_qs) / dt
             self.W_int = H + (self.W_int - H) * np.exp(-dt / tau1)
@@ -242,9 +246,9 @@ class Turbine:
         return Q, torque, thrust
 
     # ------------------------------------------------------------------ time step
-    def step(self, dt, wind, pitch_deg, generator_torque, fixed_speed=None, aero=True):
+    def step(self, dt, wind, pitch_deg, generator_torque, fixed_speed=None, aero=True, field=None, t=0.0):
         if aero:
-            kin, fn, ft, alpha = self.loads(wind, pitch_deg, dt)
+            kin, fn, ft, alpha = self.loads(wind, pitch_deg, dt, field, t)
             Q, torque, thrust = self.forces(kin, fn, ft)
         else:
             Q, torque, thrust, alpha = np.zeros(self.system.n), 0.0, 0.0, None

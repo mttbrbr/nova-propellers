@@ -717,6 +717,7 @@ HANDLERS = {
     'torque_law': control.torque_law, 'turbine_dynamics': control.turbine_dynamics,
     'sensor': control.sensor, 'actuator': control.element_block('actuator', control.ACTUATOR_KEYS, 'actuator'),
     'signal_filter': control.element_block('filter', control.FILTER_KEYS, 'signal_filter'), 'lqr_controller': control.lqr_controller,
+    'abl_wind': control.abl_wind, 'lidar': control.element_block('lidar', control.LIDAR_KEYS, 'lidar'),
 }
 LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run, 'openfast_linearization': _openfast_linearization,
         'performance_map': performance.performance_map, 'cp_flexible': performance.cp_flexible,
