@@ -1,0 +1,286 @@
+"""IEA Wind 15-MW reference wind turbine: acquisition and code-to-code comparisons.
+
+Source: IEA Wind TCP Task 37, IEA-15-240-RWT repository, Apache License 2.0
+(https://github.com/IEAWindTask37/IEA-15-240-RWT). Cite as
+
+    E. Gaertner, J. Rinker, L. Sethuraman, F. Zahle, B. Anderson, G. Barter, N. Abbas, F. Meng, P. Bortolotti,
+    W. Skrzypinski, G. Scott, R. Feil, H. Bredmose, K. Dykes, M. Shields, C. Allen, A. Viselli. Definition of the
+    IEA 15-Megawatt Offshore Reference Wind Turbine. NREL/TP-5000-75698, International Energy Agency, 2020.
+    https://www.nrel.gov/docs/fy20osti/75698.pdf
+
+The files are fetched at a pinned commit, checked against their SHA-256 and kept in the local-only
+``validation/reference_data`` directory (ignored by Git), as for the UIUC data: they are not part of Nova's
+source. The reference values are those of the turbine definition (its tabular summary computed with the
+WISDEM/OpenFAST tool chain), so these are **code-to-code** comparisons, not validation against measurements.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+import numpy as np
+
+REPOSITORY = 'IEAWindTask37/IEA-15-240-RWT'
+COMMIT = '28ae083f6e4d2e2e4ea35ac9100fcab104940484'
+FILES = {
+    'WT_Ontology/IEA-15-240-RWT.yaml': 'af51499e4d4b35293f9c6bca7701a9af6df0b3884c532891b1cc133efd420978',
+    'Documentation/IEA-15-240-RWT_tabular.xlsx': '9ed6ee219a97c443d0b900498e3ef4fefa12d855d9a7c9e4c5b9bc0702b9078a',
+    'LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4',
+}
+# The 2020 report (NREL/TP-5000-75698) describes release v1.0; the blade properties were revised afterwards, so the
+# report's blade mass and frequencies are compared with the v1.0 files (BModes/ElastoDyn input of that release).
+REPORT_COMMIT = '630f7cbc6a7092caf5b9c3d4401c8102a60728a4'  # tag v1.0
+REPORT_FILES = {
+    'OpenFAST/IEA-15-240-RWT/IEA-15-240-RWT_ElastoDyn_blade.dat': '8866041298a08bf92835e3377fe5a1daa7246f4feaf44d18246ab5973677a5b2',
+}
+# Values printed in the report (Table ES-2 and Section 3.2): design point from CCBlade (rigid, steady BEM), blade mass and
+# first natural frequencies from the v1.0 structural model.
+REPORT = {'design_tsr': 9.0, 'design_pitch_deg': 0.0, 'design_cp': 0.489, 'design_ct': 0.799, 'blade_mass_kg': 65250.0,
+          'first_flap_hz': 0.555, 'first_edge_hz': 0.642, 'blade_length_m': 117.0}
+LICENCE = 'Apache-2.0'
+CITATION = ('Gaertner E. et al., Definition of the IEA 15-Megawatt Offshore Reference Wind Turbine, NREL/TP-5000-75698, '
+            'International Energy Agency, 2020. Data: IEAWindTask37/IEA-15-240-RWT, Apache-2.0.')
+DIRECTORY = Path(__file__).resolve().parent / 'reference_data' / 'iea15'
+
+
+def acquire(directory: Path = DIRECTORY) -> Path:
+    """Download the pinned files (only those missing) and verify every checksum."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for path, digest in FILES.items():
+        target = directory / Path(path).name
+        if not target.is_file():
+            url = f'https://raw.githubusercontent.com/{REPOSITORY}/{COMMIT}/{path}'
+            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 (fixed https URL)
+                target.write_bytes(response.read())
+        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        if actual != digest:
+            raise ValueError(f'{target.name}: checksum {actual} does not match the pinned {digest}')
+    return directory
+
+
+def acquire_report_release(directory: Path = DIRECTORY / 'v1.0') -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    for path, digest in REPORT_FILES.items():
+        target = directory / Path(path).name
+        if not target.is_file():
+            url = f'https://raw.githubusercontent.com/{REPOSITORY}/{REPORT_COMMIT}/{path}'
+            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 (fixed https URL)
+                target.write_bytes(response.read())
+        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        if actual != digest:
+            raise ValueError(f'{target.name}: checksum {actual} does not match the pinned {digest}')
+    return directory
+
+
+def available(directory: Path = DIRECTORY) -> bool:
+    return all((directory / Path(p).name).is_file() for p in FILES)
+
+
+def report_release_available(directory: Path = DIRECTORY / 'v1.0') -> bool:
+    return all((directory / Path(p).name).is_file() for p in REPORT_FILES)
+
+
+# ------------------------------------------------------------------ readers
+
+_NS = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
+       'r': 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'}
+
+
+def read_xlsx(path: Path) -> dict[str, list[list]]:
+    """Cell values of every sheet (a minimal reader for the plain tabular workbook: no formulas evaluated)."""
+    archive = zipfile.ZipFile(path)
+    shared = []
+    if 'xl/sharedStrings.xml' in archive.namelist():
+        for item in ET.fromstring(archive.read('xl/sharedStrings.xml')).findall('m:si', _NS):
+            shared.append(''.join(t.text or '' for t in item.iter(f'{{{_NS["m"]}}}t')))
+    book = ET.fromstring(archive.read('xl/workbook.xml'))
+    links = {r.get('Id'): r.get('Target') for r in ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))}
+    sheets = {}
+    for sheet in book.find('m:sheets', _NS):
+        target = links[sheet.get(f'{{{_NS["r"]}}}id')].lstrip('/')
+        rows = []
+        for row in ET.fromstring(archive.read(target if target.startswith('xl/') else f'xl/{target}')).iter(f'{{{_NS["m"]}}}row'):
+            cells = {}
+            for cell in row.findall('m:c', _NS):
+                column = 0
+                for ch in re.match(r'[A-Z]+', cell.get('r')).group():
+                    column = column * 26 + ord(ch) - 64
+                value = cell.find('m:v', _NS)
+                if value is None:
+                    text = cell.find('m:is/m:t', _NS)
+                    cells[column - 1] = text.text if text is not None else None
+                elif cell.get('t') == 's':
+                    cells[column - 1] = shared[int(value.text)]
+                elif cell.get('t') in ('str', 'b', 'e'):
+                    cells[column - 1] = value.text
+                else:
+                    cells[column - 1] = float(value.text)
+            rows.append([cells.get(i) for i in range(max(cells) + 1)] if cells else [])
+        sheets[sheet.get('name')] = rows
+    return sheets
+
+
+def load(directory: Path = DIRECTORY) -> dict:
+    import yaml  # validation tooling only (requirements-dev)
+    if not available(directory):
+        raise FileNotFoundError(f'IEA-15MW reference files missing in {directory}: run validation.iea15.acquire()')
+    with open(directory / 'IEA-15-240-RWT.yaml', encoding='utf-8') as handle:
+        model = yaml.safe_load(handle)
+    return {'model': model, 'tabular': read_xlsx(directory / 'IEA-15-240-RWT_tabular.xlsx')}
+
+
+# ------------------------------------------------------------------ rotor
+
+def _table(sheet, header_row=0):
+    header = sheet[header_row]
+    return [dict(zip(header, row)) for row in sheet[header_row + 1:] if row and isinstance(row[0], float)]
+
+
+def _polar(airfoil, configuration='default'):
+    polar = next(p for p in airfoil['polars'] if p.get('configuration', 'default') == configuration)
+    points = []
+    for re_set in polar['re_sets']:
+        alpha = np.asarray(re_set['cl']['grid'], float)
+        cl = np.interp(alpha, re_set['cl']['grid'], re_set['cl']['values'])
+        cd = np.interp(alpha, re_set['cd']['grid'], re_set['cd']['values'])
+        alpha_deg = np.degrees(alpha) if np.max(np.abs(alpha)) < 3.5 else alpha  # radians in some windIO files
+        if alpha_deg.size < 3:  # e.g. the cylinder: constant coefficients given at ±180° only
+            alpha_deg, cl, cd = np.array([-180.0, 0.0, 180.0]), np.interp([-180, 0, 180], alpha_deg, cl), np.interp([-180, 0, 180], alpha_deg, cd)
+        points += [{'alpha_deg': float(a), 'cl': float(c), 'cd': float(d), 'reynolds': float(re_set['re'])}
+                   for a, c, d in zip(alpha_deg, cl, cd)]
+    return {'name': airfoil['name'], 'points': points, 'thickness': float(airfoil.get('rthick', airfoil.get('relative_thickness', 0.2)))}
+
+
+def rotor_spec(data: dict, stations: int = 40) -> dict:
+    """Nova HAWT specification of the IEA-15MW rotor: chord, twist and the FFA-W3 polars along the span.
+
+    The blade is straight in Nova: its span coordinate is projected with the 4° precone (radius r cos β, so the
+    tip radius is that of the 241.35 m rotor) and the 4 m prebend is ignored; the airfoil polars are blended
+    linearly in radius between the windIO airfoil stations (windIO interpolates in relative thickness)."""
+    model = data['model']
+    blade = model['components']['blade']
+    shape = blade['outer_shape']
+    cone = math.radians(float(model['components']['hub'].get('cone_angle', 0.0)))
+    hub_radius = float(model['components']['hub']['diameter']) / 2
+    length = float(blade['reference_axis']['z']['values'][-1])
+    tip = (hub_radius + length) * math.cos(cone)
+    s = np.linspace(0.0, 1.0, stations)
+    radius = (hub_radius + s * length) * math.cos(cone)
+    chord = np.interp(s, shape['chord']['grid'], shape['chord']['values'])
+    twist = np.interp(s, shape['twist']['grid'], shape['twist']['values'])
+    if np.max(np.abs(twist)) < 0.7:  # radians
+        twist = np.degrees(twist)
+    foils = {a['name']: a for a in model['airfoils']}
+    sections, seen = [], set()
+    for entry in shape['airfoils']:
+        x = (hub_radius + float(entry['spanwise_position']) * length) * math.cos(cone) / tip
+        if x in seen:
+            continue
+        seen.add(x)
+        sections.append({'r_over_R': float(x), 'section': _polar(foils[entry['name']], (entry.get('configuration') or ['default'])[0])})
+    return {'kind': 'hawt', 'fluid': {'preset': 'air'},
+            'geometry': {'blades': int(model['assembly']['number_of_blades']), 'radius_m': tip, 'hub_radius_m': hub_radius * math.cos(cone),
+                         'r_over_R': (radius / tip).tolist(), 'chord_over_R': (chord / tip).tolist(), 'twist_deg': twist.tolist(),
+                         'pitch_deg': 0.0},
+            'sections': sections, 'method': 'bemt',
+            'corrections': {'tip_loss': 'prandtl', 'hub_loss': 'prandtl', 'high_induction': 'buhl', 'rotational_augmentation': 'none',
+                            'compressibility': 'none'}}
+
+
+def performance_reference(data: dict) -> list[dict]:
+    """Steady operating points of the reference: wind, pitch, rotor speed and the aerodynamic power and thrust."""
+    rows = _table(data['tabular']['Rotor Performance'])
+    diameter = float(data['model']['assembly']['rotor_diameter'])
+    area = math.pi * diameter**2 / 4
+    out = []
+    for r in rows:
+        V = r['Wind [m/s]']
+        q = 0.5 * 1.225 * area * V**2
+        out.append({'wind_m_s': V, 'pitch_deg': r['Pitch [deg]'], 'rpm': r['Rotor Speed [rpm]'],
+                    'aero_power_w': r['Aero Power Coefficient [-]'] * q * V, 'thrust_n': r['Thrust [MN]'] * 1e6,
+                    'cp_aero': r['Aero Power Coefficient [-]'], 'ct': r['Thrust Coefficient [-]']})
+    return out
+
+
+def compare_performance(data: dict, stations: int = 40) -> dict:
+    """Nova's BEMT at every reference operating point (same wind, pitch and rotor speed): aerodynamic power and thrust."""
+    from nova.physics import rotors
+    spec = rotor_spec(data, stations)
+    rows = []
+    for ref in performance_reference(data):
+        case = {**spec, 'geometry': {**spec['geometry'], 'pitch_deg': ref['pitch_deg']},
+                'operating': {'velocity_m_s': ref['wind_m_s'], 'rpm': ref['rpm']}}
+        result = rotors.analyze(case)
+        perf = result['performance']
+        rows.append({**ref, 'nova_power_w': float(perf['power_w']), 'nova_thrust_n': float(perf['thrust_n']),
+                     'power_error_pct': (perf['power_w'] - ref['aero_power_w']) / ref['aero_power_w'] * 100,
+                     'thrust_error_pct': (perf['thrust_n'] - ref['thrust_n']) / ref['thrust_n'] * 100,
+                     'converged': bool(result.get('converged', True))})
+    return {'rows': rows, 'source': CITATION, 'commit': COMMIT, 'licence': LICENCE}
+
+
+def design_point(data: dict, stations: int = 40) -> dict:
+    """Rigid steady BEM at the design tip-speed ratio and pitch, against the report's CCBlade values (no tilt, cone or
+    prebend in either: the design-point coefficients of the report are those of the aerodynamic design)."""
+    from nova.physics import rotors
+    spec = rotor_spec(data, stations)
+    R = spec['geometry']['radius_m']
+    V = 8.0
+    case = {**spec, 'geometry': {**spec['geometry'], 'pitch_deg': REPORT['design_pitch_deg']},
+            'operating': {'velocity_m_s': V, 'rpm': REPORT['design_tsr'] * V / R * 30 / math.pi}}
+    perf = rotors.analyze(case)['performance']
+    q = 0.5 * 1.225 * math.pi * R**2 * V**2
+    cp, ct = perf['power_w'] / (q * V), perf['thrust_n'] / q
+    return {'cp': cp, 'ct': ct, 'cp_reference': REPORT['design_cp'], 'ct_reference': REPORT['design_ct'],
+            'cp_error_pct': (cp / REPORT['design_cp'] - 1) * 100, 'ct_error_pct': (ct / REPORT['design_ct'] - 1) * 100}
+
+
+def elastodyn_blade(path: Path) -> list[dict]:
+    """Distributed blade properties of an ElastoDyn blade file (fraction, pitch axis, structural twist, mass, EI flap, EI edge)."""
+    rows, inside = [], False
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if 'DISTRIBUTED BLADE PROPERTIES' in line:
+            inside = True
+            continue
+        if inside and line.startswith('---'):
+            break
+        parts = line.split()
+        if inside and len(parts) == 6:
+            try:
+                rows.append(dict(zip(('fraction', 'pitch_axis', 'twist_deg', 'mass_kg_m', 'flap_nm2', 'edge_nm2'), map(float, parts))))
+            except ValueError:
+                continue
+    if len(rows) < 2:
+        raise ValueError(f'{path.name}: no distributed blade properties found')
+    return rows
+
+
+def blade_modes_report(data: dict, directory: Path = DIRECTORY / 'v1.0') -> dict:
+    """Blade mass and first clamped flap and edge frequencies of the v1.0 blade with Nova's beam, against the report."""
+    from nova.adapters import openfast_structure as st
+    from nova.blocks import structural
+    rows = elastodyn_blade(directory / 'IEA-15-240-RWT_ElastoDyn_blade.dat')
+    L = REPORT['blade_length_m']
+    mass = float(np.trapezoid([r['mass_kg_m'] for r in rows], [r['fraction'] * L for r in rows]))
+    blade = st.blade_record({'stations': [{'span_fraction': r['fraction'], 'mass_per_length_kg_m': r['mass_kg_m'], 'flap_stiffness_nm2': r['flap_nm2'],
+                                           'edge_stiffness_nm2': r['edge_nm2'], 'structural_twist_deg': r['twist_deg']} for r in rows],
+                             'tip_mass_kg': 0.0, 'flap_damping_pct': 0.0, 'edge_damping_pct': 0.0})
+    out = structural.blade_modes({'config': {'flap_modes': 1, 'edge_modes': 1, 'torsion_modes': 0}}, {'blade': blade, 'spec': rotor_spec(data, 20)})
+    modes = {m['label']: m['frequency_hz'] for m in out['modal']['modes']}
+    flap, edge = modes['Blade flap 1'], modes['Blade edge 1']
+    return {'blade_mass_kg': mass, 'first_flap_hz': flap, 'first_edge_hz': edge,
+            'mass_error_pct': (mass / REPORT['blade_mass_kg'] - 1) * 100, 'flap_error_pct': (flap / REPORT['first_flap_hz'] - 1) * 100,
+            'edge_error_pct': (edge / REPORT['first_edge_hz'] - 1) * 100}
+
+
+if __name__ == '__main__':  # python -m validation.iea15: fetch the pinned reference files and print the checks
+    acquire()
+    acquire_report_release()
+    reference = load()
+    print('design point', design_point(reference))
+    print('blade (v1.0)', blade_modes_report(reference))

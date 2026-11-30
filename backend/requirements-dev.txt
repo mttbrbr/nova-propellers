@@ -3,3 +3,5 @@ coverage==7.6.10
 ruff==0.8.4
 
 httpx==0.28.1
+# validation tooling: reads the windIO reference-turbine definitions (MIT licence)
+PyYAML==6.0.4

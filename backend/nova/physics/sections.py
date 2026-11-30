@@ -41,11 +41,14 @@ def viterna(alpha_deg, alpha_stall_deg, cl_stall, cd_stall, cd_max):
 
 
 def extend_table(alpha_deg, cl, cd, aspect_ratio=10.0):
-    """Extend an attached-flow table to the full ±180° grid."""
+    """Extend an attached-flow table to the full ±180° grid (Viterna beyond the data, mirrored past ±90°); a table that
+    already covers ±180° is interpolated as given."""
     order = np.argsort(alpha_deg)
     alpha, cl, cd = (np.asarray(v, dtype=float)[order] for v in (alpha_deg, cl, cd))
     if alpha[0] > 0 or alpha[-1] < 0:
         raise ValueError('A polar table must bracket zero incidence to be extrapolated')
+    if alpha[0] <= -179.0 and alpha[-1] >= 179.0:  # a full-range polar is used as given (no Viterna extension)
+        return np.interp(GRID_DEG, alpha, cl), np.maximum(np.interp(GRID_DEG, alpha, cd), 1e-4)
     cd_max = 1.11 + 0.018 * min(max(aspect_ratio, 1.0), 50.0)
     lo, hi = max(alpha[0], -89.0), min(alpha[-1], 89.0)
 

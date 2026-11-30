@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "case_id": "iea-15-240-rwt-code-to-code",
+  "purpose": "code_to_code_verification",
+  "claim": "Agreement with the published definition of a reference turbine computed by other codes (CCBlade, BModes); not a validation against measurements.",
+  "turbine": "IEA Wind 15-MW offshore reference wind turbine (IEA-15-240-RWT)",
+  "sources": {
+    "definition": {
+      "owner": "IEA Wind TCP Task 37 (NREL, DTU, University of Maine)",
+      "repository": "https://github.com/IEAWindTask37/IEA-15-240-RWT",
+      "license": "Apache-2.0",
+      "redistribution": "allowed with the licence and attribution; Nova still keeps the files out of Git and fetches them at pinned commits",
+      "files": [
+        {"path": "WT_Ontology/IEA-15-240-RWT.yaml", "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484", "sha256": "af51499e4d4b35293f9c6bca7701a9af6df0b3884c532891b1cc133efd420978"},
+        {"path": "Documentation/IEA-15-240-RWT_tabular.xlsx", "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484", "sha256": "9ed6ee219a97c443d0b900498e3ef4fefa12d855d9a7c9e4c5b9bc0702b9078a"},
+        {"path": "LICENSE", "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484", "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"},
+        {"path": "OpenFAST/IEA-15-240-RWT/IEA-15-240-RWT_ElastoDyn_blade.dat", "commit": "630f7cbc6a7092caf5b9c3d4401c8102a60728a4", "tag": "v1.0", "sha256": "8866041298a08bf92835e3377fe5a1daa7246f4feaf44d18246ab5973677a5b2"}
+      ]
+    },
+    "report": {
+      "citation": "E. Gaertner, J. Rinker, L. Sethuraman, F. Zahle, B. Anderson, G. Barter, N. Abbas, F. Meng, P. Bortolotti, W. Skrzypinski, G. Scott, R. Feil, H. Bredmose, K. Dykes, M. Shields, C. Allen, A. Viselli. Definition of the IEA 15-Megawatt Offshore Reference Wind Turbine. NREL/TP-5000-75698, International Energy Agency, 2020.",
+      "url": "https://www.nrel.gov/docs/fy20osti/75698.pdf",
+      "values_used": "Table ES-2 (design CP 0.489, design CT 0.799 at TSR 9.0 and 0 deg pitch from CCBlade; blade mass 65,250 kg; first flapwise 0.555 Hz and edgewise 0.642 Hz natural frequencies). Only these numbers are quoted; no text, figures or tables are reproduced."
+    }
+  },
+  "checks": [
+    {"id": "design_cp", "quantity": "power coefficient at the design point, rigid steady BEM", "reference": 0.489, "tolerance_pct": 1.0},
+    {"id": "design_ct", "quantity": "thrust coefficient at the design point, rigid steady BEM", "reference": 0.799, "tolerance_pct": 1.0},
+    {"id": "blade_mass", "quantity": "blade mass from the v1.0 distributed properties", "reference": 65250.0, "tolerance_pct": 1.0},
+    {"id": "first_flap", "quantity": "first flapwise natural frequency, clamped blade, v1.0 properties", "reference": 0.555, "tolerance_pct": 2.0},
+    {"id": "first_edge", "quantity": "first edgewise natural frequency, clamped blade, v1.0 properties", "reference": 0.642, "tolerance_pct": 2.0}
+  ],
+  "known_differences": [
+    "Nova's blade is straight: the 4 deg precone is applied as a projection of the span (r cos beta) and the 4 m prebend is ignored.",
+    "Polars are blended linearly in radius between the windIO airfoil stations; windIO interpolates in relative thickness (checked: < 0.1 % on CP).",
+    "The tabulated steady-state rotor performance of the repository comes from OpenFAST with ROSCO (flexible blades, 6 deg tilt, 4 deg precone); a rigid BEM is about 5.7 % higher in power and 2.2 % in thrust in region 2, of which tilt and precone explain about 2.5 % and 1 %. It is reported, not used as a pass/fail reference.",
+    "The report's blade mass and frequencies belong to release v1.0; the blade properties were revised afterwards (67.9 t), so they are compared with the v1.0 files."
+  ],
+  "tolerances_declared": "before the comparison, from the expected discretisation and model-form differences"
+}
