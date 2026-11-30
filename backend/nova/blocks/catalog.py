@@ -341,8 +341,9 @@ BLOCKS = {
         family='specific', category='Structural dynamics', label='Blade strength & deflection',
         description='Static design check of the blade: factored operating loads (BEMT at the connected operating point, weight, '
                     'centrifugal tension) and parked extreme-wind loads; spanwise flap and edge moments, outer-fibre strains against '
-                    'the characteristic limits with γ_m (reserve factor), tip deflection and tower clearance. For constraints such as '
-                    'strain_reserve_factor ≥ 1 and tower_clearance_m ≥ 0.',
+                    'the characteristic limits with γ_m (reserve factor), tip deflection and tower clearance. With a composite layup also '
+                    'Tsai–Wu first-ply failure all around the sections and buckling of the panels between the shear webs; reserve_factor '
+                    'is the lowest of all. For constraints such as reserve_factor ≥ 1 and tower_clearance_m ≥ 0.',
         inputs=[port('spec', 'rotor_spec'), port('blade', 'blade'), port('layup', 'layup')],
         outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'cases': ['operating', 'parked'], 'gamma_f': 1.35, 'gamma_m': 2.2, 'strain_limit_tension': 0.0157,

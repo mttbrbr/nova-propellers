@@ -215,10 +215,10 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
 - *Optimisation*: variables on settings of downstream blocks (`block:<id>:<setting path>`) and planform control points
   `geometry.chord_cp1…6`, `twist_cp1…6`.
 - *Loads*: rainflow fatigue (DEL, Miner, lifetime damage) in the control simulation; blade strength block (factored
-  operating and parked loads, strains with γ_m, tip deflection, tower clearance); design load cases block (wind speeds ×
-  seeds, Weibull-weighted lifetime DEL, factored extremes, dynamic AEP).
-- Still open: UI for the composite layup editor and the new control blocks (mockups first), panel buckling and per-ply
-  strength criteria, statistical extrapolation of extremes, yaw/tower shadow/dynamic stall in the time domain, parked
+  operating and parked loads, strains with γ_m, tip deflection, tower clearance; with a composite layup Tsai–Wu
+  first-ply failure and buckling of the panels between the webs); design load cases block (wind speeds × seeds,
+  Weibull-weighted lifetime DEL, factored extremes, dynamic AEP).
+- Still open: UI for the composite layup editor and the new control blocks (mockups first), statistical extrapolation of extremes, yaw/tower shadow/dynamic stall in the time domain, parked
   idling DLCs on the aeroelastic model.
 - Note: the OpenFAST structural linearisation listed in Phase 1 is the `openfast_lin` block; a second implementation
   (`openfast_linear`, commit da18335) was reverted in f9152b3.

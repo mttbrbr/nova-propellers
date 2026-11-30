@@ -14,7 +14,15 @@ wall itself follows the curved surface) and a spanwise interval; every number ma
 the span as a table [[span fraction, value], …] and `thickness_scale` multiplies all its ply thicknesses
 (e.g. spar-cap tapering). Overlapping components stack: a wall's laminate is the union of the plies of every
 component covering it. *Shear webs* are laminates between the surfaces at a chordwise position (which may
-vary along the span) over a spanwise interval.
+vary along the span) over a spanwise interval. Plies stack in the order of the components, from the outer surface
+inwards (list the inner skin of a sandwich after its core).
+
+Strength: a material may carry ply strengths (Xt_pa, Xc_pa along the fibres, Yt_pa, Yc_pa across, S12_pa in-plane
+shear; an isotropic material Xt_pa, Xc_pa, S12_pa). Under a span strain ε_x with no other membrane load, each ply's
+stresses in its material axes follow from the laminate compliance (ε₀ = a N, N = (N_x, 0, 0)) and the Tsai–Wu
+criterion (F₁₂ = −½√(F₁₁F₂₂)) gives the strain at first-ply failure in tension and in compression. Materials
+without strength data (gelcoat by default) are not checked. Bending stiffness D* = D − B A⁻¹ B of the stack about
+its geometric mid-plane is used for panel buckling.
 """
 import functools
 import math
@@ -28,19 +36,20 @@ class LayupError(ValueError):
 
 # Typical starting values (orders of magnitude of published reference-blade data); replace with the actual material data.
 LIBRARY = {
-    'glass_ud': {'E1_pa': 4.16e10, 'E2_pa': 1.49e10, 'G12_pa': 5.05e9, 'nu12': 0.28, 'density_kg_m3': 1940.0,
+    'glass_ud': {'E1_pa': 4.16e10, 'E2_pa': 1.49e10, 'G12_pa': 5.05e9, 'nu12': 0.28, 'density_kg_m3': 1940.0, 'Xt_pa': 9.7e8, 'Xc_pa': 7.0e8, 'Yt_pa': 5.4e7, 'Yc_pa': 1.65e8, 'S12_pa': 5.5e7,
                  'label': 'E-glass unidirectional (epoxy)'},
-    'glass_biax': {'E1_pa': 1.36e10, 'E2_pa': 1.33e10, 'G12_pa': 1.18e10, 'nu12': 0.49, 'density_kg_m3': 1940.0,
+    'glass_biax': {'E1_pa': 1.36e10, 'E2_pa': 1.33e10, 'G12_pa': 1.18e10, 'nu12': 0.49, 'density_kg_m3': 1940.0, 'Xt_pa': 1.44e8, 'Xc_pa': 2.13e8, 'Yt_pa': 1.44e8, 'Yc_pa': 2.13e8, 'S12_pa': 1.0e8,
                    'label': 'E-glass biaxial ±45° (smeared)'},
-    'glass_triax': {'E1_pa': 2.8e10, 'E2_pa': 1.4e10, 'G12_pa': 7.2e9, 'nu12': 0.39, 'density_kg_m3': 1940.0,
+    'glass_triax': {'E1_pa': 2.8e10, 'E2_pa': 1.4e10, 'G12_pa': 7.2e9, 'nu12': 0.39, 'density_kg_m3': 1940.0, 'Xt_pa': 4.8e8, 'Xc_pa': 3.9e8, 'Yt_pa': 1.0e8, 'Yc_pa': 1.6e8, 'S12_pa': 7.0e7,
                     'label': 'E-glass triaxial 0/±45° (smeared)'},
-    'carbon_ud': {'E1_pa': 1.145e11, 'E2_pa': 8.39e9, 'G12_pa': 5.99e9, 'nu12': 0.27, 'density_kg_m3': 1220.0,
+    'carbon_ud': {'E1_pa': 1.145e11, 'E2_pa': 8.39e9, 'G12_pa': 5.99e9, 'nu12': 0.27, 'density_kg_m3': 1220.0, 'Xt_pa': 1.55e9, 'Xc_pa': 1.05e9, 'Yt_pa': 5.0e7, 'Yc_pa': 1.5e8, 'S12_pa': 7.5e7,
                   'label': 'Carbon unidirectional (pultruded)'},
-    'balsa': {'E_pa': 5.0e7, 'G_pa': 1.5e8, 'density_kg_m3': 150.0, 'label': 'End-grain balsa core'},
-    'foam': {'E_pa': 1.3e8, 'G_pa': 5.0e7, 'density_kg_m3': 130.0, 'label': 'PVC foam core'},
+    'balsa': {'E_pa': 5.0e7, 'G_pa': 1.5e8, 'density_kg_m3': 150.0, 'Xt_pa': 6.5e6, 'Xc_pa': 6.5e6, 'S12_pa': 2.8e6, 'label': 'End-grain balsa core'},
+    'foam': {'E_pa': 1.3e8, 'G_pa': 5.0e7, 'density_kg_m3': 130.0, 'Xt_pa': 3.5e6, 'Xc_pa': 2.2e6, 'S12_pa': 1.6e6, 'label': 'PVC foam core'},
     'gelcoat': {'E_pa': 3.44e9, 'G_pa': 1.38e9, 'density_kg_m3': 1235.0, 'label': 'Gelcoat'},
-    'resin': {'E_pa': 3.0e9, 'G_pa': 1.1e9, 'density_kg_m3': 1150.0, 'label': 'Epoxy resin'},
+    'resin': {'E_pa': 3.0e9, 'G_pa': 1.1e9, 'density_kg_m3': 1150.0, 'Xt_pa': 7.0e7, 'Xc_pa': 1.0e8, 'S12_pa': 5.0e7, 'label': 'Epoxy resin'},
 }
+STRENGTHS = ('Xt_pa', 'Xc_pa', 'Yt_pa', 'Yc_pa', 'S12_pa')
 REGIONS = ('shell', 'spar_cap', 'le_reinforcement', 'te_reinforcement', 'core', 'other')
 SURFACES = ('both', 'upper', 'lower')
 
@@ -91,14 +100,18 @@ class Laminate:
         self.t = 0.0
         self.mass = 0.0
         self.by_material = {}
+        self.layers = []  # (material, angle, thickness, Q in material axes, Q̄), outer surface first
+        self._allowable = None
 
     def add(self, Q, rho, thickness, angle, material):
         if thickness <= 0:
             return
-        self.A += _rotated_cached(tuple(Q.ravel()), float(angle)) * thickness
+        Qbar = _rotated_cached(tuple(Q.ravel()), float(angle))
+        self.A += Qbar * thickness
         self.t += thickness
         self.mass += rho * thickness
         self.by_material[material] = self.by_material.get(material, 0.0) + rho * thickness
+        self.layers.append((material, float(angle), thickness, Q, Qbar))
 
     def merge(self, other):
         self.A = self.A + other.A
@@ -106,6 +119,41 @@ class Laminate:
         self.mass += other.mass
         for k, v in other.by_material.items():
             self.by_material[k] = self.by_material.get(k, 0.0) + v
+        self.layers += other.layers
+
+    def bending_stiffness(self):
+        """Reduced bending stiffness D* = D − B A⁻¹ B (N m) about the geometric mid-plane of the stack."""
+        B, D = np.zeros((3, 3)), np.zeros((3, 3))
+        z = -self.t / 2
+        for _, _, thickness, _, Qbar in self.layers:
+            z1 = z + thickness
+            B += Qbar * (z1**2 - z**2) / 2
+            D += Qbar * (z1**3 - z**3) / 3
+            z = z1
+        return D - B @ np.linalg.solve(self.A, B)
+
+    def allowable_strains(self, strengths):
+        """Span strain at first-ply failure (Tsai–Wu) in tension and compression: {'tension': (strain, material, angle), …}."""
+        if self._allowable is not None:
+            return self._allowable
+        a = np.linalg.inv(self.A)
+        eps0 = a[:, 0] / a[0, 0]  # mid-plane strains (ε_x, ε_y, γ_xy) for a unit ε_x under N_x alone
+        out = {'tension': (math.inf, None, None), 'compression': (math.inf, None, None)}
+        for material, angle, _, Q, _ in self.layers:
+            s = strengths.get(material)
+            if not s:
+                continue
+            c, n = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+            e1 = c * c * eps0[0] + n * n * eps0[1] + c * n * eps0[2]
+            e2 = n * n * eps0[0] + c * c * eps0[1] - c * n * eps0[2]
+            g12 = -2 * c * n * eps0[0] + 2 * c * n * eps0[1] + (c * c - n * n) * eps0[2]
+            sigma = Q @ np.array([e1, e2, g12])
+            for sign, mode in ((1.0, 'tension'), (-1.0, 'compression')):
+                ratio = _tsai_wu_ratio(sign * sigma, s)
+                if ratio < out[mode][0]:
+                    out[mode] = (ratio, material, angle)
+        self._allowable = out
+        return out
 
     def wall(self):
         """Smeared wall: thickness t, E (span), G (in-plane shear), density, mass per area by material."""
@@ -113,7 +161,22 @@ class Laminate:
             return None
         a = np.linalg.inv(self.A)
         return {'t': self.t, 'E': 1.0 / (self.t * a[0, 0]), 'G': 1.0 / (self.t * a[2, 2]), 'rho': self.mass / self.t,
-                'materials': dict(self.by_material)}
+                'materials': dict(self.by_material), 'laminate': self}
+
+
+def _tsai_wu_ratio(sigma, s):
+    """Load factor λ at which the stress state λ σ (σ₁, σ₂, τ₁₂) reaches the Tsai–Wu envelope."""
+    Xt, Xc, S = s['Xt_pa'], s['Xc_pa'], s['S12_pa']
+    Yt, Yc = s.get('Yt_pa', Xt), s.get('Yc_pa', Xc)
+    F1, F2 = 1 / Xt - 1 / Xc, 1 / Yt - 1 / Yc
+    F11, F22, F66 = 1 / (Xt * Xc), 1 / (Yt * Yc), 1 / S**2
+    F12 = -0.5 * math.sqrt(F11 * F22)
+    s1, s2, s6 = sigma
+    quad = F11 * s1 * s1 + F22 * s2 * s2 + F66 * s6 * s6 + 2 * F12 * s1 * s2
+    lin = F1 * s1 + F2 * s2
+    if quad <= 0:
+        return math.inf if lin <= 0 else 1 / lin
+    return (-lin + math.sqrt(lin * lin + 4 * quad)) / (2 * quad)
 
 
 def _at(value, x, label):
@@ -139,6 +202,15 @@ class Layup:
             if not isinstance(item, dict):
                 raise LayupError(f'Material {name} must be an object')
             self.plies[name] = stiffness(item, f'Material {name}')
+        self.strengths = {}
+        for name, item in materials.items():
+            given = {k: item[k] for k in STRENGTHS if item.get(k) is not None}
+            if not given:
+                continue
+            missing = [k for k in (('Xt_pa', 'Xc_pa', 'S12_pa') + (('Yt_pa', 'Yc_pa') if 'E1_pa' in item else ())) if k not in given]
+            if missing:
+                raise LayupError(f'Material {name}: strength data needs {", ".join(missing)}')
+            self.strengths[name] = {k: _positive(v, f'Material {name} {k}') for k, v in given.items()}
         self.components = [self._component(c, i) for i, c in enumerate(config.get('components') or [])]
         if not self.components:
             raise LayupError('The composite layup needs at least one component (e.g. the shell)')
@@ -253,7 +325,7 @@ class Layup:
 
 
 def default_composite():
-    """A complete starting layup (gelcoat, triax skins, spar caps, LE/TE reinforcements, sandwich panels, two webs)."""
+    """A complete starting layup (gelcoat, outer and inner triax skins, spar caps, LE/TE reinforcements, sandwich panels, two webs)."""
     return {
         'materials': {},
         'components': [
@@ -272,6 +344,9 @@ def default_composite():
              'plies': [{'material': 'foam', 'thickness_m': 0.01, 'angle_deg': 0.0}], 'thickness_scale': [[0.0, 1.0], [1.0, 0.4]]},
             {'name': 'TE panel core', 'region': 'core', 'surface': 'both', 'chord_start': 0.4, 'chord_end': 0.85,
              'plies': [{'material': 'balsa', 'thickness_m': 0.015, 'angle_deg': 0.0}], 'thickness_scale': [[0.0, 1.0], [1.0, 0.4]]},
+            {'name': 'inner skin', 'region': 'shell', 'surface': 'both',
+             'plies': [{'material': 'glass_triax', 'thickness_m': 0.001, 'angle_deg': 0.0}],
+             'thickness_scale': [[0.0, 2.0], [0.2, 1.0], [1.0, 0.6]]},
         ],
         'shear_webs': [
             {'name': 'front web', 'position': 0.2, 'span_start': 0.05, 'span_end': 0.95,

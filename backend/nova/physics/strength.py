@@ -16,16 +16,28 @@ side). The reserve factor is the characteristic strain limit divided by γ_m tim
 from integrating the flapwise curvature M_f / EI_f twice from the clamped root (unfactored and factored);
 the tower clearance is the unloaded clearance minus the factored tip deflection.
 
-Not modelled: principal-axis rotation of the loads, torsion, buckling of the panels, laminate strength
-criteria per ply, dynamic amplification (use the time-domain blocks for that).
+With a composite layup two more checks run on the same factored moments, at points all around each section:
+
+* first-ply failure: the span strain ε(y, z) = −M_f (z − z_c)/EI_f ± M_e (y − y_c)/EI_e (+ N/EA in tension) against
+  the laminate's Tsai–Wu allowable strains (see `layup`), reserve = ε_allow / (γ_m |ε|);
+* panel buckling: each surface is cut into panels by the shear webs (and the leading and trailing edges); a panel is a
+  long, simply supported orthotropic plate of width b (its arc length) under the span compression N_x = E t ε, with
+  N_cr = 2π²/b² (√(D₁₁D₂₂) + D₁₂ + 2D₆₆), with the bending stiffness D* averaged across the panel weighted by the
+  half-sine buckling mode sin²(π s/b) (a Ritz estimate for a panel whose laminate varies), reserve =
+  N_cr / (γ_m max|N_x|). Curvature (which stiffens the nose panels) and the shear load are neglected; stations
+  without webs are not checked.
+
+Not modelled: principal-axis rotation of the loads, torsion and shear stresses, dynamic amplification (use the
+time-domain blocks for that).
 """
 import math
 
 import numpy as np
 
-from .section_properties import SectionError, outline
+from .section_properties import SectionError, _between, outline
 
 G = 9.81
+PANEL_SAMPLES = 20
 
 
 class StrengthError(ValueError):
@@ -95,3 +107,77 @@ def analyse(*, r, mass, ei_flap, ei_edge, ea, flap_load, edge_load, omega, gamma
     return {'rows': rows, 'tip_deflection_factored_m': tip_factored, 'tip_deflection_m': tip_factored / gamma_f,
             'root_flap_moment_nm': float(m_flap[0]), 'root_edge_moment_nm': float(m_edge[0]),
             'max_tension_strain': worst_t, 'max_compression_strain': worst_c}
+
+
+def _station_points(code, blend, chord, points=61):
+    """Mid-points of the wall segments on both surfaces: [(surface, curve, chord fractions, y, z)] in metres."""
+    upper, lower = outline(code, blend, points)
+    out = []
+    for curve, surface in ((upper, 'upper'), (lower, 'lower')):
+        mid = (curve[1:] + curve[:-1]) / 2
+        out.append((surface, curve, np.clip(mid[:, 0], 0.0, 1.0), mid[:, 0] * chord, mid[:, 1] * chord))
+    return out
+
+
+def _arc(curve, a, b, chord):
+    seg = _between(curve, a, b) * chord
+    return float(np.sum(np.hypot(*np.diff(seg, axis=0).T)))
+
+
+def laminate_checks(*, rows, r, ei_flap, ei_edge, ea, composite, layup_stations, airfoil, hub_radius, gamma_m, cache=None):
+    """First-ply failure and panel buckling reserves per station of `rows` (from `analyse`); updates the rows in place."""
+    fractions = np.array([s['fraction'] for s in layup_stations])
+    cache = {} if cache is None else cache
+    strengths = composite.strengths
+    worst = {'ply': (math.inf, None), 'buckling': (math.inf, None)}
+    for i, row in enumerate(rows):
+        x = (r[i] - hub_radius) / (r[-1] - hub_radius)
+        k = int(np.argmin(np.abs(fractions - x)))
+        station = layup_stations[k]
+        if k not in cache:
+            chord = station['chord_m']
+            region, webs = composite.station(station['fraction'], chord)
+            cache[k] = (region, webs, _station_points(airfoil, station['blend'], chord))
+        region, webs, surfaces = cache[k]
+        chord = station['chord_m']
+        yc, zc = station.get('elastic_centre_m') or (0.3 * chord, 0.0)
+        axial = row['axial_force_n'] / ea[i] if ea is not None and ea[i] > 0 else 0.0
+        ply = (math.inf, None)
+        buckling = (math.inf, None)
+        boundaries = sorted({0.0, 1.0, *(w['position'] for w in webs)})
+        for surface, curve, yf, y, z in surfaces:
+            flap = -row['flap_moment_nm'] * (z - zc) / ei_flap[i]
+            edge = abs(row['edge_moment_nm']) * np.abs(y - yc) / ei_edge[i]
+            tension, compression = flap + edge + axial, flap - edge
+            walls = [region(float(v), surface) for v in yf]
+            for j, wall in enumerate(walls):
+                allow = wall['laminate'].allowable_strains(strengths)
+                for strain, mode in ((tension[j], 'tension'), (-compression[j], 'compression')):
+                    limit, material, angle = allow[mode]
+                    if strain > 0 and material is not None:
+                        reserve = limit / (gamma_m * strain)
+                        if reserve < ply[0]:
+                            ply = (reserve, f'{material} {angle:g}° ({mode}, {surface} surface at {yf[j]:.2f} c; {", ".join(wall["components"])})')
+            if not webs:
+                continue
+            for a, b in zip(boundaries, boundaries[1:]):
+                inside = (yf > a) & (yf < b)
+                if b - a < 1e-6 or not inside.any():
+                    continue
+                n_x = max(-walls[j]['E'] * walls[j]['t'] * compression[j] for j in np.nonzero(inside)[0])
+                if n_x <= 0:
+                    continue
+                width = _arc(curve, a, b, chord)
+                xi = (np.arange(PANEL_SAMPLES) + 0.5) / PANEL_SAMPLES
+                weight = np.sin(math.pi * xi) ** 2
+                D = sum(w * region(float(a + (b - a) * f), surface)['laminate'].bending_stiffness() for f, w in zip(xi, weight)) / weight.sum()
+                critical = 2 * math.pi**2 / width**2 * (math.sqrt(max(D[0, 0] * D[1, 1], 0.0)) + D[0, 1] + 2 * D[2, 2])
+                reserve = critical / (gamma_m * n_x)
+                if reserve < buckling[0]:
+                    buckling = (reserve, f'{surface} panel {a:.2f}–{b:.2f} c, width {width:.3g} m')
+        row['reserve_ply'], row['critical_ply'] = ply
+        row['reserve_buckling'], row['critical_panel'] = buckling
+        for key, value in (('ply', ply), ('buckling', buckling)):
+            if value[0] < worst[key][0]:
+                worst[key] = (value[0], f'r = {r[i]:.3g} m: {value[1]}')
+    return worst

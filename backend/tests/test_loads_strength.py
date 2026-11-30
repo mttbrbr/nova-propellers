@@ -72,10 +72,6 @@ class BladeStrength(unittest.TestCase):
         self.assertLess(stronger['strain_reserve_factor'], self._run(cases=['parked'])['values']['strain_reserve_factor'])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class DesignLoadCases(unittest.TestCase):
     def test_weibull_weighted_lifetime_loads_and_extremes(self):
         spec = rotors.merged({'kind': 'hawt'})
@@ -104,3 +100,78 @@ class DesignLoadCases(unittest.TestCase):
         scale = 8.0 / math.gamma(1.5)
         p = math.exp(-(3 / scale) ** 2) - math.exp(-(9 / scale) ** 2)
         self.assertAlmostEqual(fat[0]['probability'], p, places=9)
+
+
+class LaminateStrength(unittest.TestCase):
+    def test_unidirectional_first_ply_failure_is_the_fibre_strength(self):
+        from nova.physics.layup import LIBRARY, Layup, Laminate
+        layup = Layup({'components': [{'region': 'shell', 'plies': [{'material': 'glass_ud', 'thickness_m': 1e-3}]}]})
+        lam = Laminate()
+        Q, rho = layup.plies['glass_ud']
+        lam.add(Q, rho, 2e-3, 0.0, 'glass_ud')
+        allow = lam.allowable_strains(layup.strengths)
+        E1 = LIBRARY['glass_ud']['E1_pa']
+        self.assertAlmostEqual(allow['tension'][0], LIBRARY['glass_ud']['Xt_pa'] / E1, delta=1e-9)
+        self.assertAlmostEqual(allow['compression'][0], LIBRARY['glass_ud']['Xc_pa'] / E1, delta=1e-9)
+        # ±45° plies fail far earlier in shear/transverse than along the fibres, never later
+        angled = Laminate()
+        angled.add(Q, rho, 1e-3, 45.0, 'glass_ud')
+        angled.add(Q, rho, 1e-3, -45.0, 'glass_ud')
+        self.assertLess(angled.allowable_strains(layup.strengths)['tension'][0], allow['tension'][0])
+
+    def test_bending_stiffness_closed_forms(self):
+        from nova.physics.layup import Laminate, stiffness
+        Q, rho = stiffness({'E_pa': 7e10, 'G_pa': 7e10 / 2.66, 'density_kg_m3': 2700.0}, 'al')
+        plate = Laminate()
+        plate.add(Q, rho, 0.01, 0.0, 'al')
+        D = plate.bending_stiffness()
+        nu = Q[0, 1] / Q[1, 1]
+        self.assertAlmostEqual(D[0, 0], 7e10 * 0.01**3 / (12 * (1 - nu * nu)), delta=1e-6 * D[0, 0])
+        # symmetric sandwich: two faces t_f at ±(c + t_f)/2 over a core with no stiffness
+        Qc, _ = stiffness({'E_pa': 1.0, 'G_pa': 0.4, 'density_kg_m3': 100.0}, 'core')
+        sandwich = Laminate()
+        for q, t in ((Q, 0.001), (Qc, 0.02), (Q, 0.001)):
+            sandwich.add(q, 1.0, t, 0.0, 'x')
+        d = 0.021
+        expected = Q[0, 0] * (2 * 0.001**3 / 12 + 2 * 0.001 * (d / 2) ** 2)
+        self.assertAlmostEqual(sandwich.bending_stiffness()[0, 0], expected, delta=1e-3 * expected)
+        # an unsymmetric single-face sandwich is much softer (B coupling removed)
+        single = Laminate()
+        for q, t in ((Q, 0.002), (Qc, 0.02)):
+            single.add(q, 1.0, t, 0.0, 'x')
+        self.assertLess(single.bending_stiffness()[0, 0], 0.1 * expected)
+
+    def test_strength_data_must_be_complete(self):
+        from nova.physics.layup import Layup, LayupError
+        with self.assertRaisesRegex(LayupError, 'strength data needs'):
+            Layup({'materials': {'m': {'E1_pa': 4e10, 'E2_pa': 1e10, 'G12_pa': 4e9, 'density_kg_m3': 1900.0, 'Xt_pa': 1e9}},
+                   'components': [{'region': 'shell', 'plies': [{'material': 'm', 'thickness_m': 1e-3}]}]})
+
+    def test_blade_check_reports_ply_and_buckling_reserves(self):
+        spec = rotors.merged({'kind': 'hawt'})
+        defaults = {**engine.BLOCKS['blade_layup']['defaults'], 'construction': 'composite'}
+
+        def run(**layup_config):
+            layup = fem.blade_layup({'config': {**defaults, **layup_config}}, {'spec': spec})
+            return fem.blade_strength({'config': {}}, {'spec': spec, 'blade': layup['blade'], 'layup': layup['layup']})
+        out = run()
+        values = out['values']
+        self.assertEqual(values['reserve_factor'], min(values['strain_reserve_factor'], values['ply_reserve_factor'],
+                                                       values['buckling_reserve_factor']))
+        self.assertTrue(any('panel buckling' in n for n in out['notes']))
+        rows = [r for r in out['table']['rows'] if r['case'] == 'parked']
+        self.assertTrue(all('reserve_ply' in r and 'reserve_buckling' in r for r in rows))
+        # a thicker trailing-edge core stiffens the governing panel
+        components = [dict(c) for c in defaults['components']]
+        for c in components:
+            if c['name'] == 'TE panel core':
+                c['thickness_scale'] = 2.0
+        self.assertGreater(run(components=components)['values']['buckling_reserve_factor'], values['buckling_reserve_factor'])
+        thin = fem.blade_layup({'config': {**engine.BLOCKS['blade_layup']['defaults']}}, {'spec': spec})
+        plain = fem.blade_strength({'config': {}}, {'spec': spec, 'blade': thin['blade'], 'layup': thin['layup']})['values']
+        self.assertNotIn('ply_reserve_factor', plain)
+        self.assertEqual(plain['reserve_factor'], plain['strain_reserve_factor'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -214,6 +214,14 @@ def blade_strength(node, args):
     if min(gamma_f, gamma_m, *limits) <= 0:
         raise FemError('Safety factors and strain limits must be positive')
     cases = config.get('cases') or ['operating', 'parked']
+    composite = None
+    if layup.get('composite'):
+        from nova.physics.layup import Layup, LayupError
+        try:
+            composite = Layup(layup['composite'])
+        except LayupError as exc:
+            raise FemError(str(exc)) from exc
+    station_cache, worst = {}, {'ply': (math.inf, None), 'buckling': (math.inf, None)}
     common = dict(r=r, mass=mass, ei_flap=ei_flap, ei_edge=ei_edge, ea=ea, gamma_f=gamma_f, layup_stations=layup['stations'],
                   airfoil=layup['airfoil'], hub_radius=hub, strain_limits=limits, gamma_m=gamma_m)
     results, notes = {}, []
@@ -238,7 +246,14 @@ def blade_strength(node, args):
             raise FemError('cases must be operating and/or parked')
         try:
             results[case] = strength.analyse(**common, flap_load=flap, edge_load=edge, omega=omega)
-        except strength.StrengthError as exc:
+            if composite is not None:
+                found = strength.laminate_checks(rows=results[case]['rows'], r=r, ei_flap=ei_flap, ei_edge=ei_edge, ea=ea, composite=composite,
+                                                 layup_stations=layup['stations'], airfoil=layup['airfoil'], hub_radius=hub,
+                                                 gamma_m=gamma_m, cache=station_cache)
+                for key, (value, where) in found.items():
+                    if value < worst[key][0]:
+                        worst[key] = (value, f'{case}, {where}')
+        except (strength.StrengthError, SectionError, ValueError) as exc:
             raise FemError(str(exc)) from exc
     rows = [{'case': case, **row} for case, res in results.items() for row in res['rows']]
     reserve = min(min(row['reserve_tension'], row['reserve_compression']) for row in rows)
@@ -252,9 +267,20 @@ def blade_strength(node, args):
     for case, res in results.items():
         values[f'{case}_tip_deflection_m'] = res['tip_deflection_m']
         values[f'{case}_root_flap_moment_nm'] = res['root_flap_moment_nm']
+    reserves = [reserve]
+    if composite is not None:
+        for key, label in (('ply', 'first-ply failure (Tsai–Wu)'), ('buckling', 'panel buckling')):
+            value, where = worst[key]
+            if where is not None:
+                values[f'{key}_reserve_factor'] = float(value)
+                reserves.append(value)
+                notes.append(f'Lowest {label} reserve {value:.3g}: {where}')
+    values['reserve_factor'] = float(min(reserves))
     if config.get('unloaded_clearance_m') is not None:
         values['tower_clearance_m'] = float(config['unloaded_clearance_m']) - values['tip_deflection_factored_m']
     notes.insert(0, f'Static check per blade with γ_f = {gamma_f:g} on the loads and γ_m = {gamma_m:g} on the characteristic strain limits '
                     f'({limits[0]:.3%} tension, {limits[1]:.3%} compression); bending about the flap and edge axes (no principal-axis '
-                    'rotation), weight edgewise with the blade horizontal, centrifugal tension; no buckling or per-ply criteria')
+                    'rotation), weight edgewise with the blade horizontal, centrifugal tension' +
+                    ('; composite layup: Tsai–Wu first-ply failure all around the sections and long-plate buckling of the panels '
+                     'between the webs' if composite is not None else '; per-ply strength and panel buckling need a composite layup'))
     return {'table': {'kind': 'blade_strength', 'rows': rows}, 'values': values, 'notes': notes}
