@@ -74,3 +74,33 @@ class BladeStrength(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DesignLoadCases(unittest.TestCase):
+    def test_weibull_weighted_lifetime_loads_and_extremes(self):
+        spec = rotors.merged({'kind': 'hawt'})
+        grids = {'tsr_grid': [2.0, 4.0, 6.0, 8.0, 10.0, 12.0], 'pitch_grid': [0.0, 5.0, 10.0, 20.0, 30.0]}
+        wind = control_blocks.abl_wind({'config': {'hub_height_m': 20.0, 'width_m': 11.0, 'grid_points': 3, 'duration_s': 80.0, 'dt_s': 0.1}},
+                                       {'spec': spec})
+        law = control_blocks.torque_law({'config': {'rated_torque_nm': 1800.0}}, {'spec': spec, 'dynamics': wind['dynamics']})
+        pitch = {'element': 'pid', 'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': 12.0, 'kp': 4.0, 'ki': 1.5, 'min': 0.0,
+                 'max': 30.0, 'reverse': True}
+        plant = control_blocks.rotor_dynamics({'config': {'inertia_kg_m2': 300.0, **grids}}, {'spec': spec, 'dynamics': law['dynamics'] + [pitch]})
+        config = {'cases': [{'name': 'fatigue', 'kind': 'fatigue', 'wind_speeds': [6.0, 12.0], 'bin_width_m_s': 6.0},
+                            {'name': 'ultimate', 'kind': 'ultimate', 'wind_speeds': [12.0], 'turbulence': 'ETM', 'safety_factor': 1.35}],
+                  'weibull': {'mean_speed_m_s': 8.0, 'shape': 2.0}, 'fatigue': {'thrust': 4.0}, 'extremes': ['thrust'],
+                  'duration_s': 40.0, 'dt_s': 0.02, 'transient_s': 10.0, 'initial': {'gen_torque': 0.0, 'pitch': 0.0},
+                  'initial_rpm_schedule': [[6.0, 60.0], [12.0, 114.0]]}
+        out = control_blocks.load_cases({'config': config}, {'dynamics': plant['dynamics']})
+        rows, values = out['table']['rows'], out['values']
+        self.assertEqual(values['simulations'], 3.0)
+        fat = [r for r in rows if r['kind'] == 'fatigue']
+        expected = sum(r['probability'] * r['thrust_del'] ** 4 for r in fat) ** 0.25
+        self.assertAlmostEqual(values['thrust_lifetime_del'], expected, delta=1e-9 * expected)
+        ult = [r for r in rows if r['kind'] == 'ultimate'][0]
+        self.assertAlmostEqual(values['thrust_design_max'], 1.35 * ult['thrust_max'])
+        self.assertGreater(values['aep_dynamic_kwh'], 0.0)
+        # Weibull bins [3, 9) and [9, 15) of a mean-8 m/s distribution
+        scale = 8.0 / math.gamma(1.5)
+        p = math.exp(-(3 / scale) ** 2) - math.exp(-(9 / scale) ** 2)
+        self.assertAlmostEqual(fat[0]['probability'], p, places=9)

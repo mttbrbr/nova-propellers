@@ -544,6 +544,22 @@ BLOCKS = {
                     'cone, line-of-sight reconstruction. Chain a Sensor after it for noise, sample rate and availability.',
         inputs=[port('dynamics', 'dynamics', True)], outputs=[port('dynamics', 'dynamics')],
         defaults={'output': 'lidar_wind', 'distance_m': 80.0, 'cone_half_angle_deg': 15.0, 'range_gate_m': 30.0, 'beams': 4}),
+    'load_cases': dict(
+        family='specific', category='Control', label='Design load cases',
+        description='IEC-style design load cases on the connected control chain (which must contain an ABL wind field): each case runs '
+                    'every wind speed and turbulence seed (NTM fatigue as DLC 1.1/1.2, ETM as 1.3, parked idling as 6.x). Fatigue cases '
+                    'give Weibull-weighted lifetime damage-equivalent loads (<signal>_lifetime_del) and the dynamic AEP; ultimate cases '
+                    'the factored extremes (<signal>_design_max/min). For constraints and the optimisers (keep cases small: every '
+                    'candidate re-runs them).',
+        inputs=[port('dynamics', 'dynamics')], outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'cases': [{'name': 'DLC 1.2 fatigue', 'kind': 'fatigue', 'wind_speeds': [6.0, 10.0, 14.0, 18.0, 22.0], 'seeds': 1,
+                             'turbulence': 'NTM'},
+                            {'name': 'DLC 1.3 extreme turbulence', 'kind': 'ultimate', 'wind_speeds': [12.0, 18.0], 'seeds': 1,
+                             'turbulence': 'ETM', 'safety_factor': 1.35}],
+                  'weibull': {'mean_speed_m_s': 8.5, 'shape': 2.0, 'scale_m_s': None}, 'fatigue': {'root_flap_moment': 10.0},
+                  'extremes': ['root_flap_moment', 'tower_top_fa', 'tip_flap'], 'power_signal': 'power', 'equivalent_frequency_hz': 1.0,
+                  'duration_s': 120.0, 'dt_s': 0.02, 'transient_s': 20.0, 'initial': {}, 'initial_schedule': {}, 'initial_rpm_schedule': None,
+                  'max_simulations': 60}),
     'control_simulation': dict(
         family='general', category='Control', label='Control simulation',
         description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '

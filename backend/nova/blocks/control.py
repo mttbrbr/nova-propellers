@@ -531,3 +531,135 @@ def abl_wind(node, args):
 
 
 LIDAR_KEYS = ('output', 'distance_m', 'cone_half_angle_deg', 'range_gate_m', 'beams')
+
+
+# ------------------------------------------------------------------ design load cases
+
+def _weibull_probability(edges, mean_speed=None, k=2.0, scale=None):
+    """Probability of each wind-speed bin [a, b) for a Weibull distribution (scale from the mean speed when not given)."""
+    if scale is None:
+        if not mean_speed:
+            raise ControlBlockError('Give the Weibull mean speed or scale')
+        scale = float(mean_speed) / math.gamma(1 + 1 / k)
+    cdf = [1 - math.exp(-(max(v, 0.0) / scale) ** k) for v in edges]
+    return [b - a for a, b in zip(cdf, cdf[1:])]
+
+
+def load_cases(node, args, cancelled=None):
+    """IEC-style design load cases: the connected control chain (with an ABL wind field) is simulated for every wind speed
+    and turbulence seed of each case; fatigue cases give Weibull-weighted lifetime damage-equivalent loads, ultimate cases
+    the factored extremes, and the power gives the energy yield of the dynamic simulations."""
+    from nova.physics import fatigue as ft
+    from .catalog import BLOCKS
+    config = {**BLOCKS['load_cases']['defaults'], **node.get('config', {})}
+    elements = list(args.get('dynamics') or [])
+    field_index = next((i for i, e in enumerate(elements) if e.get('element') == 'wind_field'), None)
+    if field_index is None:
+        raise ControlBlockError('Connect a control chain that contains an ABL wind field block')
+    cases = config.get('cases') or []
+    if not cases:
+        raise ControlBlockError('Give at least one load case')
+    dt, duration = float(config['dt_s']), float(config['duration_s'])
+    transient = float(config['transient_s'])
+    if transient >= duration:
+        raise ControlBlockError('transient_s must be shorter than duration_s')
+    fatigue_signals = {k: ft.check_exponent(v, k) for k, v in (config.get('fatigue') or {}).items()}
+    extreme_signals = list(config.get('extremes') or [])
+    power_signal = config.get('power_signal') or 'power'
+    weibull = config.get('weibull') or {}
+    total = sum(len(c.get('wind_speeds') or []) * int(c.get('seeds', 1)) for c in cases)
+    if total > int(config['max_simulations']):
+        raise ControlBlockError(f'{total} simulations exceed max_simulations ({config["max_simulations"]})')
+    rows, life_terms, extremes, energy = [], {k: 0.0 for k in fatigue_signals}, {}, 0.0
+    hours = 365.25 * 24
+    done = 0
+    for case in cases:
+        name = str(case.get('name', 'DLC'))
+        kind = case.get('kind', 'fatigue')
+        if kind not in ('fatigue', 'ultimate'):
+            raise ControlBlockError(f'{name}: kind must be fatigue or ultimate')
+        speeds = sorted(float(v) for v in case.get('wind_speeds') or [])
+        if not speeds:
+            raise ControlBlockError(f'{name}: give the wind speeds')
+        seeds = int(case.get('seeds', 1))
+        gamma = float(case.get('safety_factor', 1.35 if kind == 'ultimate' else 1.0))
+        width = float(case.get('bin_width_m_s', speeds[1] - speeds[0] if len(speeds) > 1 else 2.0))
+        probabilities = _weibull_probability([v - width / 2 for v in speeds] + [speeds[-1] + width / 2], weibull.get('mean_speed_m_s'),
+                                             float(weibull.get('shape', 2.0)), weibull.get('scale_m_s')) if kind == 'fatigue' else [0.0] * len(speeds)
+        for V, probability in zip(speeds, probabilities):
+            for seed in range(seeds):
+                if cancelled and cancelled():
+                    raise InterruptedError('Run cancelled')
+                chain = copy.deepcopy(elements)
+                field = chain[field_index]['field']
+                field.update({'hub_speed_m_s': V, 'seed': int(case.get('seed_offset', 0)) + seed + 1,
+                              'turbulence': case.get('turbulence', field.get('turbulence', 'NTM')), 'duration_s': max(field.get('duration_s', 600.0), duration)})
+                if case.get('turbulence_class'):
+                    field['turbulence_class'] = case['turbulence_class']
+                for element in chain:
+                    if case.get('parked'):
+                        if element.get('element') == 'aeroelastic_turbine':
+                            element['fixed_rpm'] = 0.0
+                        if element.get('element') == 'rotor_plant':
+                            element['initial_speed_rad_s'] = 0.0
+                    elif config.get('initial_rpm_schedule') and element.get('element') in ('aeroelastic_turbine', 'rotor_plant'):
+                        xs, ys = zip(*config['initial_rpm_schedule'])
+                        rpm = float(np.interp(V, xs, ys))
+                        element['initial_rpm' if element['element'] == 'aeroelastic_turbine' else 'initial_speed_rad_s'] = \
+                            rpm if element['element'] == 'aeroelastic_turbine' else rpm * math.pi / 30
+                initial = dict(config.get('initial') or {})
+                for signal, table in (config.get('initial_schedule') or {}).items():
+                    xs, ys = zip(*table)
+                    initial[signal] = float(np.interp(V, xs, ys))
+                if case.get('parked'):
+                    initial.update(case.get('parked_initial') or {})
+                try:
+                    times, signals = control.simulate(chain, duration=duration, dt=dt, initial=initial, cancelled=cancelled)
+                except (control.ControlError, KeyError, TypeError) as exc:
+                    raise ControlBlockError(f'{name} at {V:g} m/s, seed {seed + 1}: {exc}') from exc
+                keep = times >= transient
+                span = float(times[keep][-1] - times[keep][0])
+                row = {'case': name, 'kind': kind, 'wind_speed_m_s': V, 'seed': seed + 1, 'probability': probability / seeds}
+                for signal, m in fatigue_signals.items():
+                    if signal not in signals:
+                        raise ControlBlockError(f'Fatigue signal {signal} is not produced by the chain')
+                    d = ft.equivalent_load(signals[signal][keep], m, span, float(config['equivalent_frequency_hz']))
+                    row[f'{signal}_del'] = d
+                    if kind == 'fatigue':
+                        life_terms[signal] += probability / seeds * d**m
+                for signal in extreme_signals:
+                    if signal not in signals:
+                        raise ControlBlockError(f'Extreme signal {signal} is not produced by the chain')
+                    part = signals[signal][keep]
+                    row[f'{signal}_max'], row[f'{signal}_min'] = float(part.max()), float(part.min())
+                    low, high = extremes.get(signal, (math.inf, -math.inf))
+                    extremes[signal] = (min(low, gamma * float(part.min())), max(high, gamma * float(part.max())))
+                if kind == 'fatigue' and power_signal in signals and not case.get('parked'):
+                    mean_power = float(signals[power_signal][keep].mean())
+                    row['power_mean_w'] = mean_power
+                    energy += probability / seeds * mean_power * hours
+                rows.append(row)
+                done += 1
+                _progress_note(f'{done}/{total} simulations')
+    values = {'simulations': float(done)}
+    for signal, m in fatigue_signals.items():
+        values[f'{signal}_lifetime_del'] = float(life_terms[signal] ** (1 / m)) if life_terms[signal] > 0 else 0.0
+    for signal, (low, high) in extremes.items():
+        values[f'{signal}_design_max'], values[f'{signal}_design_min'] = high, low
+    if energy:
+        values['aep_dynamic_kwh'] = energy / 1000.0
+    notes = [f'{done} time-domain simulations of {duration:g} s (first {transient:g} s discarded); lifetime damage-equivalent loads '
+             '(DEL_life^m = Σ p_i DEL_i^m) weighted by the Weibull probability of each wind-speed bin over the fatigue cases; '
+             'design extremes = safety factor × the extreme of every ultimate case (no statistical extrapolation); dynamic AEP '
+             'from the mean power of the fatigue cases (availability 100 %)']
+    return {'table': {'kind': 'load_cases', 'rows': rows}, 'values': values, 'notes': notes}
+
+
+def _progress_note(text):
+    try:
+        from .engine import _PROGRESS
+        report = _PROGRESS.get()
+        if report:
+            report(text)
+    except (ImportError, LookupError):
+        pass

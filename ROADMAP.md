@@ -201,6 +201,28 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
 - FMI 2.0 co-simulation FMUs through optional FMPy (replaces a dedicated OpenModelica integration);
   tested with a stand-in FMPy module. See `docs/technical/control.md`.
 
+### Phase 7 — Blade design loop: LQR, ABL inflow, composite layup, loads (backend done)
+
+- *Control*: linear turbine model at a list of wind speeds (rotor speed, first fore-aft tower mode with aerodynamic
+  damping, pitch/torque actuators); LQR / LQG block with Bryson weights, integral action, input-rate weights and rate
+  limits, Kalman observer with wind-speed estimate, gain scheduling; sensor (presets, noise, delay, bias, drift,
+  sampling, failures), actuator and filter blocks.
+- *ABL inflow*: power/log/Monin–Obukhov profiles with stability, veer, 3-D Kaimal turbulence (Veers method, IEC
+  coherence, NTM/ETM), extreme operating gust; the aeroelastic turbine samples the field per blade element; nacelle LiDAR.
+- *Composite layup*: material library, laminates ply by ply (classical lamination theory), components (shell, spar caps,
+  LE/TE reinforcements, cores) with chordwise/spanwise extents and spanwise tables, shear webs; mass by material;
+  CalculiX deck per laminate.
+- *Optimisation*: variables on settings of downstream blocks (`block:<id>:<setting path>`) and planform control points
+  `geometry.chord_cp1…6`, `twist_cp1…6`.
+- *Loads*: rainflow fatigue (DEL, Miner, lifetime damage) in the control simulation; blade strength block (factored
+  operating and parked loads, strains with γ_m, tip deflection, tower clearance); design load cases block (wind speeds ×
+  seeds, Weibull-weighted lifetime DEL, factored extremes, dynamic AEP).
+- Still open: UI for the composite layup editor and the new control blocks (mockups first), panel buckling and per-ply
+  strength criteria, statistical extrapolation of extremes, yaw/tower shadow/dynamic stall in the time domain, parked
+  idling DLCs on the aeroelastic model.
+- Note: the OpenFAST structural linearisation listed in Phase 1 is the `openfast_lin` block; a second implementation
+  (`openfast_linear`, commit da18335) was reverted in f9152b3.
+
 ### Next
 
 - Qualify the external runs: CalculiX shell modes against the beam, DUST against BEMT/OpenFAST, a real

@@ -725,7 +725,7 @@ LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run,
         'multi_fidelity': optimization.multi_fidelity, 'calculix_blade_modes': fem.calculix_blade_modes,
         'wind_farm': farm.wind_farm, 'dust_rotor': farm.dust_rotor,
         'rotor_dynamics': control.rotor_dynamics, 'control_simulation': control.control_simulation,
-        'turbine_linear_model': control.turbine_linear_model}
+        'turbine_linear_model': control.turbine_linear_model, 'load_cases': control.load_cases}
 SUBGRAPH = {'design_optimizer', 'pareto_optimizer', 'multi_fidelity'}
 
 
