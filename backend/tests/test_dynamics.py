@@ -67,5 +67,72 @@ class ClosedLoop(unittest.TestCase):
         self.assertGreater(np.mean(s['pitch'][tail]), 5.0)
 
 
+class AeroEffects(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spec, cls.parts = _aoc()
+        built, rotor, _ = rotors.build(rotors.merged(cls.spec))
+        cls.V, cls.rpm = rotors.resolve_operating(built, rotor)
+        cls.omega = cls.rpm * math.pi / 30
+
+    def _steady(self, model, steps=300, **kw):
+        history = [model.step(0.02, self.V, 0.0, 0.0, fixed_speed=self.omega, **kw) for _ in range(steps)]
+        return history[-100:]
+
+    def test_dynamic_stall_is_static_in_steady_flow_and_lags_in_a_ramp(self):
+        plain = self._steady(dynamics.Turbine(self.spec, **self.parts))
+        stall = self._steady(dynamics.Turbine(self.spec, **self.parts, dynamic_stall=True))
+        p0, p1 = np.mean([h['aero_power'] for h in plain]), np.mean([h['aero_power'] for h in stall])
+        self.assertAlmostEqual(p1, p0, delta=1e-3 * abs(p0))
+        model = dynamics.Turbine(self.spec, **self.parts, dynamic_stall=True)
+        r = np.full(model.ds_slope.shape, model.r[len(model.r) // 2])
+        polar = model.rotor.section
+        W = np.full(r.shape, 30.0)
+        re = np.full(r.shape, 1e6)
+        cl_low, _ = polar(np.full(r.shape, 4.0), re, r)
+        model._dynamic_stall(np.full(r.shape, 4.0), cl_low, W, 0.0)
+        cl_high, _ = polar(np.full(r.shape, 25.0), re, r)
+        fast = model._dynamic_stall(np.full(r.shape, 25.0), cl_high, W, 1e-3)
+        self.assertTrue(np.all(fast > cl_high + 0.05))  # the flow is still attached: lift overshoot
+        for _ in range(200):
+            settled = model._dynamic_stall(np.full(r.shape, 25.0), cl_high, W, 0.01)
+        np.testing.assert_allclose(settled, cl_high, atol=1e-6)
+
+    def test_yaw_misalignment_reduces_power(self):
+        straight = np.mean([h['aero_power'] for h in self._steady(dynamics.Turbine(self.spec, **self.parts))])
+        yawed = self._steady(dynamics.Turbine(self.spec, **self.parts), yaw_deg=30.0)
+        ratio = np.mean([h['aero_power'] for h in yawed]) / straight
+        self.assertGreater(ratio, math.cos(math.radians(30.0)) ** 3 - 0.1)
+        self.assertLess(ratio, math.cos(math.radians(30.0)))
+        # the in-plane wind makes the blade load vary once per revolution
+        self.assertGreater(np.std([h['root_flap_moment_b1'] for h in yawed]), 0.05 * abs(np.mean([h['root_flap_moment_b1'] for h in yawed])))
+
+    def test_tower_shadow_of_an_upwind_rotor(self):
+        nacelle = {**self.parts['nacelle'], 'overhang_m': -1.341}
+        parts = {**self.parts, 'nacelle': nacelle}
+        clear = dynamics.Turbine(self.spec, **parts)
+        shadow = dynamics.Turbine(self.spec, **parts, tower_shadow=True, tower_diameter_m=1.5)
+        self.assertIsNotNone(shadow.shadow)
+        self.assertIsNone(dynamics.Turbine(self.spec, **self.parts, tower_shadow=True, tower_diameter_m=1.5).shadow)  # downwind rotor
+        a, b = self._steady(clear), self._steady(shadow)
+        self.assertLess(np.mean([h['aero_power'] for h in b]), np.mean([h['aero_power'] for h in a]))
+        # three dips per revolution in thrust
+        self.assertGreater(np.std([h['thrust'] for h in b]), 3 * np.std([h['thrust'] for h in a]))
+        # the blade pointing down (azimuth π) in front of the tower carries less load than the others
+        shadow.psi = math.pi
+        _, fn, *_ = shadow.loads(self.V, 0.0, 0.0)
+        self.assertLess(fn[0, -2], fn[1, -2])
+
+    def test_block_notes_and_yaw_signal(self):
+        plant = control_blocks.turbine_dynamics({'config': {'fixed_rpm': self.rpm}}, {'spec': self.spec, **self.parts})
+        self.assertTrue(any('not active for this nacelle' in n for n in plant['notes']))
+        elements = [{'element': 'source', 'output': 'wind_speed', 'kind': 'constant', 'value': self.V},
+                    {'element': 'source', 'output': 'yaw_misalignment', 'kind': 'constant', 'value': 30.0}, *plant['dynamics']]
+        _, s = control.simulate(elements, duration=4.0, dt=0.04, initial={'pitch': 0.0, 'gen_torque': 0.0}, record=['aero_power'])
+        _, s0 = control.simulate(elements[:1] + elements[2:], duration=4.0, dt=0.04, initial={'pitch': 0.0, 'gen_torque': 0.0},
+                                 record=['aero_power'])
+        self.assertLess(s['aero_power'][-1], 0.9 * s0['aero_power'][-1])
+
+
 if __name__ == '__main__':
     unittest.main()

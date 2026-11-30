@@ -14,8 +14,25 @@ axial induced velocity (Hansen, *Aerodynamics of Wind Turbines*), the tangential
 the element loads follow from the polar at the resulting angle of attack. Collective pitch from the controller
 rotates every section.
 
-Not modelled: tower shadow, yaw, skewed wake, dynamic stall, gravity, drivetrain torsion, blade torsion and
-the flap–edge geometric coupling of large deflections; turbulence enters only through the wind signal.
+Parked or idling rotor: below a tip-speed ratio of 1.5 the induction is faded out linearly, to none below 0.5 (momentum
+theory does not hold for a standing rotor); the elements then see the free wind and their own motion.
+
+Optional effects:
+
+* yaw misalignment γ (a constant or a signal): the wind's component normal to the rotor is u cos γ and its in-plane
+  component u sin γ enters the tangential flow of every element; the skewed wake makes the induced velocity larger on
+  the downwind side, W(ψ) = W (1 + 15π/32 · r/R · tan(χ/2) sin ψ_y) with the wake skew χ = (0.6 a + 1) γ
+  (Glauert / Pitt–Peters correction, Burton et al., *Wind Energy Handbook*);
+* tower shadow of an upwind rotor (negative overhang): potential flow around the tower cylinder of radius R_t at
+  the element height, u = U (1 − R_t² (x² − y²)/(x² + y²)²) with x the upwind distance of the rotor plane from the
+  tower axis and y the lateral position of the element (as in AeroDyn's potential-flow model, without the wake of a
+  downwind rotor);
+* dynamic stall, N.O. Øye's model (Hansen): the separation point f lags its static value f_st (from the Kirchhoff
+  relation C_l = C_l,inv ((1 + √f)/2)²) with τ = 4c/W, and C_l = C_l,st + (f − f_st)(C_l,inv − C_l,fs); drag stays
+  static.
+
+Not modelled: gravity, drivetrain torsion, blade torsion, the flap–edge geometric coupling of large deflections and
+the wake of a downwind rotor's tower.
 """
 import math
 
@@ -24,6 +41,9 @@ import numpy as np
 from . import coupled, modal, rotors
 from .axial import _state
 from .sections import lift_slope, zero_lift_angle
+
+
+INDUCTION_TSR = (0.5, 1.5)  # tip-speed ratios between which the BEMT induction fades in (parked / idling rotor)
 
 
 class DynamicsError(ValueError):
@@ -37,7 +57,7 @@ def _skew(v):
 class Turbine:
     def __init__(self, spec, blade, *, tower=None, nacelle=None, hub=None, rpm_ref=None, blade_counts=None, tower_counts=None,
                  hub_height_m=None, shear_exponent=0.0, dynamic_inflow=True, rotor_inertia_kg_m2=None, generator_inertia_kg_m2=0.0,
-                 gearbox_ratio=1.0):
+                 gearbox_ratio=1.0, tower_shadow=False, tower_diameter_m=None, dynamic_stall=False):
         built, rotor, fluid = rotors.build(rotors.merged(spec))
         if built['kind'] != 'hawt':
             raise DynamicsError('The aeroelastic turbine model applies to horizontal-axis wind turbines')
@@ -101,6 +121,23 @@ class Turbine:
         self.slope = lift_slope(rotor.section, np.tile(self.r, self.B)) if self.corrections.rotational_augmentation != 'none' else 2 * math.pi
         self.alpha0 = zero_lift_angle(rotor.section, np.tile(self.r, self.B)) if self.corrections.rotational_augmentation != 'none' else 0.0
         self.dynamic_inflow = dynamic_inflow
+        self.dynamic_stall = bool(dynamic_stall)
+        self.f_sep = None
+        if self.dynamic_stall:
+            span = np.tile(self.r, self.B)
+            self.ds_slope = np.broadcast_to(lift_slope(rotor.section, span), span.shape).astype(float)
+            self.ds_alpha0 = np.broadcast_to(zero_lift_angle(rotor.section, span), span.shape).astype(float)
+        self.shadow = None
+        if tower_shadow:
+            upwind = -float(self.offset[2])
+            if tower is not None and upwind > 0:
+                base = tower.get('base_height_m', 0.0)
+                d0, d1 = tower.get('base_diameter_m'), tower.get('top_diameter_m')
+                if tower_diameter_m is not None:
+                    d0 = d1 = float(tower_diameter_m)
+                if d0 is not None and d1 is not None:  # a tower given as a table of stations needs tower_diameter_m
+                    self.shadow = {'distance': upwind, 'base': base, 'top': self.tower_height, 'd0': float(d0), 'd1': float(d1)}
+        self.yaw = 0.0
         blade_inertia = self.B * float(self.blade.masses @ self.blade.radius**2)
         hub_inertia = (hub or {}).get('inertia_kg_m2', 0.0) or 0.0
         self.inertia = rotor_inertia_kg_m2 if rotor_inertia_kg_m2 is not None else blade_inertia + hub_inertia
@@ -185,7 +222,9 @@ class Turbine:
         kin = self._kinematics(self.psi)
         nt, nb = self.system.nt, self.system.nb
         eta_dot = self.v[:nt]
-        V, omega_eff, axial_v, tang_v, z = [], [], [], [], []
+        V, omega_eff, axial_v, tang_v, z, lateral = [], [], [], [], [], []
+        cos_y, sin_y = math.cos(self.yaw), math.sin(self.yaw)
+        shadow = self.shadow
         for b, (a, e_r, e_t, maps) in enumerate(kin):
             qd = self.v[nt + b * nb: nt + (b + 1) * nb]
             for j, r in enumerate(self.r):
@@ -197,15 +236,30 @@ class Turbine:
                     local = field.sample(r * math.sin(a), height, t)[0]
                 else:
                     local = wind * (max(height, 0.1) / self.hub_height) ** self.shear if self.shear else wind
+                y = r * math.sin(a)
+                if shadow is not None and height < shadow['top']:
+                    span = (height - shadow['base']) / max(shadow['top'] - shadow['base'], 1e-9)
+                    radius = 0.5 * (shadow['d0'] + (shadow['d1'] - shadow['d0']) * min(max(span, 0.0), 1.0))
+                    x2, y2 = shadow['distance'] ** 2, y * y
+                    local *= 1 - radius * radius * (x2 - y2) / (x2 + y2) ** 2
                 axial_v.append(ax)
                 tang_v.append(tg)
-                V.append(max(local - ax, 0.1))
-                omega_eff.append(max((self.omega * r + tg) / r, 1e-3))
+                V.append(max(local * cos_y - ax, 0.1))
+                omega_eff.append(max((self.omega * r + tg - local * sin_y * e_t[1]) / r, 1e-3))
                 z.append(height)
+                lateral.append(math.sin(a))
         V, omega_eff = np.array(V), np.array(omega_eff)
         theta = np.tile(self.twist, self.B) + math.radians(pitch_deg)
-        phi, st = self._solve_inflow(V, omega_eff, theta)
-        self.phi = phi
+        # parked or slowly idling rotor: momentum theory does not apply, the induction fades out below λ ≈ 1
+        tsr = self.omega * self.R / max(float(np.mean(V)), 0.1)
+        share = min(max((tsr - INDUCTION_TSR[0]) / (INDUCTION_TSR[1] - INDUCTION_TSR[0]), 0.0), 1.0)
+        if share > 0:
+            phi, st = self._solve_inflow(V, omega_eff, theta)
+            self.phi = phi
+            st = {'a': share * st['a'], 'ap': share * st['ap']}
+        else:
+            self.phi = None
+            st = {'a': np.zeros_like(V), 'ap': np.zeros_like(V)}
         a_qs = np.clip(st['a'], -0.5, 0.95)
         W_qs = a_qs * V
         if self.dynamic_inflow and dt > 0 and np.any(self.W):
@@ -219,17 +273,38 @@ class Turbine:
             self.W_int = self.W = W_qs
         self.W_qs = W_qs
         r = np.tile(self.r, self.B)
-        axial = V - self.W
+        W = self.W
+        if self.yaw:
+            chi = (0.6 * float(np.mean(a_qs)) + 1) * self.yaw
+            W = W * (1 + 15 * math.pi / 32 * r / self.R * math.tan(chi / 2) * np.array(lateral))
+        axial = V - W
         tangential = omega_eff * r * (1 + st['ap'])
         flow = np.arctan2(axial, tangential)
         alpha = np.degrees(flow - theta)
         Wrel = np.hypot(axial, tangential)
         re = self.fluid.density_kg_m3 * Wrel * np.tile(self.chord, self.B) / self.fluid.viscosity_pa_s
         cl, cd = self.rotor.section(alpha, re, r)
+        if self.dynamic_stall:
+            cl = self._dynamic_stall(alpha, cl, Wrel, dt)
         q = 0.5 * self.fluid.density_kg_m3 * Wrel**2 * np.tile(self.chord, self.B)
         fn = q * (cl * np.cos(flow) + cd * np.sin(flow))
         ft = q * (cl * np.sin(flow) - cd * np.cos(flow))
         return kin, fn.reshape(self.B, -1), ft.reshape(self.B, -1), alpha.reshape(self.B, -1)
+
+    def _dynamic_stall(self, alpha, cl_static, Wrel, dt):
+        """Øye's model: first-order lag of the separation point f behind its static value."""
+        cl_inv = self.ds_slope * np.radians(alpha - self.ds_alpha0)
+        same = (np.abs(cl_inv) > 1e-6) & (cl_static * cl_inv > 0)
+        ratio = np.where(same, cl_static / np.where(same, cl_inv, 1.0), 0.0)
+        f_st = np.where(ratio >= 1, 1.0, np.where(ratio <= 0.25, 0.0, (2 * np.sqrt(np.clip(ratio, 0.25, 1.0)) - 1) ** 2))
+        attached = f_st > 0.99
+        cl_fs = np.where(attached, 0.5 * cl_inv, (cl_static - f_st * cl_inv) / np.where(attached, 1.0, 1 - f_st))
+        if self.f_sep is None or dt <= 0:
+            self.f_sep = f_st
+        else:
+            tau = 4 * np.tile(self.chord, self.B) / np.maximum(Wrel, 0.1)
+            self.f_sep = f_st + (self.f_sep - f_st) * np.exp(-dt / tau)
+        return cl_static + (self.f_sep - f_st) * (cl_inv - cl_fs)
 
     def forces(self, kin, fn, ft):
         nt, nb = self.system.nt, self.system.nb
@@ -246,7 +321,9 @@ class Turbine:
         return Q, torque, thrust
 
     # ------------------------------------------------------------------ time step
-    def step(self, dt, wind, pitch_deg, generator_torque, fixed_speed=None, aero=True, field=None, t=0.0):
+    def step(self, dt, wind, pitch_deg, generator_torque, fixed_speed=None, aero=True, field=None, t=0.0, yaw_deg=None):
+        if yaw_deg is not None:
+            self.yaw = math.radians(yaw_deg)
         if aero:
             kin, fn, ft, alpha = self.loads(wind, pitch_deg, dt, field, t)
             Q, torque, thrust = self.forces(kin, fn, ft)

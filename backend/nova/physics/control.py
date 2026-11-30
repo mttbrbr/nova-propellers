@@ -239,22 +239,25 @@ class RotorPlant:
 
 
 class AeroelasticTurbine:
-    """Aeroelastic turbine (``nova.physics.dynamics``) as a control element: reads wind, generator torque and pitch,
+    """Aeroelastic turbine (``nova.physics.dynamics``) as a control element: reads wind, generator torque, pitch and
+    (when the signal exists, else the configured constant) the yaw misalignment in degrees;
     writes rotor speed, power, thrust, tower-top motion, blade-tip flap deflection and root flap moment."""
 
     OUTPUTS = ('speed', 'power', 'aero_power', 'thrust', 'tower_top_fa', 'tower_top_ss', 'tip_flap', 'root_flap_moment', 'tsr',
                'tower_top_fa_velocity', 'tower_top_fa_acceleration')
-    DEFAULTS = {'tower_top_fa_velocity': 'tower_top_fa_velocity', 'tower_top_fa_acceleration': 'tower_top_fa_acceleration'}
+    DEFAULTS = {'tower_top_fa_velocity': 'tower_top_fa_velocity', 'tower_top_fa_acceleration': 'tower_top_fa_acceleration',
+                'yaw': 'yaw_misalignment'}
 
     def __init__(self, item):
         from . import dynamics
-        self.names = {k: _name(item.get(k, self.DEFAULTS.get(k)), k) for k in ('wind', 'generator_torque', 'pitch', *self.OUTPUTS)}
+        self.names = {k: _name(item.get(k, self.DEFAULTS.get(k)), k) for k in ('wind', 'generator_torque', 'pitch', 'yaw', *self.OUTPUTS)}
         try:
             self.model = dynamics.Turbine(item['spec'], item['blade'], tower=item.get('tower'), nacelle=item.get('nacelle'), hub=item.get('hub'),
                                           rpm_ref=item.get('rpm_ref'), hub_height_m=item.get('hub_height_m'),
                                           shear_exponent=item.get('shear_exponent', 0.0), dynamic_inflow=item.get('dynamic_inflow', True),
                                           generator_inertia_kg_m2=item.get('generator_inertia_kg_m2', 0.0),
-                                          gearbox_ratio=item.get('gearbox_ratio', 1.0))
+                                          gearbox_ratio=item.get('gearbox_ratio', 1.0), tower_shadow=item.get('tower_shadow', False),
+                                          tower_diameter_m=item.get('tower_diameter_m'), dynamic_stall=item.get('dynamic_stall', False))
         except dynamics.DynamicsError as exc:
             raise ControlError(str(exc)) from exc
         if item.get('initial_rpm') is not None:
@@ -262,6 +265,7 @@ class AeroelasticTurbine:
         self.fixed = item.get('fixed_rpm')
         self.efficiency = float(item.get('generator_efficiency', 1.0))
         self.max_dt = float(item.get('max_step_s', 0.02))
+        self.yaw = float(item.get('yaw_misalignment_deg', 0.0))
         self.field = None
 
     def attach_field(self, field):
@@ -281,10 +285,12 @@ class AeroelasticTurbine:
         wind = self.field.hub(t) if self.field is not None else _value(signals, n['wind'])
         pitch = signals.get(n['pitch'], 0.0)
         torque = signals.get(n['generator_torque'], 0.0)
+        yaw = signals.get(n['yaw'], self.yaw)
         steps = max(1, math.ceil(dt / self.max_dt - 1e-9))
         fixed = None if self.fixed is None else float(self.fixed) * math.pi / 30
         for k in range(steps):
-            out = self.model.step(dt / steps, wind, pitch, torque, fixed_speed=fixed, field=self.field, t=t + k * dt / steps)
+            out = self.model.step(dt / steps, wind, pitch, torque, fixed_speed=fixed, field=self.field, t=t + k * dt / steps,
+                                  yaw_deg=yaw)
         omega = self.model.omega
         signals[n['speed']] = omega
         signals[n['power']] = self.model.gear * torque * omega * self.efficiency

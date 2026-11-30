@@ -218,8 +218,12 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
   operating and parked loads, strains with γ_m, tip deflection, tower clearance; with a composite layup Tsai–Wu
   first-ply failure and buckling of the panels between the webs); design load cases block (wind speeds × seeds,
   Weibull-weighted lifetime DEL, factored extremes, dynamic AEP).
-- Still open: UI for the composite layup editor and the new control blocks (mockups first), statistical extrapolation of extremes, yaw/tower shadow/dynamic stall in the time domain, parked
-  idling DLCs on the aeroelastic model.
+- *Time domain*: yaw misalignment with skewed-wake correction, tower shadow (potential flow, upwind rotors), Øye
+  dynamic stall; induction faded out for a parked or idling rotor; parked / idling load cases (controllers replaced by
+  fixed pitch and no torque, EWM turbulence, yaw error); statistical extrapolation of extremes to a 50-year return
+  level (DLC 1.1: peaks between mean up-crossings, Weibull tail, Weibull-weighted long-term distribution).
+- Still open: UI for the composite layup editor and the new control blocks (mockups first); gravity and the wake of a
+  downwind rotor's tower in the time domain; shear stresses (torsion, transverse shear) in the blade strength check.
 - Note: the OpenFAST structural linearisation listed in Phase 1 is the `openfast_lin` block; a second implementation
   (`openfast_linear`, commit da18335) was reverted in f9152b3.
 
@@ -227,8 +231,7 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
 
 - Qualify the external runs: CalculiX shell modes against the beam, DUST against BEMT/OpenFAST, a real
   OpenModelica FMU.
-- Turbulent wind fields, dynamic stall and tower shadow in the native time-domain model; the Structure workspace for the
-  air-propeller pipeline; dedicated result views for wind farms and control time series.
+- The Structure workspace for the air-propeller pipeline; dedicated result views for wind farms and control time series.
 
 ### To decide
 

@@ -53,6 +53,52 @@ Checks (`backend/tests/test_layup_calculix.py`): a thin circular tube reproduces
 $EI = \pi r^3 t E$, $GJ = 2\pi r^3 t G$ and $m = 2\pi r t\rho$ to 10⁻⁴, and a web on the diameter of a
 tube carries no shear flow (two-cell $GJ$ equal to the single cell's).
 
+### Composite layup
+
+With `construction: composite` the walls come from a layup ply by ply. A **material** is orthotropic
+($E_1, E_2, G_{12}, \nu_{12}$, density, optional ply strengths $X_t, X_c, Y_t, Y_c, S_{12}$) or
+isotropic; a library holds typical glass, carbon, core, gelcoat and resin values (orders of magnitude of
+published reference-blade data, to replace with the actual material data). A **component** places a stack
+of plies (material, thickness, angle, count) on a chordwise interval of the upper, lower or both surfaces
+(start/end, or centre and width as a chord fraction or in metres) over a spanwise interval: shell,
+spar cap, leading- and trailing-edge reinforcements, sandwich cores, or any region. Every number may be
+a span table, and `thickness_scale` tapers a whole component. Overlapping components stack (in list
+order, outer surface first); **shear webs** are laminates at a chordwise position over a span interval.
+
+Each wall gets its smeared membrane properties from classical lamination theory:
+$A = \sum_k \bar Q(\theta_k)\,t_k$, $E_x = 1/(t\,a_{11})$, $G_{xy} = 1/(t\,a_{66})$ with $a = A^{-1}$;
+mass per length is reported by material. The CalculiX deck gets one shell section per distinct laminate.
+Bending–membrane coupling of the walls is neglected in the section properties. Checks
+(`backend/tests/test_composite_layup.py`): unidirectional and angle-ply laminates against closed forms;
+an isotropic composite reproduces the thin-wall layup exactly.
+
+### Strength and deflection
+
+The *Blade strength & deflection* block loads the blade with factored ($\gamma_f$) operating loads (BEMT
+element loads at the operating point, weight edgewise, centrifugal tension) and parked extreme-wind
+loads ($q = \tfrac12\rho V_e^2 c\,C_D$ flapwise); it integrates the flap and edge moments
+$M(r) = \int_r^R q(s)(s - r)\,ds$, checks the outer-fibre strains
+$\varepsilon = M_f d_z/EI_f + M_e d_y/EI_e\,(+N/EA)$ against the characteristic limits divided by
+$\gamma_m$, and integrates the curvature twice for the tip deflection and the tower clearance.
+
+With a composite layup two more checks run all around every section:
+
+- **first-ply failure**: under the span strain $\varepsilon_x$ alone ($N_y = N_{xy} = 0$) each ply's
+  stresses in its material axes follow from the laminate compliance, and the Tsai–Wu criterion
+  ($F_{12} = -\tfrac12\sqrt{F_{11}F_{22}}$) gives the strain at first-ply failure in tension and in
+  compression; materials without strength data (gelcoat) are not checked;
+- **panel buckling**: the webs (and the leading and trailing edges) cut each surface into panels; a panel
+  is a long, simply supported orthotropic plate of width $b$ (its arc length) under the span compression
+  $N_x$, with $N_\text{cr} = \tfrac{2\pi^2}{b^2}(\sqrt{D_{11}D_{22}} + D_{12} + 2D_{66})$, $D^* = D - BA^{-1}B$
+  of the ply stack averaged across the panel with the weight of the half-sine buckling mode. Curvature
+  (which stiffens nose panels) and the shear load are neglected; stations without webs are skipped.
+
+`reserve_factor` is the lowest of the strain, first-ply and buckling reserves, for constraints such as
+`reserve_factor ≥ 1`. Checks (`backend/tests/test_loads_strength.py`): cantilever moment and deflection
+under uniform load; first-ply failure of a unidirectional laminate at $X_t/E_1$ and $X_c/E_1$; the
+bending stiffness of a plate and of a symmetric sandwich in closed form; a thicker trailing-edge core
+raises the buckling reserve.
+
 ### Shell model for CalculiX
 
 The outer surface is lofted through the section outlines (twisted about the pitch axis) and meshed
@@ -71,4 +117,6 @@ writing this page.
 - `backend/nova/physics/section_properties.py`: outlines and thin-wall properties.
 - `backend/nova/physics/blade_shell.py`: CalculiX deck writer and `.dat` parser.
 - `backend/nova/adapters/calculix.py`: external adapter.
-- `backend/nova/blocks/fem.py`: *Blade layup* and *Blade shell modes* blocks.
+- `backend/nova/physics/layup.py`: materials, laminates, components, Tsai–Wu, bending stiffness.
+- `backend/nova/physics/strength.py`: loads, strains, deflection, first-ply failure and panel buckling.
+- `backend/nova/blocks/fem.py`: *Blade layup*, *Blade strength & deflection* and *Blade shell modes* blocks.

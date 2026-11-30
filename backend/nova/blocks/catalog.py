@@ -459,14 +459,16 @@ BLOCKS = {
     'turbine_dynamics': dict(
         family='specific', category='Control', label='Turbine dynamics (aeroelastic)',
         description='Time-domain aeroelastic HAWT from the connected rotor and structure: rotor–tower modes, rotor-speed degree of '
-                    'freedom, BEMT per element with structural velocities and Øye dynamic inflow, shear and collective pitch. Reads the '
-                    'wind, generator-torque and pitch signals; writes rotor speed, power, thrust, tower-top motion, tip deflection and '
+                    'freedom, BEMT per element with structural velocities and Øye dynamic inflow, shear, collective pitch, yaw '
+                    'misalignment (skewed wake), tower shadow and Øye dynamic stall. Reads the wind, generator-torque, pitch and '
+                    '(optionally) yaw-misalignment signals; writes rotor speed, power, thrust, tower-top motion, tip deflection and '
                     'root flap moment.',
         inputs=[port('dynamics', 'dynamics', True), port('spec', 'rotor_spec'), port('blade', 'blade'), port('tower', 'tower', True),
                 port('nacelle', 'nacelle', True), port('hub', 'hub', True)],
         outputs=[port('dynamics', 'dynamics')],
         defaults={'rpm_ref': None, 'initial_rpm': None, 'fixed_rpm': None, 'hub_height_m': None, 'shear_exponent': 0.0, 'dynamic_inflow': True,
                   'generator_inertia_kg_m2': 0.0, 'gearbox_ratio': 1.0, 'generator_efficiency': 1.0, 'max_step_s': 0.02,
+                  'tower_shadow': True, 'tower_diameter_m': None, 'dynamic_stall': True, 'yaw_misalignment_deg': 0.0, 'yaw': 'yaw_misalignment',
                   'wind': 'wind_speed', 'generator_torque': 'gen_torque', 'pitch': 'pitch', 'speed': 'rotor_speed', 'power': 'power',
                   'aero_power': 'aero_power', 'thrust': 'thrust', 'tower_top_fa': 'tower_top_fa', 'tower_top_ss': 'tower_top_ss',
                   'tip_flap': 'tip_flap', 'root_flap_moment': 'root_flap_moment', 'tsr': 'tsr',
@@ -548,7 +550,9 @@ BLOCKS = {
     'load_cases': dict(
         family='specific', category='Control', label='Design load cases',
         description='IEC-style design load cases on the connected control chain (which must contain an ABL wind field): each case runs '
-                    'every wind speed and turbulence seed (NTM fatigue as DLC 1.1/1.2, ETM as 1.3, parked idling as 6.x). Fatigue cases '
+                    'every wind speed and turbulence seed (NTM fatigue as DLC 1.1/1.2, ETM as 1.3; operation parked or idling with EWM '
+                    'turbulence, pitch_deg and yaw_misalignment_deg as 6.x; kind extrapolation as 1.1: 50-year return level of the '
+                    'maxima from the peak statistics of every wind speed). Fatigue cases '
                     'give Weibull-weighted lifetime damage-equivalent loads (<signal>_lifetime_del) and the dynamic AEP; ultimate cases '
                     'the factored extremes (<signal>_design_max/min). For constraints and the optimisers (keep cases small: every '
                     'candidate re-runs them).',
@@ -560,7 +564,7 @@ BLOCKS = {
                   'weibull': {'mean_speed_m_s': 8.5, 'shape': 2.0, 'scale_m_s': None}, 'fatigue': {'root_flap_moment': 10.0},
                   'extremes': ['root_flap_moment', 'tower_top_fa', 'tip_flap'], 'power_signal': 'power', 'equivalent_frequency_hz': 1.0,
                   'duration_s': 120.0, 'dt_s': 0.02, 'transient_s': 20.0, 'initial': {}, 'initial_schedule': {}, 'initial_rpm_schedule': None,
-                  'max_simulations': 60}),
+                  'max_simulations': 60, 'return_period_years': 50.0}),
     'control_simulation': dict(
         family='general', category='Control', label='Control simulation',
         description='Time-domain simulation of the chained control elements: recorded signals as a time series and, for every signal, '

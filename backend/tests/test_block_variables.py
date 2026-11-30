@@ -67,7 +67,10 @@ class BlockSettings(unittest.TestCase):
         # the blocks after the optimiser ran with the optimum and meet the target
         modes = result['blocks']['modes']['outputs']['values']
         self.assertGreaterEqual(modes['blade_flap1_hz'], target * 0.995)
-        self.assertAlmostEqual(result['blocks']['layup']['outputs']['values']['blade_mass_kg'], best['values']['blade_mass_kg'])
+        # (the record holds the beam-integrated mass of blade_modes, which differs from the layup's by the quadrature)
+        mass = best['values']['blade_mass_kg']
+        self.assertAlmostEqual(result['blocks']['modes']['outputs']['values']['blade_mass_kg'], mass, delta=1e-9 * mass)
+        self.assertAlmostEqual(result['blocks']['layup']['outputs']['values']['blade_mass_kg'], mass, delta=1e-6 * mass)
         self.assertLess(best['values']['blade_mass_kg'], 66.4)
 
 

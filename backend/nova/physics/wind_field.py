@@ -17,8 +17,8 @@ Turbulence: three components on a rectangular grid in the rotor plane, generated
 61400-1 Kaimal, S_k(f) = 4 σ_k² L_k/U / (1 + 6 f L_k/U)^{5/3}, with L₁ = 8.1 Λ, L₂ = 2.7 Λ, L₃ = 0.66 Λ,
 Λ = 0.7 min(z_hub, 60 m), σ₂ = 0.8 σ₁, σ₃ = 0.5 σ₁. Coherence (IEC exponential model, applied to every
 component with its own length scale): Coh = exp(−12 √((f r / U_hub)² + (0.12 r / L_c)²)), L_c = 8.1 Λ.
-σ₁ from the IEC normal (NTM) or extreme (ETM) turbulence model of the turbulence class, or from a given
-turbulence intensity. Stability scales σ₁ by (1 − 16 z/L)^{1/3} when unstable and by (1 + 5 z/L)^{−1/2} when
+σ₁ from the IEC normal (NTM) or extreme (ETM) turbulence model of the turbulence class, the turbulent extreme
+wind model (EWM, σ₁ = 0.11 V_hub, for parked and idling cases), or from a given turbulence intensity. Stability scales σ₁ by (1 − 16 z/L)^{1/3} when unstable and by (1 + 5 z/L)^{−1/2} when
 stable, bounded to [0.6, 1.6] (an engineering approximation in the spirit of Panofsky–Dutton, not a fitted model).
 
 Deterministic events (IEC 61400-1 ed. 3): extreme operating gust (EOG) on the hub-height speed.
@@ -73,7 +73,9 @@ def iec_sigma(hub_speed, turbulence_class='B', model='NTM', average_speed=None):
         c = 2.0
         vave = average_speed if average_speed is not None else 0.2 * 50.0  # class-I reference by default
         return c * iref * (0.072 * (vave / c + 3) * (hub_speed / c - 4) + 10)
-    raise WindFieldError('Turbulence model must be NTM or ETM')
+    if model == 'EWM':
+        return 0.11 * hub_speed
+    raise WindFieldError('Turbulence model must be NTM, ETM or EWM')
 
 
 def stability_factor(hub_height, obukhov_m):

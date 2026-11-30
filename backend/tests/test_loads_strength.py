@@ -173,5 +173,87 @@ class LaminateStrength(unittest.TestCase):
         self.assertEqual(plain['reserve_factor'], plain['strain_reserve_factor'])
 
 
+class StandstillCases(unittest.TestCase):
+    def test_parked_and_idling_on_the_aeroelastic_model(self):
+        import sys, os
+        sys.path.insert(0, os.path.dirname(__file__))
+        from test_dynamics import _aoc
+        from nova.physics import wind_field
+        self.assertAlmostEqual(wind_field.iec_sigma(40.0, 'B', 'EWM'), 4.4)
+        spec, parts = _aoc()
+        wind = control_blocks.abl_wind({'config': {'grid_points': 3, 'duration_s': 40.0, 'dt_s': 0.1}}, {'spec': spec, **parts})
+        law = control_blocks.torque_law({'config': {'rated_torque_nm': 7000.0}}, {'spec': spec, 'dynamics': wind['dynamics']})
+        pid = {'element': 'pid', 'output': 'pitch', 'measurement': 'rotor_speed', 'setpoint': 6.8, 'kp': 8.0, 'ki': 3.0, 'min': 0.0,
+               'max': 30.0, 'reverse': True}
+        plant = control_blocks.turbine_dynamics({'config': {'initial_rpm': 64.0}}, {'spec': spec, **parts,
+                                                                                    'dynamics': law['dynamics'] + [pid]})
+        common = {'wind_speeds': [36.0], 'turbulence': 'EWM', 'kind': 'ultimate', 'safety_factor': 1.35}
+        config = {'cases': [{'name': 'DLC 6.1', 'operation': 'parked', 'yaw_misalignment_deg': 8.0, **common},
+                            {'name': 'DLC 6.1 flat', 'operation': 'parked', 'pitch_deg': 0.0, **common},
+                            {'name': 'DLC 6.4 idling', 'operation': 'idling', **common}],
+                  'fatigue': {}, 'extremes': ['thrust', 'rotor_speed', 'pitch'], 'duration_s': 12.0, 'dt_s': 0.04, 'transient_s': 4.0}
+        out = control_blocks.load_cases({'config': config}, {'dynamics': plant['dynamics']})
+        rows = {r['case']: r for r in out['table']['rows']}
+        feathered, flat, idling = rows['DLC 6.1'], rows['DLC 6.1 flat'], rows['DLC 6.4 idling']
+        for row in (feathered, flat):
+            self.assertEqual(row['rotor_speed_max'], 0.0)
+        self.assertEqual(feathered['pitch_min'], 90.0)  # the pitch controller is replaced by the parked pitch
+        self.assertGreater(flat['thrust_max'], 4 * feathered['thrust_max'])  # blades broadside to the wind
+        self.assertLess(idling['rotor_speed_max'], 1.0)
+        self.assertTrue(any('Parked / idling' in n for n in out['notes']))
+        self.assertNotIn('aep_dynamic_kwh', out['values'])
+
+
+class Extrapolation(unittest.TestCase):
+    def test_return_level_of_a_weibull_tail(self):
+        from nova.physics import extremes as ex
+        mu, u, a, k, n, T = 0.0, 1.0, 0.5, 2.0, 50.0, 600.0
+        model = {'peaks': np.array([u]), 'mean': mu, 'threshold': u, 'shape': k, 'a': a, 'tail_share': math.exp(-a), 'per_history': n,
+                 'max': u}
+        target = T / (50 * ex.YEAR_S)
+        expected = math.sqrt(-math.log(1 - (1 - target) ** (1 / n)) / a)
+        self.assertAlmostEqual(ex.return_level([model], [1.0], T, 50.0), expected, delta=1e-6)
+        self.assertLess(ex.return_level([model], [0.5], T, 50.0), expected)  # half the time at this wind speed
+
+    def test_peaks_and_fit_of_a_gaussian_process(self):
+        from nova.physics import extremes as ex
+        rng = np.random.default_rng(3)
+        t = np.arange(0, 600, 0.05)
+        histories = []
+        for _ in range(3):
+            phases = rng.uniform(0, 2 * math.pi, 40)
+            freqs = np.linspace(0.2, 0.4, 40)
+            histories.append(sum(np.cos(2 * math.pi * f * t + p) for f, p in zip(freqs, phases)) / math.sqrt(20))
+        model = ex.fit(histories)
+        # narrow-band Gaussian, σ = 1: about one peak per mean up-crossing period, Rayleigh peaks exp(−x²/2)
+        self.assertAlmostEqual(model['per_history'], 600 * 0.3, delta=0.15 * 600 * 0.3)
+        self.assertAlmostEqual(model['threshold'], 1.4, delta=0.1)
+        self.assertAlmostEqual(model['shape'], 2.0, delta=0.4)
+        level = ex.return_level([model], [1.0], 600.0, 50.0)
+        n = model['per_history']
+        exact = math.sqrt(-2 * math.log(1 - (1 - 600.0 / (50 * ex.YEAR_S)) ** (1 / n)))
+        self.assertGreater(level, model['max'])
+        self.assertAlmostEqual(level, exact, delta=0.15 * exact)
+
+    def test_extrapolation_case(self):
+        spec = rotors.merged({'kind': 'hawt'})
+        grids = {'tsr_grid': [2.0, 4.0, 6.0, 8.0, 10.0, 12.0], 'pitch_grid': [0.0, 5.0, 10.0, 20.0, 30.0]}
+        wind = control_blocks.abl_wind({'config': {'hub_height_m': 20.0, 'width_m': 11.0, 'grid_points': 3, 'duration_s': 120.0, 'dt_s': 0.1}},
+                                       {'spec': spec})
+        law = control_blocks.torque_law({'config': {'rated_torque_nm': 1800.0}}, {'spec': spec, 'dynamics': wind['dynamics']})
+        plant = control_blocks.rotor_dynamics({'config': {'inertia_kg_m2': 300.0, **grids}}, {'spec': spec, 'dynamics': law['dynamics']})
+        config = {'cases': [{'name': 'DLC 1.1', 'kind': 'extrapolation', 'wind_speeds': [6.0, 9.0], 'seeds': 2}],
+                  'weibull': {'mean_speed_m_s': 8.0, 'shape': 2.0}, 'fatigue': {}, 'extremes': ['thrust'],
+                  'duration_s': 120.0, 'dt_s': 0.05, 'transient_s': 20.0, 'initial': {'gen_torque': 0.0, 'pitch': 0.0},
+                  'initial_rpm_schedule': [[6.0, 60.0], [9.0, 90.0]]}
+        out = control_blocks.load_cases({'config': config}, {'dynamics': plant['dynamics']})
+        values, rows = out['values'], out['table']['rows']
+        level = values['thrust_extrapolated_50y']
+        self.assertGreater(level, max(r['thrust_max'] for r in rows))
+        self.assertAlmostEqual(values['thrust_design_max'], 1.25 * level)
+        self.assertNotIn('thrust_design_min', values)
+        self.assertTrue(all('thrust_peak_threshold' in r for r in rows))
+
+
 if __name__ == '__main__':
     unittest.main()

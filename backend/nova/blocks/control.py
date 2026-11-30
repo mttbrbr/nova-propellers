@@ -222,25 +222,37 @@ def control_simulation(node, args, cancelled=None):
 DYNAMIC_SIGNALS = (('wind', 'wind_speed'), ('generator_torque', 'gen_torque'), ('pitch', 'pitch'), ('speed', 'rotor_speed'), ('power', 'power'),
                    ('aero_power', 'aero_power'), ('thrust', 'thrust'), ('tower_top_fa', 'tower_top_fa'), ('tower_top_ss', 'tower_top_ss'),
                    ('tip_flap', 'tip_flap'), ('root_flap_moment', 'root_flap_moment'), ('tsr', 'tsr'),
-                   ('tower_top_fa_velocity', 'tower_top_fa_velocity'), ('tower_top_fa_acceleration', 'tower_top_fa_acceleration'))
+                   ('tower_top_fa_velocity', 'tower_top_fa_velocity'), ('tower_top_fa_acceleration', 'tower_top_fa_acceleration'),
+                   ('yaw', 'yaw_misalignment'))
 
 
 def turbine_dynamics(node, args):
     """Aeroelastic turbine element: the connected rotor and structure as a time-domain plant."""
     config = node.get('config', {})
     spec = rotors.merged(args['spec'])
+    config = {'tower_shadow': True, 'dynamic_stall': True, **config}
     item = {'element': 'aeroelastic_turbine', 'spec': spec, 'blade': args['blade'],
             **{k: args[k] for k in ('tower', 'nacelle', 'hub') if args.get(k) is not None},
             **{k: config[k] for k in ('rpm_ref', 'hub_height_m', 'shear_exponent', 'dynamic_inflow', 'generator_inertia_kg_m2',
-                                      'gearbox_ratio', 'generator_efficiency', 'initial_rpm', 'fixed_rpm', 'max_step_s') if config.get(k) is not None},
+                                      'gearbox_ratio', 'generator_efficiency', 'initial_rpm', 'fixed_rpm', 'max_step_s', 'tower_shadow',
+                                      'tower_diameter_m', 'dynamic_stall', 'yaw_misalignment_deg') if config.get(k) is not None},
             **{k: config.get(k, default) for k, default in DYNAMIC_SIGNALS}}
     if item.get('tower') is not None and item.get('nacelle') is None:
         raise ControlBlockError('Connect the nacelle with the tower (overhang, shaft height and mass)')
     _check(item)
+    effects = [label for key, label, default in (('tower_shadow', 'tower shadow (potential flow, upwind rotor)', True),
+                                                 ('dynamic_stall', 'Øye dynamic stall', True)) if config.get(key, default)]
     notes = ['Aeroelastic turbine: rotor–tower modes (blade basis at the reference speed, stiffness and gyroscopic terms updated '
              'with the actual speed), rotor-speed degree of freedom, BEMT per element on the local flow (structural velocities '
-             'included) with Øye dynamic inflow, shear, collective pitch; Newmark integration, loads from the start of each step. '
-             'No tower shadow, yaw, dynamic stall, gravity or drivetrain torsion']
+             'included) with Øye dynamic inflow, shear, collective pitch, yaw misalignment with skewed-wake correction'
+             + (', ' + ', '.join(effects) if effects else '') + '; Newmark integration, loads from the start of each step. '
+             'No gravity or drivetrain torsion']
+    if config['tower_shadow'] and item.get('tower') is not None:
+        tower = item['tower']
+        if item['nacelle'].get('overhang_m', 0.0) >= 0:
+            notes.append('Tower shadow applies to upwind rotors (negative overhang): not active for this nacelle')
+        elif config.get('tower_diameter_m') is None and (tower.get('base_diameter_m') is None or tower.get('top_diameter_m') is None):
+            notes.append('Tower shadow needs the tower diameters: set tower_diameter_m for a tower given as a table of stations')
     if item.get('tower') is None:
         notes.append('No tower connected: the hub is fixed (blade dynamics and rotor speed only)')
     out = _chain(args, item)
@@ -549,6 +561,7 @@ def load_cases(node, args, cancelled=None):
     """IEC-style design load cases: the connected control chain (with an ABL wind field) is simulated for every wind speed
     and turbulence seed of each case; fatigue cases give Weibull-weighted lifetime damage-equivalent loads, ultimate cases
     the factored extremes, and the power gives the energy yield of the dynamic simulations."""
+    from nova.physics import extremes as ex
     from nova.physics import fatigue as ft
     from .catalog import BLOCKS
     config = {**BLOCKS['load_cases']['defaults'], **node.get('config', {})}
@@ -570,22 +583,26 @@ def load_cases(node, args, cancelled=None):
     total = sum(len(c.get('wind_speeds') or []) * int(c.get('seeds', 1)) for c in cases)
     if total > int(config['max_simulations']):
         raise ControlBlockError(f'{total} simulations exceed max_simulations ({config["max_simulations"]})')
-    rows, life_terms, extremes, energy = [], {k: 0.0 for k in fatigue_signals}, {}, 0.0
+    rows, life_terms, extremes, energy, extrapolated = [], {k: 0.0 for k in fatigue_signals}, {}, 0.0, {}
     hours = 365.25 * 24
     done = 0
     for case in cases:
         name = str(case.get('name', 'DLC'))
         kind = case.get('kind', 'fatigue')
-        if kind not in ('fatigue', 'ultimate'):
-            raise ControlBlockError(f'{name}: kind must be fatigue or ultimate')
+        if kind not in ('fatigue', 'ultimate', 'extrapolation'):
+            raise ControlBlockError(f'{name}: kind must be fatigue, ultimate or extrapolation')
         speeds = sorted(float(v) for v in case.get('wind_speeds') or [])
         if not speeds:
             raise ControlBlockError(f'{name}: give the wind speeds')
+        operation = case.get('operation', 'parked' if case.get('parked') else 'power_production')
+        if operation not in OPERATIONS:
+            raise ControlBlockError(f'{name}: operation must be one of {", ".join(OPERATIONS)}')
         seeds = int(case.get('seeds', 1))
-        gamma = float(case.get('safety_factor', 1.35 if kind == 'ultimate' else 1.0))
+        gamma = float(case.get('safety_factor', {'ultimate': 1.35, 'extrapolation': 1.25}.get(kind, 1.0)))
         width = float(case.get('bin_width_m_s', speeds[1] - speeds[0] if len(speeds) > 1 else 2.0))
         probabilities = _weibull_probability([v - width / 2 for v in speeds] + [speeds[-1] + width / 2], weibull.get('mean_speed_m_s'),
-                                             float(weibull.get('shape', 2.0)), weibull.get('scale_m_s')) if kind == 'fatigue' else [0.0] * len(speeds)
+                                             float(weibull.get('shape', 2.0)), weibull.get('scale_m_s')) if kind != 'ultimate' else [0.0] * len(speeds)
+        histories = {signal: {V: [] for V in speeds} for signal in extreme_signals} if kind == 'extrapolation' else None
         for V, probability in zip(speeds, probabilities):
             for seed in range(seeds):
                 if cancelled and cancelled():
@@ -596,13 +613,14 @@ def load_cases(node, args, cancelled=None):
                               'turbulence': case.get('turbulence', field.get('turbulence', 'NTM')), 'duration_s': max(field.get('duration_s', 600.0), duration)})
                 if case.get('turbulence_class'):
                     field['turbulence_class'] = case['turbulence_class']
+                if operation != 'power_production':
+                    chain = _standstill(chain, operation, float(case.get('pitch_deg', 90.0)))
                 for element in chain:
-                    if case.get('parked'):
-                        if element.get('element') == 'aeroelastic_turbine':
-                            element['fixed_rpm'] = 0.0
-                        if element.get('element') == 'rotor_plant':
-                            element['initial_speed_rad_s'] = 0.0
-                    elif config.get('initial_rpm_schedule') and element.get('element') in ('aeroelastic_turbine', 'rotor_plant'):
+                    if element.get('element') == 'aeroelastic_turbine' and case.get('yaw_misalignment_deg') is not None:
+                        element['yaw_misalignment_deg'] = float(case['yaw_misalignment_deg'])
+                    if operation != 'power_production':
+                        continue
+                    if config.get('initial_rpm_schedule') and element.get('element') in ('aeroelastic_turbine', 'rotor_plant'):
                         xs, ys = zip(*config['initial_rpm_schedule'])
                         rpm = float(np.interp(V, xs, ys))
                         element['initial_rpm' if element['element'] == 'aeroelastic_turbine' else 'initial_speed_rad_s'] = \
@@ -611,7 +629,7 @@ def load_cases(node, args, cancelled=None):
                 for signal, table in (config.get('initial_schedule') or {}).items():
                     xs, ys = zip(*table)
                     initial[signal] = float(np.interp(V, xs, ys))
-                if case.get('parked'):
+                if operation != 'power_production':
                     initial.update(case.get('parked_initial') or {})
                 try:
                     times, signals = control.simulate(chain, duration=duration, dt=dt, initial=initial, cancelled=cancelled)
@@ -632,27 +650,88 @@ def load_cases(node, args, cancelled=None):
                         raise ControlBlockError(f'Extreme signal {signal} is not produced by the chain')
                     part = signals[signal][keep]
                     row[f'{signal}_max'], row[f'{signal}_min'] = float(part.max()), float(part.min())
+                    if histories is not None:
+                        histories[signal][V].append(part)
+                        continue
                     low, high = extremes.get(signal, (math.inf, -math.inf))
                     extremes[signal] = (min(low, gamma * float(part.min())), max(high, gamma * float(part.max())))
-                if kind == 'fatigue' and power_signal in signals and not case.get('parked'):
+                if kind == 'fatigue' and power_signal in signals and operation == 'power_production':
                     mean_power = float(signals[power_signal][keep].mean())
                     row['power_mean_w'] = mean_power
                     energy += probability / seeds * mean_power * hours
                 rows.append(row)
                 done += 1
                 _progress_note(f'{done}/{total} simulations')
+        if histories is not None:
+            years = float(config['return_period_years'])
+            for signal, by_speed in histories.items():
+                try:
+                    models = [ex.fit(by_speed[V]) for V in speeds]
+                    level = ex.return_level(models, probabilities, span, years)
+                except ex.ExtremesError as exc:
+                    raise ControlBlockError(f'{name}, {signal}: {exc}') from exc
+                extrapolated[f'{signal}_extrapolated_{years:g}y'] = level
+                low, high = extremes.get(signal, (math.inf, -math.inf))
+                extremes[signal] = (low, max(high, gamma * level))
+                for V, model in zip(speeds, models):
+                    for row in rows:
+                        if row['case'] == name and row['wind_speed_m_s'] == V:
+                            row[f'{signal}_peak_threshold'], row[f'{signal}_peak_shape'] = model['threshold'], model['shape']
     values = {'simulations': float(done)}
     for signal, m in fatigue_signals.items():
         values[f'{signal}_lifetime_del'] = float(life_terms[signal] ** (1 / m)) if life_terms[signal] > 0 else 0.0
     for signal, (low, high) in extremes.items():
-        values[f'{signal}_design_max'], values[f'{signal}_design_min'] = high, low
+        values[f'{signal}_design_max'] = high
+        if math.isfinite(low):
+            values[f'{signal}_design_min'] = low
+    values.update(extrapolated)
     if energy:
         values['aep_dynamic_kwh'] = energy / 1000.0
     notes = [f'{done} time-domain simulations of {duration:g} s (first {transient:g} s discarded); lifetime damage-equivalent loads '
              '(DEL_life^m = Σ p_i DEL_i^m) weighted by the Weibull probability of each wind-speed bin over the fatigue cases; '
-             'design extremes = safety factor × the extreme of every ultimate case (no statistical extrapolation); dynamic AEP '
-             'from the mean power of the fatigue cases (availability 100 %)']
+             'design extremes = safety factor × the extreme of every ultimate case, and of the return level of every extrapolation '
+             'case (peaks between mean up-crossings, Weibull tail fitted over μ + 1.4σ, Weibull-weighted long-term distribution, '
+             'maxima only); dynamic AEP '
+             'from the mean power of the power-production fatigue cases (availability 100 %)']
+    standing = sorted({str(c.get('name', 'DLC')) for c in cases if c.get('operation', 'parked' if c.get('parked') else 'power_production') != 'power_production'})
+    if standing:
+        notes.append(f'Parked / idling cases ({", ".join(standing)}): pitch and generator-torque commands replaced by constants '
+                     '(blades at pitch_deg, default 90°, no torque); the rotor is held (parked) or free (idling); the BEMT induction '
+                     'fades out below a tip-speed ratio of 1.5')
     return {'table': {'kind': 'load_cases', 'rows': rows}, 'values': values, 'notes': notes}
+
+
+OPERATIONS = ('power_production', 'parked', 'idling')
+PLANTS = ('aeroelastic_turbine', 'rotor_plant')
+
+
+def _writes(element):
+    """Signal names an element writes."""
+    out = {element.get('output')} | set(element.get('outputs') or [])
+    out |= {i.get('signal') for i in element.get('inputs') or [] if isinstance(i, dict)}
+    if element.get('element') == 'fmu':
+        out |= set((element.get('outputs') or {}).keys())
+    return out - {None}
+
+
+def _standstill(chain, operation, pitch_deg):
+    """Parked (rotor held) or idling (rotor free, no generator torque) chain: the elements that command pitch or generator
+    torque are replaced by constant sources (blades at pitch_deg, torque 0)."""
+    plants = [e for e in chain if e.get('element') in PLANTS]
+    if not plants:
+        raise ControlBlockError('Parked and idling cases need a turbine plant in the chain')
+    pitch = {e.get('pitch', 'pitch') for e in plants}
+    torque = {e.get('generator_torque', 'gen_torque') for e in plants}
+    kept = [e for e in chain if e.get('element') in PLANTS or e.get('element') == 'wind_field' or not _writes(e) & (pitch | torque)]
+    for e in kept:
+        if e.get('element') == 'aeroelastic_turbine':
+            e['fixed_rpm'] = 0.0 if operation == 'parked' else None
+            e['initial_rpm'] = 0.0
+        elif e.get('element') == 'rotor_plant':
+            e['initial_speed_rad_s'] = 0.0
+    sources = [{'element': 'source', 'output': name, 'kind': 'constant', 'value': pitch_deg} for name in sorted(pitch)]
+    sources += [{'element': 'source', 'output': name, 'kind': 'constant', 'value': 0.0} for name in sorted(torque)]
+    return sources + kept
 
 
 def _progress_note(text):

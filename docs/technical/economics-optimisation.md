@@ -60,6 +60,12 @@ block reachable from the optimiser and collects every numeric `values` output; d
 blocks with hard checks act as constraints. After the optimisation the downstream blocks run once
 more with the optimum. Optimisers cannot be nested.
 
+Variables are paths into the rotor specification (e.g. `geometry.tip_radius_m`), planform control points
+`geometry.chord_cp1…6` (chord scale) and `geometry.twist_cp1…6` (twist offset, degrees) interpolated
+along the span by PCHIP, or settings of a downstream block, `block:<id>:<setting path>` (e.g.
+`block:layup:components.2.plies.0.thickness_m` for the spar-cap ply thickness of a composite layup); the
+blocks after the optimiser then re-run with the optimum settings.
+
 - **Design optimiser**: one objective (or a weighted sum of several), SciPy SLSQP with finite
   differences on the normalised box, or COBYLA; hard checks are inequality constraints on their
   margins.
