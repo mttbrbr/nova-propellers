@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { confirmProjectType } from './helpers.mjs';
+
+// A drone project: type chosen at creation, its own sections in the rail, the propeller designed in the Propeller
+// section and used by the Vehicle (performance) and Control (closed-loop flight) sections.
+const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium',
+  headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(process.env.NOVA_UI_TEST_URL || 'http://127.0.0.1:5174');
+  const rail = page.getByRole('navigation', { name: 'Workspaces', exact: true });
+  const shot = (name) => (process.env.NOVA_DEBUG_DIR ? page.screenshot({ path: `${process.env.NOVA_DEBUG_DIR}/${name}.png` }) : null);
+  const projectAction = async (name) => {
+    const control = page.getByRole('button', { name, exact: true });
+    if (!await control.isVisible()) await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await control.click();
+  };
+  await projectAction('New project');
+  await page.getByRole('dialog', { name: 'What are you designing?' }).getByRole('button', { name: /^Drone/ }).click();
+  await shot('drone-type');
+  await confirmProjectType(page, 'Drone');
+  for (const name of ['Vehicle', 'Propeller', 'Propulsion', 'Structure', 'Control', 'Workflow']) {
+    await rail.getByRole('button', { name, exact: true }).waitFor();
+  }
+  assert.equal(await rail.getByRole('button', { name: 'Design', exact: true }).count(), 0);
+  await page.getByText('save the project', { exact: false }).waitFor();
+
+  // the first run of the propeller creates the project version
+  await rail.getByRole('button', { name: 'Propeller', exact: true }).click();
+  await page.getByLabel('Project name', { exact: true }).fill('Drone browser project');
+  await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).first().getByRole('button', { name: 'Analysis', exact: true }).click()
+    .catch(() => page.getByRole('button', { name: 'Analysis', exact: true }).first().click());
+  await page.getByRole('button', { name: 'Use synthetic demonstration', exact: true }).click();
+  await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
+  await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor({ timeout: 60000 });
+
+  await rail.getByRole('button', { name: 'Vehicle', exact: true }).click();
+  await page.getByText(/from Propeller · Ø/).waitFor();
+  await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
+  await page.getByText('Hover endurance', { exact: true }).waitFor({ timeout: 90000 });
+  await page.getByText('Control authority at hover', { exact: true }).waitFor();
+  await shot('drone-vehicle');
+
+  await rail.getByRole('button', { name: 'Propulsion', exact: true }).click();
+  await page.getByLabel('Kv', { exact: true }).waitFor();
+
+  await rail.getByRole('button', { name: 'Control', exact: true }).click();
+  await page.getByRole('button', { name: /^Scenario/ }).click();
+  await page.getByLabel('Duration', { exact: true }).fill('3');
+  await page.getByLabel('Duration', { exact: true }).blur();
+  await page.getByRole('button', { name: 'Simulate', exact: true }).click();
+  await page.getByText('Roll rate phase margin', { exact: true }).waitFor({ timeout: 120000 }).catch(async (error) => {
+    if (process.env.NOVA_DEBUG_DIR) await page.screenshot({ path: `${process.env.NOVA_DEBUG_DIR}/drone-control.png` });
+    throw new Error(`${error.message}\n${(await page.locator('main').innerText()).slice(0, 600)}`);
+  });
+  await shot('drone-control');
+  assert.deepEqual(errors, []);
+  console.log('drone project journey passed');
+} finally {
+  await browser.close();
+}

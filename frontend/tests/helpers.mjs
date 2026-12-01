@@ -15,3 +15,12 @@ export async function waitForProject(page, id) {
 export async function studyType(page, name) {
   await page.getByRole('navigation', { name: 'Study type', exact: true }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
 }
+
+// "New project" asks for the project type first; the journeys keep the air propeller (the preselected type).
+export async function confirmProjectType(page, type = null) {
+  const dialog = page.getByRole('dialog', { name: 'What are you designing?' });
+  await dialog.waitFor();
+  if (type) await dialog.getByRole('button', { name: new RegExp(`^${type}`) }).click();
+  await dialog.getByRole('button', { name: 'Create project', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+}

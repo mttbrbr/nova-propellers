@@ -4,6 +4,8 @@ import { api, apiFetch as fetch, download } from './backend.js';
 import EngineeringWorkspace from './workspaces/EngineeringWorkspace.jsx';
 import StudiesWorkspace from './workspaces/StudiesWorkspace.jsx';
 import StructureWorkspace from './workspaces/StructureWorkspace.jsx';
+import DroneWorkspace from './workspaces/DroneWorkspace.jsx';
+import ProjectTypeChooser, { PROJECT_TYPES } from './shell/ProjectTypeChooser.jsx';
 import { toggleFullscreen } from './lib/fullscreen.js';
 import SettingsWorkspace from './workspaces/SettingsWorkspace.jsx';
 import IntegrationsWorkspace from './workspaces/IntegrationsWorkspace.jsx';
@@ -59,6 +61,15 @@ async function post(endpoint, body) {
     throw new Error(result.detail || `HTTP error ${response.status}`);
   }
   return response;
+}
+
+const DRONE_PHASES = ['vehicle', 'propulsion', 'control'];
+const PROJECT_TYPES_KEY = 'nova.projectTypes';
+function readProjectTypes() {
+  try { return JSON.parse(localStorage.getItem(PROJECT_TYPES_KEY) || '{}') || {}; } catch { return {}; }
+}
+function writeProjectType(id, type) {
+  try { localStorage.setItem(PROJECT_TYPES_KEY, JSON.stringify({ ...readProjectTypes(), [id]: type })); } catch { /* storage unavailable */ }
 }
 
 function App() {
@@ -130,6 +141,12 @@ function App() {
   // propeller pipeline; the other families use rotor-engine simulations whose
   // specification is edited in the same four Design stages.
   const [rotorFamily, setRotorFamily] = useState('propeller');
+  // Project type (chosen when a project is created): decides the sections of the rail. Kept in the browser per
+  // project id, since the native project schema has no field for it; a project without one follows its rotor family.
+  const [projectType, setProjectType] = useState('propeller');
+  const [typeChooser, setTypeChooser] = useState(false);
+  const [droneVehicle, setDroneVehicle] = useState(null);
+  const pendingType = useRef(null);
   const [rotorCatalog, setRotorCatalog] = useState(null);
   const [rotorSpecs, setRotorSpecs] = useState({});
   const [rotorRun, setRotorRun] = useState(null);
@@ -433,6 +450,7 @@ function App() {
   const workspace = stageIds.includes(phase) || phase === 'sweep' ? 'design' : phase === 'integrations' ? 'settings' : phase;
   const go = (target) => {
     let id = target === 'design' ? lastStage : target;
+    if (DRONE_PHASES.includes(id) && projectType !== 'drone') id = lastStage;
     if (!guidedCompatible && ['sizing', 'geometry', 'analysis'].includes(id)) id = 'workflow';
     if (stageIds.includes(id)) setLastStage(id);
     setPhase(id);
@@ -440,11 +458,35 @@ function App() {
   const onSection = (id) => go(id);
   const chooseModel = (value) => { setModel(value); workbench.current?.setModel(value); };
   const resetProject = async () => {
-    if (!await workbench.current?.guard()) return;
+    if (!await workbench.current?.guard()) return false;
     workbench.current?.reset();
     openDraft({ ...initial, geometry_parameters: bezierDefaults(initial.diameter), airfoil_assignments: [] });
     setModel('bemt'); setGuidedCompatible(true); setLastStage('sizing'); setPhase('sizing');
+    return true;
   };
+  const newProject = () => setTypeChooser(true);
+  const createProject = async ({ type, vehicle }) => {
+    setTypeChooser(false);
+    if (!await resetProject()) return;
+    const chosen = PROJECT_TYPES.find((t) => t.id === type);
+    chooseFamily(chosen.family);
+    setProjectType(type); pendingType.current = type;
+    setDroneVehicle(type === 'drone' ? vehicle : null);
+    if (type === 'drone') setPhase('vehicle');
+    else if (type === 'workflow') setPhase('workflow');
+  };
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+    const stored = readProjectTypes();
+    if (pendingType.current) {  // a project created with a type was just saved
+      writeProjectType(activeProjectId, pendingType.current); pendingType.current = null; return;
+    }
+    setProjectType(stored[activeProjectId] || (rotorFamily === 'propeller' ? 'propeller' : rotorFamily));
+    // the rotor family of an opened project is set by the workspace controller in the same update
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProjectId]);
+  useEffect(() => { if (DRONE_PHASES.includes(phase) && projectType !== 'drone') setPhase(lastStage); }, [phase, projectType, lastStage]);
 
   useExecutionMonitor(studyExecution, setStudyExecution, setError);
   useExecutionMonitor(externalExecution, setExternalExecution, setError);
@@ -640,6 +682,8 @@ function App() {
   })} />;
   else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} />;
   else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} />;
+  else if (DRONE_PHASES.includes(phase)) body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext} view={phase}
+    canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')} />;
   else if (phase === 'studies') body = <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}
     onOpenSource={(record) => { workbench.current?.openProjectById(record.project_id, record.simulation_id); go('analysis'); }}
     configurationBusy={busy || workspaceContext?.busy || !workspaceContext?.ready} selectedRun={selectedStudyRun} activeStudy={studyExecution} onExecutionChange={trackStudyExecution}
@@ -649,7 +693,7 @@ function App() {
   else if (phase === 'integrations') body = <div className="min-h-0 flex-1 overflow-auto"><IntegrationsWorkspace activeExecution={externalExecution} onExecutionChange={trackExternalExecution} draft={integrationDraft} onDraftChange={setIntegrationDraft} /></div>;
   else body = <LibraryWorkspace l={{
     tab: libraryTab, setTab: setLibraryTab, methods: computationalMethods,
-    currentProjectId: activeProjectId, openProject: openSavedProject, compareProjects, deleteProjects, newProject: resetProject,
+    currentProjectId: activeProjectId, openProject: openSavedProject, compareProjects, deleteProjects, newProject,
     exportProject: (row) => run(() => download(`/v2/projects/${row.id}/archive`, `${row.name}.nova`)),
     importProject: (file) => workbench.current?.importArchive(file),
     configure: (id) => { if (guidedCompatible) chooseModel(id); go('analysis'); },
@@ -662,9 +706,9 @@ function App() {
   return <div className="flex min-h-screen flex-col bg-nv-canvas text-nv-ink xl:h-screen xl:overflow-hidden">
     <AppHeader context={workspaceContext} projectSlot={slotRef('projectSelector')} simulationSlot={slotRef('simulationSelector')} manageSlot={slotRef('manage')} menuSlot={slotRef('menu')}
       onSave={handleSave} saveDisabled={runDisabled} run={runActive ? nativeRun : null} onRun={handleRun} onCancel={handleCancel} runDisabled={runDisabled}
-      onNewProject={resetProject} onCloseProject={resetProject} onOpenSettings={() => go('settings')} onToggleFullscreen={() => toggleFullscreen().catch(() => {})} projectActionsDisabled={busy || Boolean(workspaceContext?.busy)} />
+      onNewProject={newProject} onCloseProject={resetProject} onOpenSettings={() => go('settings')} onToggleFullscreen={() => toggleFullscreen().catch(() => {})} projectActionsDisabled={busy || Boolean(workspaceContext?.busy)} />
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <WorkspaceRail workspace={workspace} onSelect={go} />
+      <WorkspaceRail workspace={workspace} onSelect={go} projectType={projectType} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {phase === 'results' && analyses.length > 0 && resultStamp && executionStamp && resultStamp !== executionStamp && !resultStamp.startsWith('study:') &&
           <p className="m-0 border-b border-nv-warn/30 bg-nv-warn/10 px-6 py-2 text-xs text-nv-warn-ink">These results belong to an earlier configuration; the current inputs have changed since this run.</p>}
@@ -678,6 +722,7 @@ function App() {
       onNewDraft={defaultSimulation} onContextChange={setWorkspaceContext} onLoadedModel={setModel} onShowResults={() => go('results')}
       onShowStudies={(record) => { setSelectedStudyRun(record || null); go('studies'); }} onBrowseProjects={() => { setLibraryTab('projects'); go('library'); }} uiBusy={busy} slots={slots}
       rotorFamily={rotorFamily} rotorSpec={rotorSpec} onRotorOpen={openRotor} onRotorResult={(record) => { setRotorRun(record); go('results'); }} />
+    {typeChooser && <ProjectTypeChooser initial={projectType} onCancel={() => setTypeChooser(false)} onConfirm={(choice) => createProject(choice).catch((e) => setError(e.message))} />}
     {runChooser && <RunChooser family={rotorFamily} title={workspaceContext?.simulationName || inputs.project_name}
       methods={(computationalMethods.length ? computationalMethods : [{ id: 'bemt', name: 'BEMT', fidelity: 'preliminary' }, { id: 'llt', name: 'LLT', fidelity: 'preliminary' },
         { id: 'vlm', name: 'VLM', fidelity: 'experimental' }, { id: 'bem', name: 'BEM', fidelity: 'experimental' }]).filter((m) => m.role !== 'sizing_reference' && m.id !== 'actuator_disk')}

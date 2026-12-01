@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { currentProjectId, openProject, studyType, waitForProject } from './helpers.mjs';
+import { currentProjectId, openProject, studyType, waitForProject, confirmProjectType } from './helpers.mjs';
 
 const barrier = async (promise, label) => {
   let timer;
@@ -33,6 +33,7 @@ try {
   // The design sheet can show Sizing and Geometry together; both edit the diameter.
   const geometrySection = page.locator('section[aria-labelledby="sheet-geometry"]');
   await projectAction('New project');
+  await confirmProjectType(page);
   await context.getByText('Unsaved draft', { exact: true }).waitFor();
   await page.getByLabel('Project name', { exact: true }).fill('Multiple simulation browser project');
   await navigation.getByRole('button', { name: 'Analysis', exact: true }).click();

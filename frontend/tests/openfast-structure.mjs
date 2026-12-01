@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { confirmProjectType } from './helpers.mjs';
 
 // Sections along the blade span in Design, and the OpenFAST structure blocks in Workflow.
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -11,6 +12,7 @@ try {
 
   // Design: a different section for each station along the span.
   await page.getByRole('button', { name: 'New project' }).click();
+  await confirmProjectType(page);
   await page.getByRole('textbox', { name: 'Project name' }).fill(`Span sections ${Date.now()}`);
   await page.getByRole('group', { name: 'Rotor type' }).getByRole('button', { name: 'HAWT', exact: true }).click();
   await page.getByRole('button', { name: /Continue to Geometry/ }).click();

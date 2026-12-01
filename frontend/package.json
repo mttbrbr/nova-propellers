@@ -22,7 +22,8 @@
     "test:openfast-inspection": "node tests/openfast-inspection.mjs",
     "test:studies-library": "node tests/studies-library.mjs",
     "test:rotors-blocks": "node tests/rotors-blocks.mjs",
-    "test:comparisons": "node tests/comparisons.mjs"
+    "test:comparisons": "node tests/comparisons.mjs",
+    "test:drone": "node tests/drone-project.mjs"
   },
   "dependencies": {
     "@react-three/fiber": "^9.0.0",

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { currentProjectId, openProject, studyType } from './helpers.mjs';
+import { currentProjectId, openProject, studyType, confirmProjectType } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium',
   headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -16,6 +16,7 @@ try {
   await page.goto(process.env.NOVA_UI_TEST_URL || 'http://127.0.0.1:5174');
   await page.getByRole('button', { name: 'More actions', exact: true }).waitFor();
   await projectAction('New project');
+  await confirmProjectType(page);
   await page.getByRole('heading', { name: 'Sizing', exact: true }).waitFor();
   assert.equal(await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).locator('[aria-current="page"]').count(), 1);
   await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).getByRole('button', { name: 'Analysis', exact: true }).click();
@@ -47,6 +48,7 @@ try {
   await projectAction('Export saved project .nova');
   assert.ok((await archive).suggestedFilename().endsWith('.nova'));
   await projectAction('New project');
+  await confirmProjectType(page);
   await openProject(page, projectId);
   await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).getByRole('button', { name: 'Workflow', exact: true }).click();
   await page.getByText('Add block', { exact: true }).waitFor();
