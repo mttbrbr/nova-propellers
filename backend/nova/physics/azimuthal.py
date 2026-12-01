@@ -13,6 +13,9 @@ points at once:
   * tower shadow below the hub: potential flow for an upwind rotor, a Gaussian
     bluff-body wake for a downwind rotor
   * an upstream rotor or body wake resolved point by point (see ``wake``)
+  * a wake field V(r, θ)/V (e.g. a ship's nominal wake behind the hull), interpolated bilinearly (periodic in
+    angle) and scaled so that its area-weighted mean over the disk is one: the operating velocity stays the mean
+    advance speed and the field sets how the flow is distributed around it
   * Øye dynamic stall (Hansen 2015): attached-flow fraction f relaxes towards its
     steady value with τ = 4 c / W and corrects the section lift
 
@@ -32,7 +35,7 @@ from .axial import EPS, _flow, _solve_points
 from .corrections import AxialCorrections
 from .sections import lift_slope, zero_lift_angle
 
-KEYS = {'resolved', 'yaw_deg', 'shear_exponent', 'hub_height_m', 'tower', 'azimuth_steps'}
+KEYS = {'resolved', 'yaw_deg', 'shear_exponent', 'hub_height_m', 'tower', 'azimuth_steps', 'wake_field'}
 TOWER_KEYS = {'kind', 'radius_m', 'distance_m'}
 SKEW_INDUCTION = 0.25
 REVOLUTIONS = 3
@@ -68,7 +71,34 @@ def validate(config):
     if (shear > 0 or tower['kind'] != 'none') and hub <= 0:
         raise ValueError('Wind shear and tower shadow need the hub height')
     return {'resolved': True, 'yaw_deg': _number(config, 'yaw_deg', 0.0, -60.0, 60.0), 'shear_exponent': shear,
-            'hub_height_m': hub, 'tower': tower, 'azimuth_steps': steps}
+            'hub_height_m': hub, 'tower': tower, 'azimuth_steps': steps, 'wake_field': _wake_field(config.get('wake_field'))}
+
+
+def _wake_field(field):
+    """Validated wake field {r_over_R, angle_deg, velocity_ratio[r][angle]} or None."""
+    if not field:
+        return None
+    try:
+        r = np.asarray(field['r_over_R'], dtype=float)
+        angle = np.asarray(field['angle_deg'], dtype=float)
+        ratio = np.asarray(field['velocity_ratio'], dtype=float)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('The wake field needs r_over_R, angle_deg and a velocity_ratio table (one row per radius)') from exc
+    if r.ndim != 1 or r.size < 2 or np.any(np.diff(r) <= 0) or r[0] < 0 or r[-1] > 2:
+        raise ValueError('Wake field radii must be at least two increasing values of r/R in 0–2')
+    if angle.ndim != 1 or angle.size < 4 or np.any(np.diff(angle) <= 0) or angle[0] < 0 or angle[-1] >= 360:
+        raise ValueError('Wake field angles must be at least four increasing values in 0–360° (0 = blade up)')
+    if ratio.shape != (r.size, angle.size) or not np.all(np.isfinite(ratio)) or ratio.min() < 0 or ratio.max() > 2:
+        raise ValueError('The wake field velocity_ratio needs one row per radius, one value per angle, each in 0–2')
+    return {'r_over_R': r.tolist(), 'angle_deg': angle.tolist(), 'velocity_ratio': ratio.tolist()}
+
+
+def _field_ratio(field, x, psi):
+    """Wake-field velocity ratio at r/R `x` and azimuth `psi` (rad), bilinear and periodic in angle."""
+    r, angle, ratio = (np.asarray(field[k], float) for k in ('r_over_R', 'angle_deg', 'velocity_ratio'))
+    deg = np.degrees(psi) % 360.0
+    along = np.array([np.interp(deg, angle, row, period=360.0) for row in ratio])  # (radii, azimuths)
+    return np.array([np.interp(x[i], r, along[:, k]) for i in range(x.size) for k in range(psi.size)]).reshape(x.size, psi.size)
 
 
 def _tower_deficit(tower, y, below_hub):
@@ -112,6 +142,10 @@ def solve_azimuthal(rotor, *, mode, velocity_m_s, rpm, fluid, corrections: Axial
     speed = speed * (1 - _tower_deficit(inflow['tower'], y, below))
     if wake is not None:
         speed = speed * (1 - upstream.local_deficit(wake, np.hypot(y - wake['offset_m'], z - wake['offset_z_m'])))
+    if inflow.get('wake_field'):
+        local = _field_ratio(inflow['wake_field'], r / R, psi)
+        weight = np.broadcast_to(r[:, None], local.shape)
+        speed = speed * local / float((local * weight).sum() / weight.sum())
     gamma = math.radians(inflow['yaw_deg'])
     normal = speed * math.cos(gamma)
     in_plane = speed * math.sin(gamma) * np.cos(pp)
@@ -199,6 +233,8 @@ def solve_azimuthal(rotor, *, mode, velocity_m_s, rpm, fluid, corrections: Axial
         'operating': {'velocity_m_s': V, 'rpm': float(rpm), 'omega_rad_s': omega, 'tip_speed_m_s': omega * R,
                       'tip_speed_ratio': omega * R / V if V > 0 else None},
         'coefficients': coefficients, 'stations': stations, 'rotation': rotation, 'converged': bool(solved.all()),
+        'disk': {'r_over_R': (r / R).tolist(), 'azimuth_deg': np.degrees(psi).tolist(), 'relative_velocity_m_s': W.tolist(),
+                 'alpha_deg': alpha.tolist(), 'inflow_m_s': speed.tolist()},
         'inflow': {**{k: v for k, v in inflow.items() if k != 'resolved'}, 'speed_ratio_min': float(speed.min() / V) if V > 0 else None,
                    'speed_ratio_max': float(speed.max() / V) if V > 0 else None, 'dynamic_stall': 'oye' if dynamic else 'none',
                    'attached_fraction_min': dynamic['f_min'] if dynamic else None},

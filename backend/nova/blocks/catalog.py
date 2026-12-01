@@ -157,6 +157,25 @@ BLOCKS = {
         description='Wake fraction, thrust deduction, relative rotative efficiency and shaft immersion.',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('spec', 'rotor_spec')],
         defaults=copy.deepcopy(DEFAULTS['marine']['marine'])),
+    'self_propulsion': dict(
+        family='specific', category='Marine', label='Self-propulsion',
+        description='Propeller–hull matching over a ship resistance curve: at every speed the propeller speed that delivers '
+                    'R/(1 − t) at the advance speed, J, K_T, K_Q, η₀, delivered and brake power, propulsive efficiency and the '
+                    'cavitation checks; with an engine (maximum power and speed) the top speed and the margin at the design speed.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'resistance': [{'speed_m_s': 4.0, 'resistance_n': 90e3}, {'speed_m_s': 5.0, 'resistance_n': 140e3},
+                                 {'speed_m_s': 6.0, 'resistance_n': 210e3}, {'speed_m_s': 7.0, 'resistance_n': 310e3},
+                                 {'speed_m_s': 8.0, 'resistance_n': 450e3}],
+                  'speeds_m_s': [4.0, 5.0, 6.0, 7.0, 8.0], 'design_speed_m_s': 6.0,
+                  'engine': {'max_power_w': 3.0e6, 'max_rpm': 160.0, 'shaft_efficiency': 0.98}}),
+    'wake_field_analysis': dict(
+        family='specific', category='Marine', label='Wake field analysis',
+        description='The propeller in a non-uniform ship wake: blade and shaft thrust and torque around the revolution, their '
+                    'harmonics at the blade rate (bearing-force sources) and the local cavitation number over the disk. Wake from a '
+                    'table V(r, θ)/V_s or a parametric single-screw shape.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record'), port('harmonics', 'table')],
+        defaults={'model': 'parametric', 'parametric': {'peak_deficit': 0.4, 'peak_width_deg': 35.0, 'radial_decay': 1.0},
+                  'field': None, 'azimuth_steps': 72, 'harmonics': 3}),
     'corrections_axial': dict(
         family='specific', category='Corrections', label='Axial corrections',
         description='Tip loss, hub loss, high induction, rotational augmentation, compressibility — only those applicable to the connected rotor are applied.',

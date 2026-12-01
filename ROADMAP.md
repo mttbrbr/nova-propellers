@@ -272,6 +272,14 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Next: fixed-wing VTOL; arm and frame modes; tonal
   noise; validation against public propeller measurements; Gazebo export.
 
+## Phase 10 — Marine propellers in operation
+
+- Done: self-propulsion over a resistance curve (speed–power curve, engine top speed and margin, cavitation checks
+  with speed); the propeller in a ship wake field (resolved-inflow BEMT with a tabulated or parametric field scaled to
+  the advance speed, blade-rate harmonics of thrust and torque, local cavitation number over the disk); templates.
+- Next: a Marine project type with its sections (mockup first); propeller–engine operating map (load curves);
+  unsteady lift lag in the wake field; validation against public open-water data (B-series charts) with clear sources.
+
 ### Next
 
 - Qualify the external runs: CalculiX shell modes against the beam, DUST against BEMT/OpenFAST, a real

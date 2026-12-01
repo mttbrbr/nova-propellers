@@ -524,6 +524,52 @@ TEMPLATES['drone_flight_control'] = {
 }
 
 
+TEMPLATES['marine_self_propulsion'] = {
+    'name': 'Marine propeller: self-propulsion and speed–power curve',
+    'description': 'B-series propeller behind a hull over a ship resistance curve: propeller speed, open-water efficiency, '
+                   'delivered and brake power against speed, top speed with the engine, cavitation checks at the design speed.',
+    'nodes': [
+        _node('rotor', 'rotor_marine', {}, 0, 0),
+        _node('operating', 'operating_point', {'fluid': {'preset': 'sea_water'}, 'operating': {'rpm': 120.0, 'advance_ratio': 0.6}}, 280, 0),
+        _node('hull', 'marine_conditions', {'shaft_depth_m': 5.0, 'wake_fraction': 0.2, 'thrust_deduction': 0.15}, 560, 0),
+        _node('propulsion', 'self_propulsion', {}, 840, 0),
+        _node('checks', 'design_checks', {'checks': [
+            {'quantity': 'design_keller_margin', 'operator': '>=', 'value': 0.0, 'label': 'Keller margin at the design speed'},
+            {'quantity': 'design_engine_margin_pct', 'operator': '>=', 'value': 10.0, 'label': 'Engine margin at the design speed', 'unit': '%'},
+            {'quantity': 'design_open_water_efficiency', 'operator': '>=', 'value': 0.55, 'severity': 'soft', 'label': 'Open-water efficiency'}]},
+              1120, 0),
+        _node('report', 'report', {'title': 'Self-propulsion'}, 1400, 0),
+    ],
+    'edges': [
+        _edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'hull', 'spec'), _edge('hull', 'spec', 'propulsion', 'spec'),
+        _edge('propulsion', 'values', 'checks', 'values'), _edge('checks', 'values', 'report', 'a'),
+        _edge('propulsion', 'table', 'report', 'b'), _edge('checks', 'report', 'report', 'c'),
+    ],
+}
+
+TEMPLATES['marine_wake_field'] = {
+    'name': 'Marine propeller in the ship wake field',
+    'description': 'The B-series propeller in a single-screw wake (parametric shape, replace it with a measured table): blade '
+                   'and shaft loads around the revolution, blade-rate harmonics and the local cavitation number over the disk.',
+    'nodes': [
+        _node('rotor', 'rotor_marine', {}, 0, 0),
+        _node('operating', 'operating_point', {'fluid': {'preset': 'sea_water'}, 'operating': {'rpm': 120.0, 'advance_ratio': 0.6}}, 280, 0),
+        _node('hull', 'marine_conditions', {'shaft_depth_m': 5.0, 'wake_fraction': 0.2, 'thrust_deduction': 0.15}, 560, 0),
+        _node('wake', 'wake_field_analysis', {}, 840, 0),
+        _node('checks', 'design_checks', {'checks': [
+            {'quantity': 'blade_rate_thrust_amplitude_pct', 'operator': '<=', 'value': 5.0, 'label': 'Blade-rate thrust fluctuation', 'unit': '%'},
+            {'quantity': 'minimum_local_cavitation_number', 'operator': '>=', 'value': 0.4, 'severity': 'soft', 'label': 'Local cavitation number'}]},
+              1120, 0),
+        _node('report', 'report', {'title': 'Wake field'}, 1400, 0),
+    ],
+    'edges': [
+        _edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'hull', 'spec'), _edge('hull', 'spec', 'wake', 'spec'),
+        _edge('wake', 'values', 'checks', 'values'), _edge('checks', 'values', 'report', 'a'), _edge('wake', 'harmonics', 'report', 'b'),
+        _edge('checks', 'report', 'report', 'c'),
+    ],
+}
+
+
 def templates():
     return [{'id': key, 'name': t['name'], 'description': t['description']} for key, t in TEMPLATES.items()]
 

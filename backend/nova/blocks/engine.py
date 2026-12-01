@@ -22,7 +22,7 @@ from nova.physics import rotors
 from nova.physics.corrections import corrections_from
 from nova.physics.vawt import METHODS as VAWT_METHODS
 
-from . import control, drone, economics, farm, fem, optimization, performance, structural
+from . import control, drone, economics, farm, fem, marine, optimization, performance, structural
 from .catalog import BLOCKS
 from .constraints import evaluate_check, normalise, penalty, report
 from .expressions import ExpressionError, evaluate
@@ -720,6 +720,7 @@ HANDLERS = {
     'abl_wind': control.abl_wind, 'lidar': control.element_block('lidar', control.LIDAR_KEYS, 'lidar'),
     'drone_motor': drone.motor, 'drone_battery': drone.battery, 'multirotor': drone.multirotor,
     'flight_controller': drone.flight_controller, 'multirotor_dynamics': drone.multirotor_dynamics,
+    'self_propulsion': marine.self_propulsion, 'wake_field_analysis': marine.wake_field_analysis,
 }
 LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run, 'openfast_linearization': _openfast_linearization,
         'performance_map': performance.performance_map, 'cp_flexible': performance.cp_flexible,

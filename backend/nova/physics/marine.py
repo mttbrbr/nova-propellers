@@ -95,3 +95,151 @@ def marine_assessment(result, rotor, fluid, *, shaft_depth_m, area_ratio, pitch_
     if local and min(local) < 0.5:
         warnings.append('Low local cavitation number near the tip at top dead centre')
     return marine, warnings
+
+
+# ------------------------------------------------------------------ self-propulsion
+
+def _resistance(table):
+    rows = sorted((float(r['speed_m_s']), float(r['resistance_n'])) for r in table or [])
+    if len(rows) < 2 or any(v <= 0 or R <= 0 for v, R in rows) or len({v for v, _ in rows}) != len(rows):
+        raise ValueError('The resistance curve needs at least two points of positive, distinct speed and positive resistance')
+    return np.array(rows)
+
+
+def self_propulsion(spec, resistance, speeds=None, engine=None):
+    """Propeller–hull matching: at every ship speed the propeller speed that delivers the resistance divided by
+    (1 − t) at the advance speed V_s (1 − w), with the open-water quantities, the delivered and brake power and the
+    cavitation checks. `engine` {max_power_w, max_rpm, shaft_efficiency} adds the engine margin and the top speed."""
+    from . import rotors
+    spec = rotors.merged(spec)
+    if spec['kind'] != 'marine':
+        raise ValueError('Self-propulsion needs a marine propeller')
+    curve = _resistance(resistance)
+    m = spec.get('marine') or {}
+    w, t, eta_r = float(m.get('wake_fraction', 0.0)), float(m.get('thrust_deduction', 0.0)), float(m.get('relative_rotative_efficiency', 1.0))
+    hull_interaction(1.0, w, t, eta_r)  # validates the coefficients
+    engine = engine or {}
+    shaft = float(engine.get('shaft_efficiency', 0.98))
+    if not 0.5 < shaft <= 1:
+        raise ValueError('Shaft efficiency must be in 0.5–1')
+    speeds = sorted(speeds) if speeds else np.linspace(curve[0, 0], curve[-1, 0], 8).tolist()
+    if speeds[0] < curve[0, 0] - 1e-9 or speeds[-1] > curve[-1, 0] + 1e-9:
+        raise ValueError('Speeds must lie within the resistance curve')
+    rows, rpm = [], float(spec['operating'].get('rpm') or 100.0)
+    for Vs in speeds:
+        R = float(np.interp(Vs, curve[:, 0], curve[:, 1]))
+        required = R / (1 - t)
+        VA = Vs * (1 - w)
+        result, previous = None, None
+        for _ in range(20):  # secant step in log–log: thrust ≈ c n^p with p estimated from the last two points
+            case = {**spec, 'operating': {'rpm': rpm, 'velocity_m_s': VA}}
+            result = rotors.analyze(case)
+            thrust = result['performance']['thrust_n']
+            if thrust <= 0:
+                previous, rpm = None, rpm * 1.5
+                continue
+            if abs(thrust - required) < 1e-4 * required:
+                break
+            power = 2.0
+            if previous and previous[0] != rpm and previous[1] > 0 and previous[1] != thrust:
+                power = min(max(math.log(thrust / previous[1]) / math.log(rpm / previous[0]), 1.0), 8.0)
+            previous = (rpm, thrust)
+            rpm *= (required / thrust) ** (1 / power)
+        else:
+            raise ValueError(f'No propeller speed gives {required:.4g} N at {Vs:g} m/s')
+        marine = result['marine']
+        n = rpm / 60
+        delivered = 2 * math.pi * n * result['performance']['torque_nm'] / eta_r
+        effective = R * Vs
+        rows.append({'ship_speed_m_s': Vs, 'resistance_n': R, 'thrust_n': required, 'advance_speed_m_s': VA, 'rpm': rpm,
+                     'J': marine['advance_ratio_J'], 'KT': marine['KT'], '10KQ': marine['10KQ'],
+                     'open_water_efficiency': marine['open_water_efficiency'], 'effective_power_w': effective,
+                     'delivered_power_w': delivered, 'brake_power_w': delivered / shaft,
+                     'propulsive_efficiency': effective / delivered if delivered > 0 else None,
+                     'cavitation_number_07R': marine['cavitation_number_07R'], 'thrust_loading_tau_c': marine['thrust_loading_tau_c'],
+                     'keller_margin': marine['keller_margin'], 'minimum_local_cavitation_number': marine['minimum_local_cavitation_number']})
+    summary = {'wake_fraction': w, 'thrust_deduction': t, 'relative_rotative_efficiency': eta_r, 'hull_efficiency': (1 - t) / (1 - w),
+               'shaft_efficiency': shaft}
+    notes = []
+    if engine.get('max_power_w'):
+        limit, top_rpm = float(engine['max_power_w']), float(engine.get('max_rpm') or math.inf)
+        ok = [r for r in rows if r['brake_power_w'] <= limit and r['rpm'] <= top_rpm]
+        summary['max_power_w'] = limit
+        if ok:
+            last = ok[-1]
+            nxt = next((r for r in rows if r['ship_speed_m_s'] > last['ship_speed_m_s']), None)
+            if nxt is not None:  # interpolate where power or rpm reaches the limit
+                frac = min((limit - last['brake_power_w']) / (nxt['brake_power_w'] - last['brake_power_w']),
+                           (top_rpm - last['rpm']) / (nxt['rpm'] - last['rpm']) if math.isfinite(top_rpm) else 1.0)
+                summary['top_speed_m_s'] = last['ship_speed_m_s'] + max(0.0, min(1.0, frac)) * (nxt['ship_speed_m_s'] - last['ship_speed_m_s'])
+            else:
+                summary['top_speed_m_s'] = last['ship_speed_m_s']
+                notes.append('The engine still has margin at the highest speed of the curve: extend the resistance curve for the top speed')
+        else:
+            summary['top_speed_m_s'] = None
+            notes.append('The engine cannot reach the lowest speed of the curve')
+    for r in rows:
+        if r['keller_margin'] < 0:
+            notes.append(f'{r["ship_speed_m_s"]:g} m/s: expanded area ratio below the Keller minimum')
+            break
+    return {'rows': rows, 'summary': summary, 'notes': notes}
+
+
+# ------------------------------------------------------------------ wake field
+
+def parametric_wake(peak_deficit=0.4, peak_width_deg=35.0, radial_decay=1.0, r_over_R=None, angles_deg=None):
+    """A parametric single-screw wake shape (not a measured field): velocity ratio 1 − d(r) exp(−(θ/θ_w)²), with the
+    deficit d(r) = peak_deficit (0.2/r)^radial_decay largest near the hub and θ measured from top dead centre. Only the
+    shape matters: the analysis scales the field to the mean advance speed."""
+    if not 0 <= peak_deficit < 1 or not 5 <= peak_width_deg <= 180 or not 0 <= radial_decay <= 3:
+        raise ValueError('Parametric wake: peak deficit 0–1, width 5–180°, radial decay 0–3')
+    r = np.asarray(r_over_R if r_over_R is not None else [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], float)
+    angles = np.asarray(angles_deg if angles_deg is not None else np.arange(0.0, 360.0, 10.0), float)
+    distance = np.minimum(angles, 360.0 - angles)
+    deficit = np.minimum(peak_deficit * (0.2 / r) ** radial_decay, 0.95)
+    ratio = 1 - deficit[:, None] * np.exp(-(distance[None, :] / peak_width_deg) ** 2)
+    return {'r_over_R': r.tolist(), 'angle_deg': angles.tolist(), 'velocity_ratio': ratio.tolist()}
+
+
+def wake_field_analysis(spec, field, azimuth_steps=72, harmonics=3):
+    """The propeller in a wake field: blade and shaft loads around the revolution, their harmonics at the blade rate,
+    and the local cavitation number over the disk (immersion varies with the blade position)."""
+    from . import rotors
+    spec = rotors.merged(spec)
+    if spec['kind'] != 'marine':
+        raise ValueError('The wake-field analysis needs a marine propeller')
+    spec['inflow'] = {'resolved': True, 'azimuth_steps': int(azimuth_steps), 'wake_field': field}
+    result = rotors.analyze(spec)
+    built, rotor, fluid = rotors.build(spec)
+    Z = int(rotor.blades)
+    rotation = result['rotation']
+    thrust = np.array([row['rotor_thrust_n'] for row in rotation])
+    torque = np.array([row['rotor_torque_nm'] for row in rotation])
+    blade = np.array([row['blade_thrust_n'] for row in rotation])
+    m = thrust.size
+    spectrum = lambda f: np.abs(np.fft.rfft(f)) * 2 / m  # noqa: E731  amplitude per harmonic of the shaft rate
+    T_s, Q_s, B_s = spectrum(thrust), spectrum(torque), spectrum(blade)
+    rows = [{'harmonic_of_shaft_rate': k * Z, 'thrust_amplitude_n': float(T_s[k * Z]), 'torque_amplitude_nm': float(Q_s[k * Z]),
+             'thrust_amplitude_pct': float(T_s[k * Z] / abs(thrust.mean()) * 100), 'torque_amplitude_pct': float(Q_s[k * Z] / abs(torque.mean()) * 100)}
+            for k in range(1, harmonics + 1) if k * Z < T_s.size]
+    disk = result['disk']
+    r = np.asarray(disk['r_over_R']) * rotor.tip_radius_m
+    psi = np.radians(disk['azimuth_deg'])
+    W = np.asarray(disk['relative_velocity_m_s'])
+    depth = float((spec.get('marine') or {}).get('shaft_depth_m', 5.0))
+    rho = fluid.density_kg_m3
+    head = fluid.ambient_pressure_pa + rho * GRAVITY * (depth - r[:, None] * np.cos(psi[None, :])) - fluid.vapour_pressure_pa
+    sigma = head / (0.5 * rho * W**2)
+    i, k = np.unravel_index(np.argmin(sigma), sigma.shape)
+    rps = result['operating']['rpm'] / 60
+    summary = {'thrust_n': result['performance']['thrust_n'], 'torque_nm': result['performance']['torque_nm'],
+               'blade_thrust_variation': result['performance']['blade_thrust_variation'],
+               'blade_rate_hz': Z * rps, 'blade_rate_thrust_amplitude_pct': rows[0]['thrust_amplitude_pct'] if rows else None,
+               'blade_rate_torque_amplitude_pct': rows[0]['torque_amplitude_pct'] if rows else None,
+               'single_blade_first_harmonic_pct': float(B_s[1] / abs(blade.mean()) * 100),
+               'minimum_local_cavitation_number': float(sigma[i, k]), 'minimum_sigma_r_over_R': float(disk['r_over_R'][i]),
+               'minimum_sigma_angle_deg': float(disk['azimuth_deg'][k]),
+               'inflow_ratio_min': result['inflow']['speed_ratio_min'], 'inflow_ratio_max': result['inflow']['speed_ratio_max']}
+    return {'summary': summary, 'harmonics': rows, 'rotation': rotation,
+            'sigma': {'r_over_R': disk['r_over_R'], 'azimuth_deg': disk['azimuth_deg'], 'values': sigma.tolist()},
+            'warnings': result['warnings']}
