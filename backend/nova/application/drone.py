@@ -104,8 +104,22 @@ def _peak(values, mask):
     return float(np.abs(values[mask]).max()) if mask.any() else None
 
 
-def flight(config, canonical=None, airfoil=None, cancelled=None):
-    """Closed-loop flight of the scenario: time series, statistics and the rate-loop margins."""
+def flight(config, canonical=None, airfoil=None, cancelled=None, compare=False):
+    """Closed-loop flight of the scenario: time series, statistics and the loop margins. With `compare`, the same
+    scenario is flown with the other architecture (cascade ↔ LQR) and returned beside it."""
+    out = _flight(config, canonical, airfoil, cancelled)
+    if compare:
+        control_config = config.get('control') or {}
+        other = 'lqr' if control_config.get('architecture', 'cascade') == 'cascade' else 'cascade'
+        twin = _flight({**config, 'control': {**control_config, 'architecture': other}}, canonical, airfoil, cancelled)
+        keep = ('time_s', 'north', 'east', 'altitude', 'roll', 'pitch', 'yaw')
+        out['comparison'] = {'architecture': other, 'series': {k: twin['series'][k] for k in keep}, 'metrics': twin['metrics'],
+                             'margins': twin['margins']}
+    out['architecture'] = (config.get('control') or {}).get('architecture', 'cascade')
+    return out
+
+
+def _flight(config, canonical=None, airfoil=None, cancelled=None):
     try:
         spec, notes = propeller_spec(config, canonical, airfoil)
         vehicle = _vehicle(config)
@@ -132,7 +146,7 @@ def flight(config, canonical=None, airfoil=None, cancelled=None):
     target = scenario['north_step_m']
     after = times >= scenario['north_step_time_s']
     reached = np.where(after & (np.abs(north - target) <= 0.1 * abs(target or 1)))[0]
-    metrics = {'north_overshoot_pct': float((north.max() - target) / abs(target) * 100) if target else 0.0,
+    metrics = {'north_overshoot_pct': max(0.0, float((north.max() - target) / abs(target) * 100)) if target else 0.0,
                'north_settling_s': float(times[reached[0]] - scenario['north_step_time_s']) if reached.size else None,
                'gust_drift_m': _peak(signals['east'], times >= scenario['gust_time_s']) if scenario['gust_east_m_s'] else 0.0,
                'max_tilt_deg': float(np.max(np.hypot(signals['roll'], signals['pitch']))),

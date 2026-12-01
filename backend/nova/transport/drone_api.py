@@ -17,6 +17,7 @@ class DroneRunRequest(BaseModel):
     config: dict | None = None
     canonical: dict | None = None
     airfoil: str | None = None
+    compare: bool = False
 
 
 def _simulation(simulation_id):
@@ -36,8 +37,11 @@ def get_drone(simulation_id: str):
     _simulation(simulation_id)
     record = _record(simulation_id)
     defaults = service.default()
-    if record:  # settings added after the record was saved start at their defaults
-        return {**record, 'config': {**defaults, **record['config']}}
+    if record:  # settings added after the record was saved start at their defaults (one level into every group)
+        stored = record['config']
+        merged = {k: ({**v, **stored[k]} if isinstance(v, dict) and isinstance(stored.get(k), dict) else stored.get(k, v))
+                  for k, v in defaults.items()}
+        return {**record, 'config': {**stored, **merged}}
     return {'simulation_id': simulation_id, 'config': defaults, 'revision': None}
 
 
@@ -73,6 +77,6 @@ def drone_performance(simulation_id: str, request: DroneRunRequest):
 def drone_flight(simulation_id: str, request: DroneRunRequest):
     _simulation(simulation_id)
     try:
-        return service.flight(_config(simulation_id, request), request.canonical, request.airfoil)
+        return service.flight(_config(simulation_id, request), request.canonical, request.airfoil, compare=request.compare)
     except service.DroneServiceError as exc:
         raise HTTPException(422, str(exc)) from exc

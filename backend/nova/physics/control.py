@@ -754,10 +754,11 @@ def build(elements):
             out.append(WindFieldSource(item))
         elif kind == 'lidar':
             out.append(Lidar(item))
-        elif kind in ('multirotor_plant', 'multirotor_controller'):
+        elif kind in ('multirotor_plant', 'multirotor_controller', 'multirotor_lqr'):
             from . import drone_dynamics
             try:
-                out.append((drone_dynamics.MultirotorPlant if kind == 'multirotor_plant' else drone_dynamics.MultirotorController)(item))
+                out.append({'multirotor_plant': drone_dynamics.MultirotorPlant, 'multirotor_controller': drone_dynamics.MultirotorController,
+                            'multirotor_lqr': drone_dynamics.MultirotorLQR}[kind](item))
             except drone_dynamics.DynamicsError as exc:
                 raise ControlError(str(exc)) from exc
         else:

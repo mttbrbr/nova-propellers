@@ -267,7 +267,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   start, Drone sections Vehicle, Propeller, Propulsion, Structure, Control, Workflow.
 - Done (interface): project type chosen at creation; Drone sections Vehicle, Propeller, Propulsion, Structure, Control
   with performance and closed-loop flight from the version's drone record; browser journey.
-- Next: LQR for the multirotor; fixed-wing VTOL; arm and frame modes; tonal
+- Done: LQR for the multirotor (20-state hover model with motor lag and integral action, Bryson weights, loop margins per
+  input) and the side-by-side comparison with the PID cascade in the Control section.
+- Next: fixed-wing VTOL; arm and frame modes; tonal
   noise; validation against public propeller measurements; Gazebo export.
 
 ### Next

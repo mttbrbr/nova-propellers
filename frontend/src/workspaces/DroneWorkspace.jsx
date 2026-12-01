@@ -76,16 +76,37 @@ function flightCharts(result) {
   const end = t[t.length - 1];
   const ticks = [0, end / 2, end];
   const line = (key, color, label, dashed) => ({ id: key, color, label, dashed, points: t.map((x, i) => ({ x, y: s[key][i] })) });
+  const other = result.comparison;
+  const ghost = (key, color, label) => (other ? [{ id: `${key}-other`, color, label, dashed: true, points: other.series.time_s.map((x, i) => ({ x, y: other.series[key][i] })) }] : []);
+  const otherName = other ? (other.architecture === 'lqr' ? 'LQR' : 'PID') : '';
   const motors = Array.from({ length: result.rotors }, (_, i) => line(`motor_${i + 1}`, [ORANGE, CYAN, VIOLET, '#7BD88F', '#F2C14E', '#E86A92', '#9AA3AE', '#5FB0B7'][i % 8], `motor ${i + 1}`));
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Position" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
-      series={[line('north', ORANGE, 'north'), line('north_ref', ORANGE, 'north ref', true), line('east', CYAN, 'east')]} />
+      series={[line('north', ORANGE, 'north'), line('north_ref', '#9AA3AE', 'north ref', true), line('east', CYAN, 'east'),
+        ...ghost('north', ORANGE, `north ${otherName}`), ...ghost('east', CYAN, `east ${otherName}`)]} />
     <LineChart title="Attitude" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
-      series={[line('roll', ORANGE, 'roll'), line('pitch', CYAN, 'pitch'), line('yaw', VIOLET, 'yaw'), line('yaw_ref', VIOLET, 'yaw ref', true)]} />
+      series={[line('roll', ORANGE, 'roll'), line('pitch', CYAN, 'pitch'), line('yaw', VIOLET, 'yaw'), line('yaw_ref', '#9AA3AE', 'yaw ref', true),
+        ...ghost('pitch', CYAN, `pitch ${otherName}`), ...ghost('yaw', VIOLET, `yaw ${otherName}`)]} />
     <LineChart title="Altitude" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
       series={[line('altitude', ORANGE, 'altitude'), line('altitude_ref', ORANGE, 'reference', true)]} />
     <LineChart title="Motor throttles" unit="0–1" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend series={motors} />
   </div>;
+}
+
+function Comparison({ flight }) {
+  const name = (a) => (a === 'lqr' ? 'LQR' : 'PID cascade');
+  const rows = [['Step settling (±10 %)', 'north_settling_s', 's'], ['Overshoot', 'north_overshoot_pct', '%'], ['Gust drift', 'gust_drift_m', 'm'],
+    ['Largest tilt', 'max_tilt_deg', '°'], ['Altitude error', 'altitude_error_max_m', 'm'], ['Mixer saturated', 'saturation_pct', '%']];
+  const value = (x) => (x == null ? '—' : formatValue(x, 3));
+  return <table className="w-full border-collapse text-[12.5px]">
+    <caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Same scenario, both architectures (dashed: {name(flight.comparison.architecture)})</caption>
+    <thead><tr className="text-nv-muted"><th className="py-1 text-left font-normal" scope="col">Quantity</th>
+      <th className="py-1 text-right font-normal" scope="col">{name(flight.architecture)}</th><th className="py-1 text-right font-normal" scope="col">{name(flight.comparison.architecture)}</th></tr></thead>
+    <tbody>{rows.map(([label, key, unit]) => <tr key={key} className="border-t border-nv-line">
+      <th scope="row" className="py-1.5 text-left font-normal text-nv-reference">{label}</th>
+      <td className="py-1.5 text-right font-mono">{value(flight.metrics[key])} {unit}</td>
+      <td className="py-1.5 text-right font-mono">{value(flight.comparison.metrics[key])} {unit}</td></tr>)}</tbody>
+  </table>;
 }
 
 export default function DroneWorkspace({ context, view = 'vehicle', canonical, airfoil, initialVehicle, onOpenPropeller }) {
@@ -96,6 +117,7 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
   const [busy, setBusy] = useState(false);
   const [performance, setPerformance] = useState(null);
   const [flight, setFlight] = useState(null);
+  const [compare, setCompare] = useState(false);
 
   const load = useCallback(async () => {
     if (!simulation?.id) return;
@@ -117,6 +139,7 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
 
   const set = (group, key, value) => setConfig((c) => ({ ...c, [group]: { ...c[group], [key]: value } }));
   const setGoal = (key, value) => setConfig((c) => ({ ...c, control: { ...c.control, goals: { ...c.control.goals, [key]: value } } }));
+  const setLqr = (key, value) => setConfig((c) => ({ ...c, control: { ...c.control, lqr_goals: { ...(c.control.lqr_goals || {}), [key]: value } } }));
   const designGeometry = canonical?.stations?.length ? canonical : null;
   const body = { config, canonical: designGeometry, airfoil };
   const save = async () => {
@@ -127,7 +150,7 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
     setBusy(true); setError('');
     try {
       if (dirty || record.revision == null) await save();
-      if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, body));
+      if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
@@ -184,11 +207,33 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
       <NumberInput label="Mass" unit="g" scale={1e-3} value={b.mass_kg} onChange={(x) => set('battery', 'mass_kg', x)} />
     </Group>
   </>;
+  const lqr = (c.architecture || 'cascade') === 'lqr';
+  const lg = c.lqr_goals || {};
   const controlSheet = <>
-    <Group title="Architecture" summary={c.mode === 'position' ? 'position cascade' : 'attitude'} defaultOpen>
-      <Segmented label="Controller mode" value={c.mode} onChange={(x) => set('control', 'mode', x)} options={[['position', 'Position'], ['attitude', 'Attitude']]} />
+    <Group title="Architecture" summary={lqr ? 'LQR (full state)' : c.mode === 'position' ? 'PID cascade' : 'PID attitude'} defaultOpen>
+      <Segmented label="Controller architecture" value={c.architecture || 'cascade'} onChange={(x) => set('control', 'architecture', x)}
+        options={[['cascade', 'PID cascade'], ['lqr', 'LQR']]} />
+      {!lqr && <Segmented label="Controller mode" value={c.mode} onChange={(x) => set('control', 'mode', x)} options={[['position', 'Position'], ['attitude', 'Attitude']]} />}
+      <label className="flex items-center gap-2 text-[12.5px] text-nv-muted"><input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+        Also fly the {lqr ? 'PID cascade' : 'LQR'} and compare</label>
     </Group>
-    <Group title="Goals" summary={`rate ${formatValue(c.goals.rate_bandwidth_hz, 2)} Hz`} defaultOpen>
+    {lqr && <Group title="LQR goals" summary={`tuning ${formatValue(lg.tuning, 2)}`} defaultOpen>
+      <label className="grid grid-cols-[132px_minmax(0,1fr)_48px] items-center gap-2 text-[12.5px] text-nv-muted">Tuning
+        <input aria-label="Tuning" type="range" min="0" max="1" step="0.05" value={lg.tuning ?? 0.5} onChange={(e) => setLqr('tuning', Number(e.target.value))} />
+        <span className="font-mono text-xs">{formatValue(lg.tuning ?? 0.5, 2)}</span></label>
+      <p className="m-0 -mt-1 text-xs text-nv-muted">0 gentle, larger margins · 1 aggressive, faster</p>
+      <NumberInput label="Position error" unit="m" value={lg.position_error_m} onChange={(x) => setLqr('position_error_m', x)} />
+      <NumberInput label="Velocity" unit="m/s" value={lg.velocity_m_s} onChange={(x) => setLqr('velocity_m_s', x)} />
+      <NumberInput label="Tilt" unit="°" value={lg.tilt_deg} onChange={(x) => setLqr('tilt_deg', x)} />
+      <NumberInput label="Yaw error" unit="°" value={lg.yaw_error_deg} onChange={(x) => setLqr('yaw_error_deg', x)} />
+      <NumberInput label="Body rate" unit="°/s" value={lg.rate_deg_s} onChange={(x) => setLqr('rate_deg_s', x)} />
+      <NumberInput label="Thrust use" unit="%" scale={0.01} value={lg.thrust_fraction} onChange={(x) => setLqr('thrust_fraction', x)} />
+      <NumberInput label="Moment use" unit="%" scale={0.01} value={lg.moment_fraction} onChange={(x) => setLqr('moment_fraction', x)} />
+      <NumberInput label="Integral time" unit="s" value={lg.integral_time_s} onChange={(x) => setLqr('integral_time_s', x)} />
+      <NumberInput label="Error clip" unit="m" value={c.max_position_error_m} onChange={(x) => set('control', 'max_position_error_m', x)} />
+      <p className="m-0 text-xs text-nv-muted">Largest acceptable values (Bryson weights): the controller keeps each quantity within about these.</p>
+    </Group>}
+    {!lqr && <Group title="Goals" summary={`rate ${formatValue(c.goals.rate_bandwidth_hz, 2)} Hz`} defaultOpen>
       <NumberInput label="Rate bandwidth" unit="Hz" value={c.goals.rate_bandwidth_hz} onChange={(x) => setGoal('rate_bandwidth_hz', x)} />
       <NumberInput label="Attitude bandwidth" unit="Hz" value={c.goals.attitude_bandwidth_hz} onChange={(x) => setGoal('attitude_bandwidth_hz', x)} />
       <NumberInput label="Velocity bandwidth" unit="Hz" value={c.goals.velocity_bandwidth_hz} onChange={(x) => setGoal('velocity_bandwidth_hz', x)} />
@@ -196,7 +241,7 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
       <NumberInput label="Altitude bandwidth" unit="Hz" value={c.goals.altitude_bandwidth_hz} onChange={(x) => setGoal('altitude_bandwidth_hz', x)} />
       <NumberInput label="Yaw bandwidth" unit="Hz" value={c.goals.yaw_rate_bandwidth_hz} onChange={(x) => setGoal('yaw_rate_bandwidth_hz', x)} />
       <p className="m-0 text-xs text-nv-muted">Each loop at least twice as fast as the one around it; gains follow from these and the inertia.</p>
-    </Group>
+    </Group>}
     <Group title="Limits and motors" summary={`tilt ${formatValue(c.max_tilt_deg, 2)}° · τ ${formatValue(c.motor_time_constant_s * 1000, 2)} ms`}>
       <NumberInput label="Maximum tilt" unit="°" value={c.max_tilt_deg} onChange={(x) => set('control', 'max_tilt_deg', x)} />
       <NumberInput label="Maximum rate" unit="°/s" value={c.max_rate_deg_s} onChange={(x) => set('control', 'max_rate_deg_s', x)} />
@@ -218,11 +263,12 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
   const centre = view === 'control'
     ? (flight ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
-        <Metric label="Roll rate phase margin" value={formatValue(margins.roll_rate_phase_margin_deg, 3)} unit="°" sub={`at ${formatValue(margins.roll_rate_crossover_hz, 3)} Hz`} />
-        <Metric label="Yaw rate phase margin" value={formatValue(margins.yaw_rate_phase_margin_deg, 3)} unit="°" sub={`GM ${formatValue(margins.yaw_rate_gain_margin_db, 3)} dB`} />
+        <Metric label={flight.architecture === 'lqr' ? 'Roll input phase margin' : 'Roll rate phase margin'} value={formatValue(margins.roll_rate_phase_margin_deg, 3)} unit="°" sub={`at ${formatValue(margins.roll_rate_crossover_hz, 3)} Hz`} />
+        <Metric label={flight.architecture === 'lqr' ? 'Yaw input phase margin' : 'Yaw rate phase margin'} value={formatValue(margins.yaw_rate_phase_margin_deg, 3)} unit="°" sub={`GM ${formatValue(margins.yaw_rate_gain_margin_db, 3)} dB`} />
         <Metric label="Step settling (±10 %)" value={metrics.north_settling_s == null ? '—' : formatValue(metrics.north_settling_s, 3)} unit="s" sub={`overshoot ${formatValue(metrics.north_overshoot_pct, 3)} %`} />
         <Metric label="Gust drift" value={metrics.gust_drift_m == null ? '—' : formatValue(metrics.gust_drift_m, 3)} unit={metrics.gust_drift_m == null ? 'gust after end' : 'm'} sub={`saturated ${formatValue(metrics.saturation_pct, 2)} %`} />
       </dl>
+      {flight.comparison && <Comparison flight={flight} />}
       {flightCharts(flight)}
     </> : <p className="m-0 text-[13px] text-nv-muted">Simulate the scenario to see the closed-loop response, the margins and the motor commands.</p>)
     : (performance ? <>

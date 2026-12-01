@@ -318,13 +318,19 @@ BLOCKS = {
         family='specific', category='Drone', label='Flight controller',
         description='Multirotor cascade: position → velocity (PI) → attitude (P) → body rate (PID) → mixer with yaw-first '
                     'desaturation, altitude PID → collective thrust. Gains from loop bandwidths (Hz) and the vehicle inertia; reports '
-                    'the rate-loop crossover, phase and gain margins. Mode attitude takes roll_ref and pitch_ref instead of a position.',
+                    'the rate-loop crossover, phase and gain margins. Mode attitude takes roll_ref and pitch_ref instead of a position. '
+                    'architecture lqr: full-state LQR on the hover model with integral action, Bryson weights from lqr_goals and '
+                    'one tuning knob (0 gentle … 1 aggressive); reports closed-loop damping and the loop margins of every input.',
         inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec'), port('dynamics', 'dynamics', True)],
         outputs=[port('dynamics', 'dynamics'), port('values', 'record')],
-        defaults={'mode': 'position', 'goals': {'rate_bandwidth_hz': 3.0, 'attitude_bandwidth_hz': 1.2, 'velocity_bandwidth_hz': 0.4,
+        defaults={'architecture': 'cascade', 'mode': 'position', 'goals': {'rate_bandwidth_hz': 3.0, 'attitude_bandwidth_hz': 1.2, 'velocity_bandwidth_hz': 0.4,
                                                 'position_bandwidth_hz': 0.12, 'altitude_bandwidth_hz': 0.5, 'yaw_rate_bandwidth_hz': 1.5},
                   'max_tilt_deg': 30.0, 'max_rate_deg_s': 220.0, 'max_speed_m_s': 10.0, 'motor_time_constant_s': 0.03,
-                  'control_period_s': 0.004}),
+                  'control_period_s': 0.004,
+                  'lqr_goals': {'position_error_m': 0.5, 'velocity_m_s': 2.0, 'tilt_deg': 15.0, 'yaw_error_deg': 10.0,
+                                'rate_deg_s': 90.0, 'thrust_fraction': 0.3, 'moment_fraction': 0.4, 'integral_time_s': 3.0,
+                                'tuning': 0.5},
+                  'max_position_error_m': 2.0}),
     'multirotor_dynamics': dict(
         family='specific', category='Drone', label='Multirotor flight dynamics',
         description='6-DOF multirotor plant for the control simulation: rigid body, motor speed lag, propeller map, body drag with '

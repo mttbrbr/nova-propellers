@@ -97,7 +97,29 @@ controller's motor lag is its own setting: keep it equal to the plant's.
 Default bandwidths (rate 3 Hz, attitude 1.2 Hz, velocity 0.4 Hz, position 0.12 Hz) give the example quadcopter a 49°
 phase margin in roll and 63° in yaw with 30 ms motors.
 
+### LQR
+
+`architecture: "lqr"` replaces the cascade with full-state feedback on the linear hover model (in the heading frame):
+position, velocity, roll, pitch and yaw, body rates, the collective thrust and moments realised through the motor
+lag (first order, $\tau$), and the integrals of the position and yaw errors — 20 states, 4 inputs (collective thrust
+and the three moments). The weights are Bryson's: each state and input divided by the largest value the goals accept
+(position error, velocity, tilt, yaw error, body rate, the share of the thrust and of the hover control authority, the
+integral time); one tuning knob $\rho = 10^{2t-1}$, $t \in [0, 1]$, scales the state weights. The realised thrust and
+moments are estimated from the measured rotor speeds and the propeller map. The linear design holds for errors of the
+order of its goals, so position errors are clipped (2 m by default) and the integrators stop while clipped.
+
+The block reports the closed-loop poles (least damping, slowest time constant) and, for every input, the loop margins
+with the loop broken at that input, the others closed, and one control period of delay. With ideal actuators an LQR
+loop keeps at least 60° of phase margin (Safonov and Athans, *Gain and phase margin for multiloop LQG regulators*, IEEE
+TAC 22(2), 1977); the motor lag and the delay take some of it: 65°, 62° and 56° in roll for tunings 0.2, 0.5 and 0.8
+on the example quadcopter.
+
+In the Control section *Also fly … and compare* flies the same scenario with the other architecture and overlays it.
+
 ### Checks
+
+`backend/tests/test_drone.py`, LQR: the 60° margin with ideal actuators; a higher tuning raises the crossover and lowers
+the margin; the closed-loop template with the LQR reaches the step and holds the gust with a bounded tilt.
 
 `backend/tests/test_drone.py`, flight dynamics: open-loop hover holds the altitude; free fall without thrust drops
 $\tfrac12 g t^2$; differential thrust rolls the right way and the counter-clockwise rotors yaw the nose right; the rate
@@ -111,5 +133,5 @@ endurance; translational lift in the forward-flight sweep; coaxial power above t
 
 ### Next
 
-LQR for the multirotor; motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; tonal noise; validation against public propeller measurements;
+motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; tonal noise; validation against public propeller measurements;
 export of the vehicle to Gazebo.

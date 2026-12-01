@@ -98,14 +98,35 @@ def multirotor_dynamics(config, args):
 @_guard_dynamics
 def flight_controller(config, args):
     model = _model(args['vehicle'], args['spec'])
-    goals = config.get('goals') or {}
-    gains = drone_dynamics.gains(model, goals)
     tau = float(config.get('motor_time_constant_s', 0.03))
     step = float(config.get('control_period_s', 0.004))
+    architecture = config.get('architecture', 'cascade')
+    if architecture not in ('cascade', 'lqr'):
+        raise drone_dynamics.DynamicsError('architecture must be cascade or lqr')
+    values, notes = {}, []
+    if architecture == 'lqr':
+        design = drone_dynamics.lqr_design(model, config.get('lqr_goals'), tau, step)
+        element = {'element': 'multirotor_lqr', 'model': model, 'lqr': design,
+                   **{k: config[k] for k in ('max_position_error_m', 'max_tilt_deg', 'max_rate_deg_s') if k in config}}
+        drone_dynamics.MultirotorLQR(element)  # validates
+        for name, margin in design['margins'].items():
+            for key, value in margin.items():
+                if value is not None:
+                    values[f'{name}_{"rate_" if name != "thrust" else ""}{key}'] = value
+            if margin['phase_margin_deg'] is not None and margin['phase_margin_deg'] < 40:
+                notes.append(f'{name.capitalize()} channel: phase margin {margin["phase_margin_deg"]:.0f}° (below 40°): lower the tuning')
+        values.update(min_damping=design['min_damping'], slowest_time_constant_s=design['slowest_time_constant_s'])
+        notes.insert(0, f'LQR on the hover model (20 states: position, velocity, attitude, rates, the thrust and moments realised '
+                        f'through a {tau * 1000:g} ms motor lag, integrals of the position and yaw errors), Bryson weights from the '
+                        f'goals, tuning {design["goals"]["tuning"]:g}; loop margins with the loop broken at each input and one '
+                        f'{step * 1000:g} ms control step; position errors clipped at '
+                        f'{float(config.get("max_position_error_m", 2.0)):g} m; realised thrust and moments from the rotor speeds')
+        return {'dynamics': _chain(args, element), 'values': values, 'notes': notes}
+    goals = config.get('goals') or {}
+    gains = drone_dynamics.gains(model, goals)
     element = {'element': 'multirotor_controller', 'model': model, 'gains': gains, 'mode': config.get('mode', 'position'),
                **{k: config[k] for k in ('max_tilt_deg', 'max_rate_deg_s', 'max_speed_m_s') if k in config}}
     drone_dynamics.MultirotorController(element)  # validates
-    values, notes = {}, []
     for axis, name in ((0, 'roll'), (1, 'pitch'), (2, 'yaw')):
         margins = drone_dynamics.rate_margins(model, gains, tau, step, axis)
         for key, value in margins.items():

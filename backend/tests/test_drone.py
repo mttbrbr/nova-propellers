@@ -204,3 +204,36 @@ def test_closed_loop_template():
     assert v['north_final'] == pytest.approx(5.0, abs=0.1)
     assert v['east_max'] < 0.2 and v['yaw_final'] == pytest.approx(45.0, abs=1.0)
     assert abs(v['altitude_min'] - 10.0) < 0.2
+
+
+# ------------------------------------------------------------------ LQR
+
+def test_lqr_keeps_the_classical_margin_with_ideal_actuators(model):
+    """An LQR loop broken at any input has at least 60° of phase margin and infinite gain margin upwards (Safonov and
+    Athans 1977); with ideal actuators and no delay the computed margins respect it."""
+    design = dd.lqr_design(model, {'tuning': 0.5}, tau=1e-4, dt=1e-7)
+    for name, margin in design['margins'].items():
+        assert margin['phase_margin_deg'] >= 60.0 - 0.5, (name, margin)
+    assert all(p[0] < 0 for p in design['poles'])
+
+
+def test_lqr_tuning_trades_speed_for_margin(model):
+    gentle, aggressive = (dd.lqr_design(model, {'tuning': t}) for t in (0.2, 0.8))
+    assert aggressive['margins']['roll']['crossover_hz'] > gentle['margins']['roll']['crossover_hz']
+    assert aggressive['margins']['roll']['phase_margin_deg'] < gentle['margins']['roll']['phase_margin_deg']
+    with pytest.raises(dd.DynamicsError, match='tuning'):
+        dd.lqr_design(model, {'tuning': 1.5})
+
+
+def test_lqr_flies_the_template_scenario():
+    workflow = templates.template('drone_flight_control')
+    controller = next(n for n in workflow['nodes'] if n['id'] == 'controller')
+    controller['config']['architecture'] = 'lqr'
+    out = engine.execute(workflow)
+    assert all(b['status'] == 'succeeded' for b in out['blocks'].values()), out['blocks']
+    values = out['blocks']['controller']['outputs']['values']
+    assert values['roll_rate_phase_margin_deg'] > 45 and values['min_damping'] > 0.5
+    v = out['blocks']['simulation']['outputs']['values']
+    assert v['north_final'] == pytest.approx(5.0, abs=0.1)
+    assert v['east_max'] < 0.2 and v['yaw_final'] == pytest.approx(45.0, abs=2.5)
+    assert max(abs(v['roll_min']), abs(v['pitch_min']), v['roll_max'], v['pitch_max']) < 40  # clipped errors keep the tilt bounded

@@ -365,3 +365,153 @@ class MultirotorController:
             signals[f'{n["motor_prefix"]}{i + 1}'] = float(throttle[i])
         signals['mixer_saturated'] = float(saturated)
         signals['roll_ref_internal'], signals['pitch_ref_internal'] = math.degrees(roll_ref), math.degrees(pitch_ref)
+
+
+# ------------------------------------------------------------------ LQR
+
+# State of the hover model, in the heading frame (x forward along the heading, y right, z down):
+#   0–2 position, 3–5 velocity, 6–8 roll, pitch, yaw, 9–11 body rates,
+#   12–15 realised thrust deviation and moments (first-order motor lag), 16–19 integrals of the x, y, z and yaw errors.
+LQR_STATES = ('x', 'y', 'z', 'u', 'v', 'w', 'roll', 'pitch', 'yaw', 'p', 'q', 'r', 'thrust', 'roll_moment', 'pitch_moment',
+              'yaw_moment', 'int_x', 'int_y', 'int_z', 'int_yaw')
+LQR_GOALS = {'position_error_m': 0.5, 'velocity_m_s': 2.0, 'tilt_deg': 15.0, 'yaw_error_deg': 10.0, 'rate_deg_s': 90.0,
+             'thrust_fraction': 0.3, 'moment_fraction': 0.4, 'integral_time_s': 3.0, 'tuning': 0.5}
+
+
+def hover_model(m, tau):
+    """Linear hover model ẋ = A x + B u, u = (collective thrust deviation, roll, pitch, yaw moment commands)."""
+    mass = float(m['mass_kg'])
+    J = np.asarray(m['inertia_kg_m2'], float)
+    A = np.zeros((20, 20))
+    B = np.zeros((20, 4))
+    for i in range(3):
+        A[i, 3 + i] = 1.0                       # position ← velocity
+        A[6 + i, 9 + i] = 1.0                   # Euler angles ← body rates (small angles)
+    A[3, 7] = -G                                 # nose down accelerates forward
+    A[4, 6] = G                                  # right wing down accelerates right
+    A[5, 12] = -1.0 / mass                       # more thrust climbs (z down)
+    A[9, 13], A[10, 14], A[11, 15] = 1 / J[0], 1 / J[1], 1 / J[2]
+    for k in range(4):
+        A[12 + k, 12 + k] = -1.0 / tau
+        B[12 + k, k] = 1.0 / tau
+    A[16, 0], A[17, 1], A[18, 2], A[19, 8] = 1.0, 1.0, 1.0, 1.0
+    return A, B
+
+
+def lqr_design(m, goals=None, tau=0.03, dt=0.004):
+    """Gains, closed-loop poles and per-channel loop margins of the hover LQR from Bryson weights."""
+    from scipy.linalg import solve_continuous_are
+    g = {**LQR_GOALS, **(goals or {})}
+    for key, value in g.items():
+        if not isinstance(value, (int, float)) or value <= 0 and key != 'tuning':
+            raise DynamicsError(f'LQR goal {key} must be positive')
+    if not 0 <= g['tuning'] <= 1:
+        raise DynamicsError('LQR tuning must be between 0 (gentle) and 1 (aggressive)')
+    A, B = hover_model(m, tau)
+    mass = float(m['mass_kg'])
+    tables = Tables(m)
+    n = len(m['spins'])
+    hover = mass * G / n
+    kappa = float(tables.torque(tables.rpm_for_thrust(hover)) / hover)
+    reach = drone_authority(m, kappa, hover, tables.max_thrust)
+    tilt, rate, yaw = math.radians(g['tilt_deg']), math.radians(g['rate_deg_s']), math.radians(g['yaw_error_deg'])
+    pos, vel, integral = g['position_error_m'], g['velocity_m_s'], g['position_error_m'] * g['integral_time_s']
+    state_max = [pos, pos, pos, vel, vel, vel, tilt, tilt, yaw, rate, rate, rate,
+                 g['thrust_fraction'] * mass * G, g['moment_fraction'] * reach[0], g['moment_fraction'] * reach[1],
+                 g['moment_fraction'] * reach[2], integral, integral, integral, yaw * g['integral_time_s']]
+    input_max = [g['thrust_fraction'] * mass * G, g['moment_fraction'] * reach[0], g['moment_fraction'] * reach[1],
+                 g['moment_fraction'] * reach[2]]
+    rho = 10 ** (2 * g['tuning'] - 1)            # 0.1 … 10: a heavier state weight is a faster, harder controller
+    Q = rho * np.diag(1 / np.square(state_max))
+    R = np.diag(1 / np.square(input_max))
+    try:
+        P = solve_continuous_are(A, B, Q, R)
+    except (np.linalg.LinAlgError, ValueError) as exc:
+        raise DynamicsError(f'The LQR has no stabilising solution ({exc})') from exc
+    K = np.linalg.solve(R, B.T @ P)
+    poles = np.linalg.eigvals(A - B @ K)
+    margins = {}
+    w = np.logspace(-2, 3.5, 1500)
+    for k, name in enumerate(('thrust', 'roll', 'pitch', 'yaw')):
+        others = [j for j in range(4) if j != k]
+        Ak = A - B[:, others] @ K[others]
+        L = np.array([K[k] @ np.linalg.solve(1j * x * np.eye(20) - Ak, B[:, k]) * np.exp(-1j * x * dt) for x in w])
+        mag, phase = np.abs(L), np.unwrap(np.angle(L))
+        cross = np.where((mag[:-1] >= 1) & (mag[1:] < 1))[0]
+        flip = np.where((phase[:-1] > -math.pi) & (phase[1:] <= -math.pi))[0]
+        margins[name] = {'crossover_hz': float(w[cross[-1]] / (2 * math.pi)) if cross.size else None,
+                         'phase_margin_deg': _phase_margin(phase[cross[-1]]) if cross.size else None,
+                         'gain_margin_db': float(-20 * math.log10(mag[flip[-1]])) if flip.size else None}
+    slowest = poles[np.argmax(poles.real)]
+    return {'K': K.tolist(), 'states': list(LQR_STATES), 'goals': g,
+            'poles': [[float(p.real), float(p.imag)] for p in poles],
+            'min_damping': float(min(-p.real / abs(p) for p in poles if abs(p) > 1e-9)),
+            'slowest_time_constant_s': float(-1 / slowest.real), 'margins': margins, 'kappa': kappa}
+
+
+def _phase_margin(phase_rad):
+    """180° + ∠L of a negative-feedback loop, in (−180°, 180°]."""
+    pm = (math.degrees(phase_rad) + 180.0) % 360.0
+    return float(pm - 360.0 if pm > 180.0 else pm)
+
+
+def drone_authority(m, kappa, hover, max_thrust):
+    from .drone import authority
+    A = allocation(m, kappa)
+    reach = authority(A, hover, max_thrust)
+    return reach['roll'], reach['pitch'], reach['yaw']
+
+
+class MultirotorLQR(MultirotorController):
+    """Full-state feedback on the hover model, integral action on position and yaw, the same mixer and motor feedforward
+    as the cascade. Thrust and moments realised by the rotors are estimated from the measured rotor speeds."""
+
+    def __init__(self, item):
+        super().__init__({**item, 'mode': 'position', 'gains': item.get('gains') or {'unused': True}})
+        design = item.get('lqr') or lqr_design(self.m, item.get('lqr_goals'), float(item.get('motor_time_constant_s', 0.03)))
+        self.K = np.asarray(design['K'], float)
+        if self.K.shape != (4, 20):
+            raise DynamicsError('The LQR gain must be a 4 × 20 matrix')
+        self.integral = np.zeros(4)
+        # the linear design holds for errors of the order of its goals: larger position errors are clipped, which
+        # turns a far target into an approach at bounded tilt (as a shaped reference would)
+        self.max_error = float(item.get('max_position_error_m', 2.0))
+        if self.max_error <= 0:
+            raise DynamicsError('max_position_error_m must be positive')
+        self.positions = np.asarray(self.m['positions_m'], float)
+        self.spins = np.asarray(self.m['spins'], float)
+
+    def step(self, t, signals, dt):
+        n = self.names
+        roll, pitch, yaw = (math.radians(signals.get(n[k], 0.0)) for k in ('roll', 'pitch', 'yaw'))
+        rates = np.radians([signals.get(n[k], 0.0) for k in ('roll_rate', 'pitch_rate', 'yaw_rate')])
+        north, east = signals.get(n['north'], 0.0), signals.get(n['east'], 0.0)
+        vn, ve = signals.get(n['velocity_north'], 0.0), signals.get(n['velocity_east'], 0.0)
+        e_n = north - signals.get(n['north_ref'], 0.0)
+        e_e = east - signals.get(n['east_ref'], 0.0)
+        c, s = math.cos(yaw), math.sin(yaw)
+        ex, ey = c * e_n + s * e_e, -s * e_n + c * e_e               # into the heading frame
+        u, v = c * vn + s * ve, -s * vn + c * ve
+        ez = -(signals.get(n['altitude'], 0.0) - signals.get(n['altitude_ref'], 0.0))
+        w = -signals.get(n['climb_rate'], 0.0)
+        e_yaw = (yaw - math.radians(signals.get(n['yaw_ref'], 0.0)) + math.pi) % (2 * math.pi) - math.pi
+        rpm = np.array([signals.get(f'{n["motor_prefix"]}{i + 1}_rpm', 0.0) for i in range(self.n)])
+        T = self.tables.thrust(rpm)
+        Q = self.tables.torque(rpm)
+        actual = np.array([T.sum() - self.m['mass_kg'] * G, -(self.positions[:, 1] @ T), self.positions[:, 0] @ T, self.spins @ Q])
+        clipped = abs(ex) > self.max_error or abs(ey) > self.max_error or abs(ez) > self.max_error
+        ex, ey, ez = (max(-self.max_error, min(self.max_error, e)) for e in (ex, ey, ez))
+        limits = np.array([20.0, 20.0, 20.0, 2.0])
+        if not clipped:  # no integral wind-up while far from the target
+            self.integral = np.clip(self.integral + np.array([ex, ey, ez, e_yaw]) * dt, -limits, limits)
+        x = np.concatenate([[ex, ey, ez, u, v, w, roll, pitch, e_yaw], rates, actual, self.integral])
+        command = -self.K @ x
+        tilt = max(math.cos(roll) * math.cos(pitch), 0.5)
+        collective = min(max((self.m['mass_kg'] * G + command[0]) / tilt, 0.0), 0.95 * self.n * self.Tmax)
+        thrusts, saturated = self._mix(collective, command[1:])
+        self.steps += 1
+        self.saturation_steps += int(saturated)
+        throttle = self.tables.throttle(self.tables.rpm_for_thrust(np.clip(thrusts, 0.0, self.Tmax)))
+        for i in range(self.n):
+            signals[f'{n["motor_prefix"]}{i + 1}'] = float(throttle[i])
+        signals['mixer_saturated'] = float(saturated)

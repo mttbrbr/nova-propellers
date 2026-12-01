@@ -68,6 +68,9 @@ class DroneApi(unittest.TestCase):
         self.assertEqual(len(out['series']['time_s']), len(out['series']['north']))
         self.assertIn('motor_4', out['series'])
         self.assertLess(out['metrics']['gust_drift_m'], 0.3)
+        both = self.call('post', f'{self.base}/flight', {'config': config, 'compare': True})
+        self.assertEqual(both['comparison']['architecture'], 'lqr')
+        self.assertEqual(len(both['comparison']['series']['north']), len(both['series']['north']))
         short = self.call('post', f'{self.base}/flight', {'config': {**config, 'scenario': {**config['scenario'], 'duration_s': 2.0}}})
         self.assertIsNone(short['metrics']['gust_drift_m'])  # the gust comes after the end
         bad = self.client.post(f'{self.base}/flight', json={'config': {**config, 'scenario': {**config['scenario'], 'dt_s': 0.5}}})

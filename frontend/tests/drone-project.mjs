@@ -57,6 +57,11 @@ try {
     if (process.env.NOVA_DEBUG_DIR) await page.screenshot({ path: `${process.env.NOVA_DEBUG_DIR}/drone-control.png` });
     throw new Error(`${error.message}\n${(await page.locator('main').innerText()).slice(0, 600)}`);
   });
+  await page.getByRole('group', { name: 'Controller architecture' }).getByRole('button', { name: 'LQR', exact: true }).click();
+  await page.getByLabel('Also fly the PID cascade and compare').check();
+  await page.getByRole('button', { name: 'Simulate', exact: true }).click();
+  await page.getByText(/^Same scenario, both architectures/).waitFor({ timeout: 120000 });
+  await page.getByText('Roll input phase margin', { exact: true }).waitFor();
   await shot('drone-control');
   assert.deepEqual(errors, []);
   console.log('drone project journey passed');
