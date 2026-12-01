@@ -13,7 +13,7 @@ import campbell from '../../../docs/media/screenshot-campbell.jpg';
 import farm from '../../../docs/media/screenshot-wind-farm.jpg';
 
 const version = `v${pkg.version}`;
-const repo = 'https://github.com/mttbrbr/nova-propellers';
+const repo = 'https://github.com/mttbrbr/nova';
 const doc = (f: string) => `${repo}/blob/main/docs/${f}`;
 
 const tour = [
@@ -200,7 +200,7 @@ const methods = [
         <h3>Docker <span class="muted">· any OS</span></h3>
         <p>Pulls the pre-built images from GitHub Container Registry.</p>
         <pre><code>git clone {repo}.git
-cd nova-propellers
+cd nova
 docker compose pull
 docker compose up --detach --no-build</code></pre>
         <p class="muted small">Then open <code>http://localhost:5173</code>.</p>
@@ -231,6 +231,7 @@ docker compose up --detach --no-build</code></pre>
         <p>
           Source, media and dependency provenance are recorded in the repository. Issues and focused pull
           requests are welcome.
+          Questions or feedback? Write to <a class="mail" href="mailto:nova@mttbrbr.com">nova@mttbrbr.com</a>.
         </p>
         <div class="cta">
           <a class="btn primary" href={repo}>Star on GitHub ↗</a>
@@ -507,6 +508,11 @@ docker compose up --detach --no-build</code></pre>
   .oss p {
     margin-top: 0.6rem;
     color: var(--fg-muted);
+  }
+  .oss .mail {
+    color: var(--fg);
+    text-decoration-color: var(--accent);
+    text-underline-offset: 3px;
   }
   .oss .cta {
     margin-top: 1.4rem;
