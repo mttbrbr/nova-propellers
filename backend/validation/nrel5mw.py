@@ -40,7 +40,7 @@ CITATION = ('Jonkman J., Butterfield S., Musial W., Scott G., Definition of a 5-
             'Development, NREL/TP-500-38060, 2009 (Table 9-1). Structural input: OpenFAST/r-test, Apache-2.0.')
 DIRECTORY = Path(__file__).resolve().parent / 'reference_data' / 'nrel5mw'
 # Table 9-1, FAST column (Hz). Asymmetric pairs are compared as sorted pairs (Nova's backward/forward whirl at standstill).
-REPORT = {'tower_fa_1': 0.3240, 'tower_ss_1': 0.3120, 'flap_asymmetric_1': (0.6664, 0.6675), 'flap_collective_1': 0.6993,
+REPORT = {'tower_fa_1': 0.3240, 'tower_ss_1': 0.3120, 'drivetrain_1': 0.6205, 'flap_asymmetric_1': (0.6664, 0.6675), 'flap_collective_1': 0.6993,
           'edge_asymmetric_1': (1.0793, 1.0898), 'flap_asymmetric_2': (1.9223, 1.9337), 'flap_collective_2': 2.0205,
           'tower_fa_2': 2.9003, 'tower_ss_2': 2.9361, 'blade_mass_kg': 17740.0, 'tower_mass_kg': 347460.0}
 
@@ -111,7 +111,9 @@ def records(directory: Path = DIRECTORY) -> dict:
         'nacelle': st.nacelle_record({'mass_kg': _value(main, 'NacMass'), 'yaw_inertia_kg_m2': _value(main, 'NacYIner'),
                                       'overhang_m': _value(main, 'OverHang'), 'shaft_tilt_deg': _value(main, 'ShftTilt'),
                                       'tower_top_to_shaft_m': _value(main, 'Twr2Shft'), 'cm_downwind_m': _value(main, 'NacCMxn'),
-                                      'cm_lateral_m': _value(main, 'NacCMyn'), 'cm_up_m': _value(main, 'NacCMzn')}),
+                                      'cm_lateral_m': _value(main, 'NacCMyn'), 'cm_up_m': _value(main, 'NacCMzn'),
+                                      'drivetrain_stiffness_nm_rad': _value(main, 'DTTorSpr'), 'drivetrain_damping_nms_rad': 0.0,
+                                      'generator_inertia_kg_m2': _value(main, 'GenIner'), 'gearbox_ratio': _value(main, 'GBRatio')}),
         'spec': rotors.merged({'kind': 'hawt', 'geometry': {'blades': 3, 'radius_m': tip, 'hub_radius_m': hub_radius, 'design_tsr': 7.0},
                                'operating': {'velocity_m_s': 11.4, 'rpm': 12.1}}),
         'blade_length_m': tip - hub_radius,
@@ -124,10 +126,13 @@ def standstill_frequencies(directory: Path = DIRECTORY) -> dict:
     """Nova's coupled rotor–tower modes of the parked turbine (multi-blade coordinates, rotor speed ≈ 0)."""
     from nova.blocks import structural
     parts = records(directory)
-    out = structural.campbell({'config': {'rpm_max': 0.5, 'points': 3, 'flap_modes': 2, 'edge_modes': 1, 'tower_modes': 2, 'coupling': 'mbc'}},
+    # Table 9-1: stationary turbine with the high-speed shaft brake engaged, no aerodynamics (drivetrain damping left out
+    # like the other structural damping, so that frequencies are undamped)
+    out = structural.campbell({'config': {'rpm_max': 0.5, 'points': 3, 'flap_modes': 2, 'edge_modes': 1, 'tower_modes': 2, 'coupling': 'mbc',
+                                          'brake': True}},
                               {k: parts[k] for k in ('blade', 'spec', 'tower', 'nacelle', 'hub')})
     f = {c['label']: c['frequency_hz'][0] for c in out['modal']['campbell']['curves']}
-    nova = {'tower_fa_1': f['Tower fore-aft 1'], 'tower_ss_1': f['Tower side-side 1'],
+    nova = {'tower_fa_1': f['Tower fore-aft 1'], 'tower_ss_1': f['Tower side-side 1'], 'drivetrain_1': f['Drivetrain torsion 1'],
             'flap_asymmetric_1': tuple(sorted((f['Blade flap BW 1'], f['Blade flap FW 1']))), 'flap_collective_1': f['Blade flap collective 1'],
             'edge_asymmetric_1': tuple(sorted((f['Blade edge BW 1'], f['Blade edge FW 1']))),
             'flap_asymmetric_2': tuple(sorted((f['Blade flap BW 2'], f['Blade flap FW 2']))), 'flap_collective_2': f['Blade flap collective 2'],

@@ -10,7 +10,7 @@ CASE = json.loads((Path(__file__).parents[1] / 'validation' / 'cases' / 'nrel5mw
 TOLERANCE = {c['id']: c['tolerance_pct'] for c in CASE['checks'] if 'tolerance_pct' in c}
 GROUPS = {'tower_first': ('tower_fa_1', 'tower_ss_1'), 'blade_first_flap': ('flap_collective_1', 'flap_asymmetric_1'),
           'blade_first_edge': ('edge_asymmetric_1',), 'second_modes': ('flap_asymmetric_2', 'flap_collective_2', 'tower_fa_2', 'tower_ss_2'),
-          'masses': ('blade_mass_kg', 'tower_mass_kg')}
+          'drivetrain': ('drivetrain_1',), 'masses': ('blade_mass_kg', 'tower_mass_kg')}
 
 
 class StandstillModes(unittest.TestCase):

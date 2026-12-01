@@ -244,9 +244,11 @@ Git): IEA Wind 15-MW (Apache-2.0, NREL/TP-5000-75698) and NREL 5-MW (OpenFAST/r-
 - Model corrections it led to: walls inside the outer surface, airfoil coordinates, full-range polars as given,
   precone and tilt in the BEM, prebend and tilt in the steady aeroelastic rotor; layup sizing to loads; warnings on
   extrapolations from too little data; foundation flexibility (base springs or an embedded pile on a Winkler soil);
-  element edges merged at stepped station tables.
-- Open: drivetrain torsion; blade torsion and in-plane
-  deflection in the steady aeroelastic rotor (high-pitch differences of 3–7 %); outboard edgewise stiffness of the
+  element edges merged at stepped station tables; drivetrain torsion in the coupled model (NREL 5-MW 0.6233 Hz against
+  FAST's 0.6205 Hz).
+- Open: in-plane deflection in the steady aeroelastic rotor and the remaining high-pitch differences of 3–7 % (the
+  reference is OpenFAST with ElastoDyn blades, which have no torsion: adding Nova's torsion with an estimated elastic
+  axis made the region-2 agreement worse, so it is not the explanation); outboard edgewise stiffness of the
   thin-wall section model (−15 to −43 % on the outer 20 % of the IEA blade); time-domain comparison with OpenFAST
   (needs turbulent wind files and the controller); validation against measurements (wind turbine field or tunnel data
   with clear licences).

@@ -120,13 +120,14 @@ before the comparison.
 | Mode | Nova | FAST (report) | Difference |
 |---|---|---|---|
 | 1st tower fore-aft | 0.3206 | 0.3240 | −1.0 % |
-| 1st tower side-to-side | 0.3197 | 0.3120 | +2.5 % |
-| 1st blade asymmetric flapwise (pair) | 0.6732 / 0.6776 | 0.6664 / 0.6675 | +1.0 / +1.5 % |
-| 1st blade collective flap | 0.6976 | 0.6993 | −0.2 % |
-| 1st blade asymmetric edgewise (pair) | 1.0861 / 1.1035 | 1.0793 / 1.0898 | +0.6 / +1.3 % |
+| 1st tower side-to-side | 0.3183 | 0.3120 | +2.0 % |
+| 1st drivetrain torsion | 0.6233 | 0.6205 | +0.5 % |
+| 1st blade asymmetric flapwise (pair) | 0.6753 / 0.6776 | 0.6664 / 0.6675 | +1.3 / +1.5 % |
+| 1st blade collective flap | 0.7067 | 0.6993 | +1.1 % |
+| 1st blade asymmetric edgewise (pair) | 1.0861 / 1.1010 | 1.0793 / 1.0898 | +0.6 / +1.0 % |
 | 2nd blade asymmetric flapwise (pair) | 1.9005 / 1.9538 | 1.9223 / 1.9337 | −1.1 / +1.0 % |
 | 2nd blade collective flap | 1.9783 | 2.0205 | −2.1 % |
-| 2nd tower fore-aft / side-to-side | 2.9078 / 2.9539 | 2.9003 / 2.9361 | +0.3 / +0.6 % |
+| 2nd tower fore-aft / side-to-side | 2.9078 / 2.9536 | 2.9003 / 2.9361 | +0.3 / +0.6 % |
 :::
 
 The aerodynamics are compared with OpenFAST's steady-state aero map of the same turbine (r-test regression baseline:
@@ -135,8 +136,10 @@ The aerodynamics are compared with OpenFAST's steady-state aero map of the same 
 λ ≤ 10.5), for example CP 0.4800 against 0.4831 at λ = 8 and 0° pitch; in the propeller-brake states (negative power,
 high pitch and λ) the coefficients are 1–5 % smaller in magnitude.
 
-Blade and tower masses agree within 0.7 % and 0.0001 %. Nova's drivetrain is rigid, so FAST's drivetrain-torsion mode
-(0.6205 Hz) has no counterpart.
+Blade and tower masses agree within 0.7 % and 0.0001 %. The drivetrain is the ElastoDyn shaft spring between rotor and
+generator, with the generator held by the brake as in the report; it was added after the first comparison (until then the
+drivetrain was rigid, the mode had no counterpart and the side-to-side tower mode was +2.5 %). The drivetrain mode
+repels the nearby collective flap mode (structural twist couples flap and edge), which moves from −0.2 % to +1.1 %.
 
 ### Code-to-code checks: IEA 15-MW tower and monopile
 

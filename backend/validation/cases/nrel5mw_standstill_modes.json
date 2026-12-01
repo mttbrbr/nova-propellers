@@ -63,6 +63,11 @@
       "tolerance_pct": 3.0
     },
     {
+      "id": "drivetrain",
+      "quantity": "1st drivetrain torsion with the high-speed shaft brake engaged (ElastoDyn DTTorSpr, GenIner, GBRatio), coupled with the collective edgewise motion of the blades",
+      "tolerance_pct": 3.0
+    },
+    {
       "id": "masses",
       "quantity": "blade and tower mass",
       "tolerance_pct": 1.0
@@ -77,10 +82,10 @@
     }
   ],
   "known_differences": [
-    "Nova's drivetrain is rigid: the 1st drivetrain torsion mode (0.6205 Hz in FAST, which couples with the collective edgewise motion) has no counterpart; Nova's collective edgewise mode (1.04 Hz) is that of a rigid shaft and is not compared.",
+    "The drivetrain is a torsional spring between the rotor and the generator, held by the brake as in Table 9-1 (drivetrain damping left out like the other structural damping). Added after the first comparison; its 3 % tolerance is the one of the other modes.",
     "FAST models the blades and tower with two (blade flap), one (edge) and two (tower) assumed modes; Nova uses a 3-D beam with the same distributed properties.",
     "Nova's asymmetric blade modes at standstill are labelled backward/forward whirl; FAST's are labelled by their coupling with nacelle yaw and pitch. They are compared as sorted pairs.",
     "Aero map: outside the operating envelope (pitch 15-25 deg at high TSR, negative power: propeller-brake states) Nova's coefficients are 1-5 % smaller in magnitude; the reference includes the ElastoDyn steady deflections (2.3 m tip at TSR 8), Nova's rigid BEM does not."
   ],
-  "tolerances_declared": "before the comparison"
+  "tolerances_declared": "before the comparison (drivetrain: same tolerance as the other modes, declared when the degree of freedom was added)"
 }
