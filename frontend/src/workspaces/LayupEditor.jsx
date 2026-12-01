@@ -127,7 +127,36 @@ function Row({ open, colour, title, meta, onToggle, children }) {
 // Main ply: the one the stepper counts (the thickest family of the recipe).
 const mainPly = (c) => (c.plies || []).reduce((best, p, i, all) => ((p.count ?? 1) * (plyThickness(p) ?? 0) > (all[best].count ?? 1) * (plyThickness(all[best]) ?? 0) ? i : best), 0);
 
-export function CompositeSheet({ layup, catalogue, selected, onSelect, onChange, onUndo, canUndo }) {
+// "Size to loads": the backend thins or thickens the spar caps and panel cores until the strength reserves and the
+// frequency margin are just met; the result replaces the layup (Undo restores it).
+function Sizing({ layup, simulationId, aeroRunId, onChange }) {
+  const [targets, setTargets] = useState({ reserve: 1.0, buckling: 1.0, frequency_margin: 0.2 });
+  const [state, setState] = useState({ busy: false, error: '', summary: null });
+  const run = async () => {
+    setState({ busy: true, error: '', summary: null });
+    try {
+      const out = await request(`/v2/simulations/${simulationId}/structure/layup-sizing`, { layup, ...targets, aero_run_id: aeroRunId || null });
+      onChange(out.layup);
+      setState({ busy: false, error: '', summary: { ...out.summary, before: out.history[0]?.blade_mass_kg } });
+    } catch (e) { setState({ busy: false, error: e.message, summary: null }); }
+  };
+  return <Disclosure title="Size to loads" summary={state.summary ? `${formatValue(state.summary.blade_mass_kg, 3)} kg` : 'spar caps and cores'}>
+    <p className="m-0 text-[11.5px] text-nv-muted">Thins or thickens the spar caps and the panel cores until the reserves and the frequency margin are just met
+      (loads of the strength check at the operating point of the chosen aerodynamic run, and parked extreme wind).</p>
+    <div className="grid grid-cols-3 gap-1.5">
+      <Num label="Reserve ≥" value={targets.reserve} min={0.5} onChange={(reserve) => setTargets((t) => ({ ...t, reserve }))} />
+      <Num label="Buckling ≥" value={targets.buckling} min={0.5} onChange={(buckling) => setTargets((t) => ({ ...t, buckling }))} />
+      <Num label="Flap above nP" unit="%" scale={0.01} value={targets.frequency_margin} min={0} onChange={(frequency_margin) => setTargets((t) => ({ ...t, frequency_margin }))} />
+    </div>
+    <Button variant="primary" disabled={state.busy || !simulationId} onClick={run}>{state.busy ? 'Sizing…' : 'Size to loads'}</Button>
+    {state.error && <p className="m-0 text-xs text-nv-err-ink">{state.error}</p>}
+    {state.summary && <p className="m-0 text-[11.5px] text-nv-reference">Blade {formatValue(state.summary.before, 3)} → {formatValue(state.summary.blade_mass_kg, 3)} kg,
+      reserve {formatValue(state.summary.reserve_factor, 3)}, first flap {formatValue(state.summary.flap1_hz, 3)} Hz (≥ {formatValue(state.summary.target_flap_hz, 3)}).
+      Undo restores the previous layup.</p>}
+  </Disclosure>;
+}
+
+export function CompositeSheet({ layup, catalogue, selected, onSelect, onChange, onUndo, canUndo, simulationId, aeroRunId }) {
   const materials = { ...(catalogue?.materials || {}), ...(layup.materials || {}) };
   const components = layup.components || [];
   const webs = layup.shear_webs || [];
@@ -197,6 +226,7 @@ export function CompositeSheet({ layup, catalogue, selected, onSelect, onChange,
         onClick={() => { const t = catalogue?.web || webs.at(-1); const used = webs.map((w) => Number(w.position)); let p = 0.3; while (used.some((u) => Math.abs(u - p) < 0.05) && p < 0.9) p += 0.1;
           setWebs([...webs, { ...structuredClone(t), name: `web ${webs.length + 1}`, position: Number(p.toFixed(2)) }]); onSelect(`w${webs.length}`); }}><Plus size={14} />Web</button>
     </Disclosure>
+    <Sizing layup={layup} simulationId={simulationId} aeroRunId={aeroRunId} onChange={onChange} />
     <MaterialsEditor layup={layup} library={catalogue?.materials || {}} onChange={onChange} />
   </div>;
 }

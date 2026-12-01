@@ -144,6 +144,7 @@ def laminate_checks(*, rows, r, ei_flap, ei_edge, ea, composite, layup_stations,
         axial = row['axial_force_n'] / ea[i] if ea is not None and ea[i] > 0 else 0.0
         ply = (math.inf, None)
         buckling = (math.inf, None)
+        panel_chord = None
         boundaries = sorted({0.0, 1.0, *(w['position'] for w in webs)})
         for surface, curve, yf, y, z in surfaces:
             flap = -row['flap_moment_nm'] * (z - zc) / ei_flap[i]
@@ -175,8 +176,10 @@ def laminate_checks(*, rows, r, ei_flap, ei_edge, ea, composite, layup_stations,
                 reserve = critical / (gamma_m * n_x)
                 if reserve < buckling[0]:
                     buckling = (reserve, f'{surface} panel {a:.2f}–{b:.2f} c, width {width:.3g} m')
+                    panel_chord = [float(a), float(b)]
         row['reserve_ply'], row['critical_ply'] = ply
         row['reserve_buckling'], row['critical_panel'] = buckling
+        row['critical_panel_chord'] = panel_chord
         for key, value in (('ply', ply), ('buckling', buckling)):
             if value[0] < worst[key][0]:
                 worst[key] = (value[0], f'r = {r[i]:.3g} m: {value[1]}')

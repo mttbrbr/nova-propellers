@@ -101,6 +101,20 @@ class StructureApi(unittest.TestCase):
         self.assertTrue(run['result']['strength']['rows'])
         self.assertIn('glass_ud', run['result']['mass_by_material'])
 
+    def test_layup_sizing(self):
+        simulation, aero = self.rotor('hawt')
+        base = self.client.get(f"/api/v2/simulations/{simulation['id']}/structure").json()
+        layup = {**base['config']['blade']['layup'], 'construction': 'composite'}
+        out = self.post(f"/api/v2/simulations/{simulation['id']}/structure/layup-sizing", {'layup': layup, 'aero_run_id': aero['id']})
+        summary = out['summary']
+        self.assertGreaterEqual(summary['reserve_factor'], 0.99)
+        self.assertGreaterEqual(summary['flap1_hz'], summary['target_flap_hz'] * 0.99)
+        self.assertLess(summary['blade_mass_kg'], out['history'][0]['blade_mass_kg'])  # the default layup is over-designed
+        cap = next(c for c in out['layup']['components'] if c['region'] == 'spar_cap')
+        self.assertIsInstance(cap['thickness_scale'], list)
+        bad = self.client.post(f"/api/v2/simulations/{simulation['id']}/structure/layup-sizing", json={'layup': layup, 'reserve': 9})
+        self.assertEqual(bad.status_code, 422)
+
     def test_run_of_another_simulation_is_refused(self):
         first, _ = self.rotor('hawt')
         _, other = self.rotor('hawt')

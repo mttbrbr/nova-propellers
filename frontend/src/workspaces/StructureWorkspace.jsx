@@ -216,7 +216,7 @@ export default function StructureWorkspace({ context }) {
           <BladeInputs blade={config.blade} materials={record.materials || {}} catalogue={record.composite_catalogue}
             onChange={(blade) => { setHistory((h) => [...h.slice(-49), config.blade.layup]); set('blade', blade); }}
             editor={composite && <CompositeSheet layup={layup} catalogue={record.composite_catalogue} selected={layer} onSelect={setLayer}
-              onChange={setLayup} onUndo={undo} canUndo={history.length > 0} />} />
+              onChange={setLayup} onUndo={undo} canUndo={history.length > 0} simulationId={simulation.id} aeroRunId={aeroId} />} />
         </Section>
         {wind && <Section title="Hub & nacelle" tone={complete(config.hub) && complete(config.nacelle) ? 'ok' : 'warn'}
           summary={complete(config.hub) && complete(config.nacelle) ? `${formatValue(config.hub.mass_kg, 3)} + ${formatValue(config.nacelle.mass_kg, 3)} kg` : 'to fill in'}>

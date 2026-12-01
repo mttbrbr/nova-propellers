@@ -250,3 +250,149 @@ def layup_preview(spec, layup, station=0.3, point=None):
             'span': {'fraction': fractions.tolist(), 'components': span},
             'mass_kg': values['blade_mass_kg'],
             'mass_by_material': {k[11:-3]: v for k, v in values.items() if k.startswith('blade_mass_') and k != 'blade_mass_kg'}}
+
+
+SIZING_POINTS = (0.0, 0.1, 0.2, 0.35, 0.5, 0.7, 0.85, 1.0)
+RELAXATION = 0.6  # share of the fully-stressed correction applied per iteration (caps and panels are coupled)
+
+
+def _as_table(scale, start, end):
+    """A component's thickness scale as a span table on the sizing points within its span."""
+    points = [x for x in SIZING_POINTS if start - 1e-9 <= x <= end + 1e-9]
+    points = sorted({start, end, *points})
+    if isinstance(scale, list):
+        xs, ys = zip(*scale)
+        return [[x, float(np.interp(x, xs, ys))] for x in points]
+    return [[x, float(scale if scale is not None else 1.0)] for x in points]
+
+
+def size_layup(spec, layup, *, reserve=1.0, buckling=1.0, frequency_margin=0.2, iterations=8, minimum_cap_m=0.001,
+               minimum_core_m=0.003, strength=None):
+    """Size a composite layup to its loads (fully-stressed design of the spar caps, buckling-sized panel cores):
+
+    * spar caps: at each sizing point the thickness scale is multiplied by (target / reserve) of the governing strain or
+      first-ply reserve there (the cap carries the bending, so the strain falls about as 1 / thickness);
+    * sandwich cores: multiplied by √(target / buckling reserve) of the panels they stiffen (the panel bending stiffness
+      grows with the square of the core thickness);
+    * then the caps are thickened uniformly until the first flapwise frequency of the rotating blade is at least
+      (1 + margin) × the blade-passing frequency nP (B × rotor speed).
+
+    Thicknesses stay above a manufacturing minimum. The loads are those of the blade strength check (operating point of
+    the specification and parked extreme wind). Returns the sized layup and the history of the iterations."""
+    from nova.blocks import structural as blocks_structural
+    from nova.physics.layup import Layup
+    spec = rotors.merged(copy.deepcopy(spec))
+    layup = copy.deepcopy(layup)
+    if layup.get('construction') != 'composite':
+        raise StructureError('Sizing applies to the composite construction')
+    caps = [c for c in layup['components'] if c.get('region') == 'spar_cap']
+    cores = [c for c in layup['components'] if c.get('region') == 'core']
+    if not caps:
+        raise StructureError('The layup has no spar cap to size')
+    for c in caps + cores:
+        c['thickness_scale'] = _as_table(c.get('thickness_scale', 1.0), float(c.get('span_start', 0.0)), float(c.get('span_end', 1.0)))
+    _, rotor, _ = rotors.build(spec)
+    hub, tip = float(rotor.hub_radius_m), float(rotor.tip_radius_m)
+    base = lambda c: sum((p['thickness_m'] if not isinstance(p['thickness_m'], list) else max(v for _, v in p['thickness_m'])) * p.get('count', 1)
+                         for p in c['plies'])  # noqa: E731
+    history = []
+
+    def evaluate():
+        built = fem.blade_layup({'config': layup}, {'spec': spec})
+        check = fem.blade_strength({'config': strength or {}}, {'spec': spec, 'blade': built['blade'], 'layup': built['layup']})
+        modes = blocks_structural.blade_modes({'config': {'flap_modes': 1, 'edge_modes': 1, 'torsion_modes': 0}},
+                                              {'blade': built['blade'], 'spec': spec}, rotating=True)
+        return built, check, modes
+
+    def per_station(rows, keys):
+        fractions, values = [], []
+        for row in rows:
+            x = (row['radius_m'] - hub) / (tip - hub)
+            vals = [row[k] for k in keys if row.get(k) is not None and math.isfinite(row[k])]
+            if vals:
+                fractions.append(x)
+                values.append(min(vals))
+        out = {}
+        for x, v in zip(fractions, values):
+            out[x] = min(out.get(x, math.inf), v)
+        return sorted(out.items())
+
+    rpm = rotors.resolve_operating(spec, rotor)[1]
+    passing = int(rotor.blades) * rpm / 60
+
+    def interval(c, x, chord_m):
+        try:
+            return Layup({'materials': layup.get('materials'), 'components': [c]}).interval(Layup({'materials': layup.get('materials'), 'components': [c]}).components[0], x, chord_m)
+        except Exception:  # noqa: BLE001 (a component the layup accepts always has an interval)
+            return (0.0, 1.0)
+
+    for step in range(iterations):
+        built, check, modes = evaluate()
+        rows = check['table']['rows']
+        stations = {s_['fraction']: s_['chord_m'] for s_ in built['layup']['stations']}
+        history.append({'step': step, 'blade_mass_kg': built['values']['blade_mass_kg'], 'reserve_factor': check['values']['reserve_factor'],
+                        'flap1_hz': modes['values'].get('blade_flap1_hz')})
+        # required thickness factor per span fraction, for every sized component
+        need = {id(c): {} for c in caps + cores}
+        for row in rows:
+            x = (row['radius_m'] - hub) / (tip - hub)
+            chord_m = float(np.interp(x, list(stations), list(stations.values())))
+            local = [row[k] for k in ('reserve_tension', 'reserve_compression', 'reserve_ply') if row.get(k) is not None and math.isfinite(row[k])]
+            for c in caps:
+                if float(c.get('span_start', 0)) <= x <= float(c.get('span_end', 1)) and local:
+                    f = reserve / min(local)
+                    need[id(c)][x] = max(need[id(c)].get(x, 0.0), f)
+            panel, rb = row.get('critical_panel_chord'), row.get('reserve_buckling')
+            if panel and rb is not None and math.isfinite(rb) and rb > 0:
+                for c, power in [(c, 1 / 3) for c in caps] + [(c, 1 / 2) for c in cores]:
+                    if not float(c.get('span_start', 0)) <= x <= float(c.get('span_end', 1)):
+                        continue
+                    lo, hi = interval(c, x, chord_m)
+                    if min(hi, panel[1]) - max(lo, panel[0]) > 0.02:
+                        need[id(c)][x] = max(need[id(c)].get(x, 0.0), (buckling / rb) ** power)
+        moved = 0.0
+        for c in caps + cores:
+            table = need[id(c)]
+            if not table:
+                continue
+            xs, fs = zip(*sorted(table.items()))
+            minimum = (minimum_cap_m if c in caps else minimum_core_m) / max(base(c), 1e-9)
+            for point in c['thickness_scale']:
+                factor = min(max(float(np.interp(point[0], xs, fs)), 0.5), 2.0) ** RELAXATION
+                new = max(point[1] * factor, minimum)
+                moved = max(moved, abs(new / point[1] - 1) if point[1] else 1.0)
+                point[1] = new
+        if moved < 0.02:
+            break
+    built, check, modes = evaluate()
+    # feasibility: the coupled caps and panels may stop short of the targets; thicken them together until met
+    goal = min(reserve, buckling)
+    for _ in range(10):
+        worst = check['values']['reserve_factor']
+        if worst >= goal * 0.995:
+            break
+        boost = min((goal / worst) ** (1 / 3) * 1.01, 1.5)
+        for c in caps + cores:
+            for point in c['thickness_scale']:
+                point[1] *= boost
+        built, check, modes = evaluate()
+    target_hz = (1 + frequency_margin) * passing
+    for _ in range(12):
+        flap = modes['values'].get('blade_flap1_hz')
+        if flap is None or flap >= target_hz:
+            break
+        boost = min((target_hz / flap) ** 2 * 1.02, 2.0)  # f ∝ √(EI/m): EI grows with the caps, mass less
+        for c in caps:
+            for point in c['thickness_scale']:
+                point[1] *= boost
+        built, check, modes = evaluate()
+    history.append({'step': 'final', 'blade_mass_kg': built['values']['blade_mass_kg'], 'reserve_factor': check['values']['reserve_factor'],
+                    'flap1_hz': modes['values'].get('blade_flap1_hz')})
+    summary = {'blade_mass_kg': built['values']['blade_mass_kg'], 'reserve_factor': check['values']['reserve_factor'],
+               'flap1_hz': modes['values'].get('blade_flap1_hz'), 'passing_hz': passing, 'target_flap_hz': target_hz,
+               'tip_deflection_m': check['values'].get('tip_deflection_m')}
+    for c in caps + cores:
+        c['thickness_scale'] = [[float(x), float(round(v, 4))] for x, v in c['thickness_scale']]
+    return {'layup': layup, 'summary': summary, 'history': history,
+            'notes': [f'Sized for reserve ≥ {reserve:g} (strain, first ply), buckling ≥ {buckling:g} and first rotating flap frequency ≥ '
+                      f'{1 + frequency_margin:g} × {int(rotor.blades)}P ({target_hz:.3g} Hz); loads of the blade strength check']}

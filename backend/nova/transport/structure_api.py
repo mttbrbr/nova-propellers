@@ -20,6 +20,14 @@ class LayupPreviewRequest(BaseModel):
     point: dict | None = None
 
 
+class LayupSizingRequest(BaseModel):
+    layup: dict
+    reserve: float = 1.0
+    buckling: float = 1.0
+    frequency_margin: float = 0.2
+    aero_run_id: str | None = None
+
+
 class StructureRunRequest(BaseModel):
     aero_run_id: str
 
@@ -70,6 +78,27 @@ def layup_preview(simulation_id: str, request: LayupPreviewRequest):
     stored = _simulation(simulation_id)
     try:
         return service.layup_preview(stored['configuration']['spec'], request.layup, request.station, request.point)
+    except (service.StructureError, ValueError, KeyError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post('/layup-sizing')
+def layup_sizing(simulation_id: str, request: LayupSizingRequest):
+    stored = _simulation(simulation_id)
+    spec = stored['configuration']['spec']
+    if request.aero_run_id:  # the operating point of the chosen aerodynamic run
+        try:
+            aero = library.get('run', request.aero_run_id)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(404, 'Aerodynamic run not found') from exc
+        operating = (aero.get('inputs') or {}).get('spec', {}).get('operating')
+        if operating:
+            spec = {**spec, 'operating': operating}
+    if not (0.5 <= request.reserve <= 5 and 0.5 <= request.buckling <= 5 and 0 <= request.frequency_margin <= 2):
+        raise HTTPException(422, 'Targets: reserve and buckling 0.5–5, frequency margin 0–2')
+    try:
+        return service.size_layup(spec, request.layup, reserve=request.reserve, buckling=request.buckling,
+                                  frequency_margin=request.frequency_margin)
     except (service.StructureError, ValueError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
