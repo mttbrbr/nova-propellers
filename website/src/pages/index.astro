@@ -30,6 +30,16 @@ const features = [
 ---
 
 <Base>
+  <aside class="warning" role="note" aria-label="Development warning">
+    <div class="wrap">
+      <span class="icon" aria-hidden="true">!</span>
+      <p>
+        <strong>Under heavy development.</strong> Nova can produce non-physical results. Do not use it
+        for engineering sizing or design decisions.
+      </p>
+    </div>
+  </aside>
+
   <RotorHero version={version} />
 
   <section class="section wrap" id="tour">
@@ -66,8 +76,8 @@ const features = [
       }
     </dl>
     <p class="note reveal">
-      Alpha software for learning and research. Methods are low-order, polars are synthetic, and
-      results need independent validation. <a href={`${repo}/blob/main/docs/VALIDATION.md`}>Validation →</a>
+      For learning and research only, not for engineering sizing. Methods are low-order, built-in
+      polars are synthetic, and results can be non-physical. <a href={`${repo}/blob/main/docs/VALIDATION.md`}>Validation status →</a>
     </p>
   </section>
 
@@ -110,6 +120,37 @@ docker compose pull && docker compose up -d --no-build
 </script>
 
 <style>
+  .warning {
+    background: linear-gradient(90deg, rgba(255, 92, 51, 0.16), rgba(255, 133, 51, 0.08));
+    border-bottom: 1px solid rgba(255, 110, 51, 0.45);
+  }
+  .warning .wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.75rem 0;
+  }
+  .warning .icon {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: #ff6a33;
+    color: #14100c;
+    font-weight: 700;
+    font-size: 0.85rem;
+  }
+  .warning p {
+    font-family: var(--sans);
+    font-size: 0.92rem;
+    color: #f1e4dc;
+  }
+  .warning strong {
+    color: #ffb08a;
+  }
+
   .tabs {
     display: flex;
     gap: 0.4rem;
