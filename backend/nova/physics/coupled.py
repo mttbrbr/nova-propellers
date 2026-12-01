@@ -79,8 +79,8 @@ class Tower:
 
     def __init__(self, beam, counts, damping_ratio):
         natural, phi, (_, M, _, _) = modal.basis(beam, count=modal.BASIS)
-        weights = np.diag(M)
-        families = [_classify(phi[:, k], weights, modal.FAMILIES['tower']) for k in range(len(natural))]
+        weights = np.diag(beam.M)
+        families = [_classify(beam.expand(phi[:, k]), weights, modal.FAMILIES['tower']) for k in range(len(natural))]
         keep, seen = [], {f: 0 for f in counts}
         for k, family in enumerate(families):
             if family in seen and seen[family] < counts[family]:
@@ -104,8 +104,8 @@ class Blade:
 
     def __init__(self, beam, omega, hub_radius, counts, ratios):
         natural, phi, (_, M, _, G) = modal.basis(beam, omega=omega, hub_radius=hub_radius, count=modal.BASIS)
-        weights = np.diag(M)
-        families = [_classify(phi[:, k], weights, modal.FAMILIES['blade']) for k in range(len(natural))]
+        weights = np.diag(beam.M)
+        families = [_classify(beam.expand(phi[:, k]), weights, modal.FAMILIES['blade']) for k in range(len(natural))]
         keep, seen = [], {f: 0 for f in counts}
         for k, family in enumerate(families):
             if family in seen and seen[family] < counts[family]:
@@ -120,7 +120,7 @@ class Blade:
         self.ratio = np.array([ratios.get(f, 0.0) for f in self.families])
         positions, self.masses = _mass_points(beam)
         self.radius = hub_radius + positions * beam.length
-        full = np.vstack([np.zeros((6, len(keep))), self.phi]).reshape(-1, 6, len(keep))
+        full = beam.expand(self.phi).reshape(-1, 6, len(keep))
         S = _sample(beam, positions)
         self.u = S @ full[:, 0, :]  # radial (axial along the blade)
         self.v = S @ full[:, 1, :]  # in-plane
@@ -336,7 +336,7 @@ def shape(system, z):
     tower = system.tower
     x = np.linspace(0.0, 1.0, SHAPE_POINTS)
     if not hasattr(tower, '_sampler'):
-        full = np.vstack([np.zeros((6, nt)), tower.phi]).reshape(-1, 6, nt)
+        full = tower.beam.expand(tower.phi).reshape(-1, 6, nt)
         S = _sample(tower.beam, x)
         tower._sampler = (S @ full[:, 2, :], S @ full[:, 1, :])
     fa, ss = (field @ z[:nt] for field in tower._sampler)

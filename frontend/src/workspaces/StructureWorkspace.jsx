@@ -35,7 +35,38 @@ function Section({ title, summary, tone, children, defaultOpen }) {
     <div className="flex flex-col gap-2">{children}</div></Disclosure>;
 }
 
-const complete = (item) => item && Object.entries(item).every(([k, v]) => ['youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape'].includes(k) || v != null);
+const complete = (item) => item && Object.entries(item).every(([k, v]) => (k === 'foundation' ? !v || Object.values(v).every((x) => x != null)
+  : ['youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape'].includes(k) || v != null));
+
+// Tower base: clamped, lumped springs, or a pile embedded in a Winkler soil (backend/nova/physics/foundation.py).
+const FOUNDATION_START = {
+  springs: { model: 'springs', lateral_stiffness_n_m: null, rocking_stiffness_nm_rad: null, coupling_n: 0 },
+  pile: { model: 'pile', embedment_m: null, diameter_m: null, wall_thickness_m: null, soil_gradient_n_m3: null, soil_modulus_n_m2: 0 },
+};
+const foundationLabel = (f) => (!f || f.model === 'clamped' ? 'clamped base' : f.model === 'pile' ? `pile ${formatValue(f.embedment_m, 3)} m` : 'base springs');
+
+function FoundationInputs({ value, onChange }) {
+  const model = value?.model || 'clamped';
+  const set = (key, v) => onChange({ ...value, [key]: v });
+  return <>
+    <SelectField label="Foundation" value={model} onChange={(m) => onChange(m === 'clamped' ? null : value?.model === m ? value : FOUNDATION_START[m])}
+      options={[['clamped', 'Clamped (rigid base)'], ['springs', 'Springs at the base'], ['pile', 'Pile in soil']]} />
+    {model === 'springs' && <>
+      <NumberInput label="Lateral K_L" unit="GN/m" scale={1e9} value={value.lateral_stiffness_n_m} onChange={(v) => set('lateral_stiffness_n_m', v)} />
+      <NumberInput label="Rocking K_R" unit="GN·m" scale={1e9} value={value.rocking_stiffness_nm_rad} onChange={(v) => set('rocking_stiffness_nm_rad', v)} />
+      <NumberInput label="Cross K_LR" unit="GN" scale={1e9} value={value.coupling_n} onChange={(v) => set('coupling_n', v ?? 0)} placeholder="0" />
+      <p className="m-0 text-xs text-nv-muted">Force and moment at the base against its displacement and tilt; K_LR is negative for a pile.</p>
+    </>}
+    {model === 'pile' && <>
+      <NumberInput label="Embedment" unit="m" value={value.embedment_m} onChange={(v) => set('embedment_m', v)} />
+      <NumberInput label="Pile diameter" unit="m" value={value.diameter_m} onChange={(v) => set('diameter_m', v)} />
+      <NumberInput label="Pile wall" unit="mm" scale={1e-3} value={value.wall_thickness_m} onChange={(v) => set('wall_thickness_m', v)} />
+      <NumberInput label="Soil gradient n_h" unit="MN/m³" scale={1e6} value={value.soil_gradient_n_m3} onChange={(v) => set('soil_gradient_n_m3', v)} />
+      <NumberInput label="Soil at mudline k₀" unit="MN/m²" scale={1e6} value={value.soil_modulus_n_m2} onChange={(v) => set('soil_modulus_n_m2', v ?? 0)} placeholder="0" />
+      <p className="m-0 text-xs text-nv-muted">Winkler soil k = k₀ + n_h·depth; n_h about 1–20 MN/m³ from loose to dense sand. Use the values of the site investigation.</p>
+    </>}
+  </>;
+}
 
 function BladeInputs({ blade, materials, catalogue, onChange, editor }) {
   const layup = blade.layup;
@@ -228,12 +259,13 @@ export default function StructureWorkspace({ context }) {
           <NumberInput label="Shaft height" unit="m" value={config.nacelle.tower_top_to_shaft_m} onChange={(v) => set('nacelle', { ...config.nacelle, tower_top_to_shaft_m: v })} />
           <p className="m-0 text-xs text-nv-muted">Overhang is negative for an upwind rotor. Without hub and nacelle only the blade is analysed.</p>
         </Section>}
-        {wind && <Section title="Tower" tone={complete(config.tower) ? 'ok' : 'warn'} summary={complete(config.tower) ? `tubular · ${formatValue(config.tower.height_m, 3)} m` : 'to fill in'}>
+        {wind && <Section title="Tower" tone={complete(config.tower) ? 'ok' : 'warn'} summary={complete(config.tower) ? `tubular · ${formatValue(config.tower.height_m, 3)} m · ${foundationLabel(config.tower.foundation)}` : 'to fill in'}>
           <NumberInput label="Height" unit="m" value={config.tower.height_m} onChange={(v) => set('tower', { ...config.tower, height_m: v })} />
           <NumberInput label="Base diameter" unit="m" value={config.tower.base_diameter_m} onChange={(v) => set('tower', { ...config.tower, base_diameter_m: v })} />
           <NumberInput label="Top diameter" unit="m" value={config.tower.top_diameter_m} onChange={(v) => set('tower', { ...config.tower, top_diameter_m: v })} />
           <NumberInput label="Wall" unit="mm" scale={1e-3} value={config.tower.wall_thickness_m} onChange={(v) => set('tower', { ...config.tower, wall_thickness_m: v })} />
           <NumberInput label="Damping" unit="%" value={config.tower.damping_pct} onChange={(v) => set('tower', { ...config.tower, damping_pct: v })} />
+          <FoundationInputs value={config.tower.foundation} onChange={(f) => set('tower', { ...config.tower, foundation: f })} />
         </Section>}
         <Section title="Analysis" tone={aeroId ? 'ok' : 'warn'} summary={aeroId ? 'aero run chosen' : 'run Design first'} defaultOpen>
           {aeroRuns.length ? <SelectField label="Aerodynamic run" value={aeroId} onChange={setAeroId}

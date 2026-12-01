@@ -669,6 +669,9 @@ def _structural_modes(structure, rotor_length, rotor_mass, settings):
     assumptions.append(f'Structural damping: blade {blade["flap_damping_pct"]:g} % flap / {blade["edge_damping_pct"]:g} % edge, '
                        f'tower {tower["damping_pct"]:g} % of critical (from the blocks)')
     assumptions.append('Blade principal axes follow the aerodynamic twist (structural twist = aerodynamic twist)')
+    if tower.get('foundation'):
+        assumptions.append('Tower clamped at its base in ElastoDyn: the foundation of the Tower block is not exported '
+                           '(no SubDyn model), so the OpenFAST tower frequencies are those of the rigid base')
     return found, assumptions
 
 

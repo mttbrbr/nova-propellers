@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 
-from nova.physics import coupled, modal, rotors
+from nova.physics import coupled, foundation, modal, rotors
 
 TARGETS = ('blade', 'tower')
 DIRECTIONS = ('both', 'flap', 'edge', 'fore_aft', 'side_side', 'torsion', 'axial')
@@ -219,6 +219,16 @@ def _top_bodies(config, args):
     return bodies, ('top: ' + ', '.join(parts)) if parts else 'no top mass', total
 
 
+def _base_note(tower):
+    base = tower.get('foundation')
+    if not base:
+        return 'Tower clamped at its base (no foundation flexibility)'
+    k = foundation.summary(base)
+    what = (f'embedded pile {base["embedment_m"]:g} m, Winkler soil' if base['model'] == 'pile' else 'base springs')
+    return (f'Foundation: {what} — K_L {k["lateral_stiffness_n_m"]:.3g} N/m, K_R {k["rocking_stiffness_nm_rad"]:.3g} N·m/rad, '
+            f'K_LR {k["coupling_n"]:.3g} N; no soil damping, no hydrodynamic added mass')
+
+
 def tower_modes(node, args):
     config = node.get('config', {})
     tower, attachments = args['tower'], args.get('attachments') or []
@@ -231,7 +241,7 @@ def tower_modes(node, args):
                                    component='tower'), wanted)
     rows, record, shapes = _modes_output(beam, found, 'tower', 0.0)
     record['tower_top_mass_kg'] = float(total)
-    notes = [MODEL_NOTE, f'Clamped tower; {source}; parked rotor (no gyroscopic coupling), no foundation flexibility',
+    notes = [MODEL_NOTE, f'{_base_note(tower)}; {source}; parked rotor (no gyroscopic coupling)',
              *_missing_note('tower', counts, available)]
     if tower.get('shape') == 'tubular':
         notes.append(f'Tubular tower: axial, shear (factor {0.5:g}) and torsional properties from the material, Poisson ratio 0.3')

@@ -36,6 +36,7 @@ from scipy.optimize import linear_sum_assignment
 
 ELEMENTS = 8        # minimum number of elements
 MAX_ELEMENTS = 40   # beyond this many stations the elements are evenly spaced
+MIN_GAP = 1e-3      # shortest element, as a fraction of the length
 ORDER = 6           # highest polynomial order
 MAX_NODES = 120     # order is lowered so that elements × order stays within this
 MAX_MODES = 8
@@ -139,7 +140,7 @@ class Sections:
 
 
 class Beam:
-    """Clamped-free 3-D beam over the normalised length 0–1 (clamped at 0)."""
+    """3-D beam over the normalised length 0–1: clamped at 0, or on a 6×6 foundation there (`set_base`)."""
 
     def __init__(self, sections, length_m, elements=None, order=None):
         if not np.isfinite(length_m) or length_m <= 0:
@@ -159,6 +160,9 @@ class Beam:
         self.M = np.zeros((self.size, self.size))
         self.C = np.zeros((self.size, self.size))
         self.bodies = []  # (position, mass, offset[3], inertia 3×3 about the body centre of mass)
+        self.clamped = True
+        self.held = []
+        self.base = None
         self._rotating = {}
         self._mass_split = None
         reduced, full = np.polynomial.legendre.leggauss(self.order), np.polynomial.legendre.leggauss(self.order + 2)
@@ -248,6 +252,43 @@ class Beam:
         self.K[np.ix_(dofs, dofs)] += N.T @ np.diag(stiffness) @ N
         self.C[np.ix_(dofs, dofs)] += N.T @ np.diag(damping) @ N
 
+    def set_base(self, stiffness, mass=None, damping=None):
+        """Release the clamp at x = 0 and support the base node on a 6×6 stiffness (with optional mass and damping)
+        in the beam's degrees of freedom. A degree of freedom without stiffness stays fixed."""
+        K = np.array(stiffness, dtype=float)
+        if K.shape != (6, 6) or not np.all(np.isfinite(K)):
+            raise ModalError('The base stiffness must be a finite 6×6 matrix')
+        K = (K + K.T) / 2
+        held = [dof for dof in range(6) if K[dof, dof] <= 0]
+        kept = [dof for dof in range(6) if dof not in held]
+        if not kept:
+            return
+        if np.linalg.eigvalsh(K[np.ix_(kept, kept)])[0] <= 0:
+            raise ModalError('The base stiffness must be positive definite')
+        K[held, :], K[:, held] = 0.0, 0.0
+        self.K[:6, :6] += K
+        if mass is not None:
+            self.M[:6, :6] += np.asarray(mass, dtype=float)
+        if damping is not None:
+            self.C[:6, :6] += np.asarray(damping, dtype=float)
+        self.clamped = False
+        self.held = held
+        self.base = K
+        self._mass_split = None
+        self._rotating.clear()
+
+    @property
+    def free(self):
+        """Degrees of freedom of the eigenproblem: all but the fixed ones of the base node."""
+        return np.arange(6, self.size) if self.clamped else np.array([d for d in range(self.size) if d not in self.held])
+
+    def expand(self, vectors):
+        """Vectors on the free degrees of freedom → all nodes (zeros where the base is fixed)."""
+        vectors = np.asarray(vectors)
+        out = np.zeros((self.size,) + vectors.shape[1:], dtype=vectors.dtype)
+        out[self.free] = vectors
+        return out
+
     @property
     def mass_kg(self):
         x = np.linspace(0, 1, 2001)
@@ -325,7 +366,12 @@ def _edges(stations):
     ELEMENTS elements; evenly spaced when there are too many stations."""
     if len(stations) - 1 > MAX_ELEMENTS:
         return np.linspace(0.0, 1.0, MAX_ELEMENTS + 1)
-    edges = np.asarray(stations, dtype=float)
+    # stations closer than MIN_GAP (a step in a stepped table) would give ill-conditioned tiny elements: one edge each
+    edges = [0.0]
+    for x in np.asarray(stations, dtype=float)[1:-1]:
+        if x - edges[-1] >= MIN_GAP and 1.0 - x >= MIN_GAP:
+            edges.append(float(x))
+    edges = np.array(edges + [1.0])
     while len(edges) - 1 < ELEMENTS:
         longest = int(np.argmax(np.diff(edges)))
         edges = np.insert(edges, longest + 1, 0.5 * (edges[longest] + edges[longest + 1]))
@@ -368,7 +414,7 @@ def basis(beam, *, omega=0.0, hub_radius=0.0, count=BASIS):
         stiffening, gyro = beam.rotating(hub_radius)
         K += omega**2 * stiffening
         G = omega * gyro
-    free = np.arange(6, beam.size)
+    free = beam.free
     K, M, C, G = (A[np.ix_(free, free)] for A in (K, M, C, G))
     # Static condensation of the motions without inertia (null space of M): exact for them, and it keeps the
     # undamped problem positive definite when rotary inertias or mass offsets are absent.
@@ -401,9 +447,10 @@ def solve(beam, *, omega=0.0, hub_radius=0.0, damping=None, component='blade', b
     count = len(natural)
     names = FAMILIES[component]
     damping = damping or {}
-    weights = np.diag(M)
+    weights = np.diag(beam.M)
 
     def family_of(q):
+        q = beam.expand(q)
         energy = np.zeros(4)
         for dof in range(6):
             energy[DOF_FAMILY[dof]] += np.sum(np.abs(q[dof::6]) ** 2 * weights[dof::6])
@@ -439,7 +486,7 @@ def solve(beam, *, omega=0.0, hub_radius=0.0, damping=None, component='blade', b
 def describe(beam, mode, component='blade', points=SHAPE_POINTS):
     """Mode shape sampled along the length: every component, scaled so the dominant one peaks at +1."""
     names = FAMILIES[component]
-    q = np.concatenate([np.zeros(6, dtype=complex), mode['q']]).reshape(-1, 6)
+    q = beam.expand(np.asarray(mode['q'], dtype=complex)).reshape(-1, 6)
     P = beam.interpolation(points)
     fields = {names[0]: P @ q[:, 0], names[1]: P @ q[:, 1], names[2]: P @ q[:, 2], names[3]: P @ q[:, 3]}
     dominant = fields[mode['family']]
@@ -539,6 +586,9 @@ def tower_beam(tower, top_bodies=(), attachments=()):
     for mass, offset, inertia in top_bodies:
         beam.add_body(1.0, mass=mass, offset=offset, inertia=inertia)
     attach(beam, attachments, 'tower')
+    if tower.get('foundation'):
+        from . import foundation
+        foundation.support(beam, tower['foundation'])
     return beam
 
 

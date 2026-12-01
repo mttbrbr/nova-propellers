@@ -7,11 +7,14 @@ manifest. Distributions are tables over the normalised length, as ElastoDyn read
 """
 import math
 
+from nova.physics import foundation
+
 HUB = {'mass_kg': None, 'inertia_kg_m2': None, 'cm_downwind_m': 0.0, 'precone_deg': 0.0}
 NACELLE = {'mass_kg': None, 'yaw_inertia_kg_m2': None, 'overhang_m': None, 'shaft_tilt_deg': 0.0, 'tower_top_to_shaft_m': None,
            'cm_downwind_m': 0.0, 'cm_lateral_m': 0.0, 'cm_up_m': 0.0}
 TOWER = {'shape': 'tubular', 'height_m': None, 'base_height_m': 0.0, 'base_diameter_m': None, 'top_diameter_m': None,
-         'wall_thickness_m': None, 'youngs_modulus_pa': 2.1e11, 'density_kg_m3': 7850.0, 'damping_pct': 1.0, 'stations': []}
+         'wall_thickness_m': None, 'youngs_modulus_pa': 2.1e11, 'density_kg_m3': 7850.0, 'damping_pct': 1.0, 'stations': [],
+         'foundation': None}
 BLADE = {'stations': [], 'tip_mass_kg': 0.0, 'flap_damping_pct': 1.0, 'edge_damping_pct': 1.0}
 LIMITS = {'mass_kg': (0.0, 1e8), 'inertia_kg_m2': (0.0, 1e12), 'yaw_inertia_kg_m2': (0.0, 1e12), 'cm_downwind_m': (-100.0, 100.0),
           'cm_lateral_m': (-100.0, 100.0), 'cm_up_m': (-100.0, 100.0), 'precone_deg': (-30.0, 30.0), 'overhang_m': (-100.0, 100.0),
@@ -194,7 +197,14 @@ def tower_record(config):
         _finish('Tower', problems)
         record['stations'] = rows
         record['extended'] = extended
+    try:
+        base = foundation.record(config.get('foundation'))
+    except foundation.FoundationError as exc:
+        problems.append(str(exc))
+        base = None
     _finish('Tower', problems)
+    if base:
+        record['foundation'] = base
     return record
 
 

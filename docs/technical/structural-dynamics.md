@@ -101,7 +101,29 @@ The tower is clamped at the base. Two rigid bodies sit at its top:
   the shaft and half of it about the other two axes.
 
 The block's `top_mass_kg` and `top_inertia_kg_m2` replace these bodies with a single mass.
-Foundation flexibility can be represented with a *spring & damper* block near the base.
+
+### Foundation
+
+By default the tower is clamped at its base. The Tower block's `foundation` field replaces the clamp
+with a 6×6 support on the base node (`backend/nova/physics/foundation.py`):
+
+- `model: "springs"`: lateral $K_L$, rocking $K_R$ and cross $K_{LR}$ stiffness, equal in both directions,
+  in the usual lateral–rocking form
+
+  $$\begin{bmatrix} H \\ M \end{bmatrix} = \begin{bmatrix} K_L & K_{LR} \\ K_{LR} & K_R \end{bmatrix}
+  \begin{bmatrix} u \\ \theta \end{bmatrix},$$
+
+  with $u$ the base displacement and $\theta$ the tilt of the tower axis towards $+u$ (for a pile
+  $K_{LR} < 0$). Optional vertical and torsional stiffness (rigid when left out), a lumped base mass and a
+  rocking inertia;
+- `model: "pile"`: a steel tube of length `embedment_m` under the base on lateral Winkler springs of
+  modulus $k(z) = k_0 + n_h z$ (N/m per metre of pile, $z$ the depth), free at the toe in bending. The pile
+  is a Timoshenko beam of the same kind as the tower; its stiffness is condensed exactly onto the head and its
+  mass by Guyan reduction. Typical $n_h$ for sand run from about 1 to 20 MN/m³ from loose to dense (Terzaghi 1955);
+  the soil values belong to a site investigation.
+
+Not modelled: soil damping, non-linear p–y curves, hydrodynamic added mass. The OpenFAST case still
+writes a tower clamped at its base (no SubDyn model) and says so in its assumptions.
 
 ### Attachments and damping
 
@@ -156,7 +178,7 @@ assuming an isotropic rotor.
 
 ### Verification
 
-`backend/tests/test_modal.py` checks the model against reference solutions:
+`backend/tests/test_modal.py` and `backend/tests/test_foundation.py` check the model against reference solutions:
 
 | Case | Reference |
 | --- | --- |
@@ -169,6 +191,9 @@ assuming an isotropic rotor.
 | Constant twist | frequencies invariant |
 | Tip mass | characteristic equation of the cantilever with tip mass |
 | Stiff tip spring | pinned–clamped beam |
+| Long pile on a uniform Winkler soil, Euler–Bernoulli limit | head compliance of the semi-infinite beam on an elastic foundation (Hetényi 1946), within 10⁻⁴ |
+| Light tower with top mass on base springs | series flexibility $L^3/3EI + C_{uu} + 2LC_{u\theta} + L^2C_{\theta\theta}$ |
+| Very stiff base springs | clamped tower |
 | Discrete damper | first-order modal estimate of the damping ratio |
 | AOC 15/50 blade, untwisted | converged Euler–Bernoulli result written into ElastoDyn, within 0.2 % |
 

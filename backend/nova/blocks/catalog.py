@@ -277,10 +277,11 @@ BLOCKS = {
                   'cm_downwind_m': 0.0, 'cm_lateral_m': 0.0, 'cm_up_m': 0.0}),
     'tower': dict(
         family='specific', category='OpenFAST structure', label='Tower',
-        description='Tubular steel tower from diameters and wall (mass and stiffness follow from the material), or a table of mass and bending stiffness over the height.',
+        description='Tubular steel tower from diameters and wall (mass and stiffness follow from the material), or a table of mass and bending stiffness over the height. Clamped at the base, or on a foundation: lateral and rocking springs, or a pile embedded in a Winkler soil.',
         inputs=[], outputs=[port('tower', 'tower')],
         defaults={'shape': 'tubular', 'height_m': None, 'base_height_m': 0.0, 'base_diameter_m': None, 'top_diameter_m': None,
-                  'wall_thickness_m': None, 'youngs_modulus_pa': 2.1e11, 'density_kg_m3': 7850.0, 'damping_pct': 1.0, 'stations': []}),
+                  'wall_thickness_m': None, 'youngs_modulus_pa': 2.1e11, 'density_kg_m3': 7850.0, 'damping_pct': 1.0, 'stations': [],
+                  'foundation': None}),
     'blade_structure': dict(
         family='specific', category='OpenFAST structure', label='Blade structure',
         description='Mass per length and flap/edge bending stiffness along the span (0 = root, 1 = tip), tip mass and damping. Optional columns for the '
@@ -384,7 +385,7 @@ BLOCKS = {
         defaults={'length_m': None, 'rpm': None, 'flap_modes': 3, 'edge_modes': 2, 'torsion_modes': 1, 'use_aerodynamic_twist': True}),
     'tower_modes': dict(
         family='specific', category='Structural dynamics', label='Tower modes',
-        description='Fore-aft, side-to-side and torsion modes of the tower clamped at the base (3-D beam), with the nacelle (offset centre of mass, '
+        description='Fore-aft, side-to-side and torsion modes of the tower, clamped or on the foundation of the Tower block (3-D beam), with the nacelle (offset centre of mass, '
                     'yaw inertia) and the parked rotor as rigid bodies at the top, or top_mass_kg and top_inertia_kg_m2.',
         inputs=[port('tower', 'tower'), port('nacelle', 'nacelle', True), port('hub', 'hub', True), port('blade', 'blade', True),
                 port('spec', 'rotor_spec', True), port('attachments', 'attachment', True)],
