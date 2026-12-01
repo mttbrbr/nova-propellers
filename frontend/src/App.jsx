@@ -5,6 +5,8 @@ import EngineeringWorkspace from './workspaces/EngineeringWorkspace.jsx';
 import StudiesWorkspace from './workspaces/StudiesWorkspace.jsx';
 import StructureWorkspace from './workspaces/StructureWorkspace.jsx';
 import DroneWorkspace from './workspaces/DroneWorkspace.jsx';
+import MarineWorkspace from './workspaces/MarineWorkspace.jsx';
+import SectionNote from './workspaces/SectionNote.jsx';
 import ProjectTypeChooser, { PROJECT_TYPES } from './shell/ProjectTypeChooser.jsx';
 import { toggleFullscreen } from './lib/fullscreen.js';
 import SettingsWorkspace from './workspaces/SettingsWorkspace.jsx';
@@ -63,7 +65,8 @@ async function post(endpoint, body) {
   return response;
 }
 
-const DRONE_PHASES = ['vehicle', 'propulsion', 'control'];
+// The System, Power and Dynamics sections: their own pages for drone and marine projects, a note for the others.
+const SECTION_PHASES = ['system', 'power', 'dynamics'];
 const PROJECT_TYPES_KEY = 'nova.projectTypes';
 function readProjectTypes() {
   try { return JSON.parse(localStorage.getItem(PROJECT_TYPES_KEY) || '{}') || {}; } catch { return {}; }
@@ -450,12 +453,12 @@ function App() {
   const workspace = stageIds.includes(phase) || phase === 'sweep' ? 'design' : phase === 'integrations' ? 'settings' : phase;
   const go = (target) => {
     let id = target === 'design' ? lastStage : target;
-    if (DRONE_PHASES.includes(id) && projectType !== 'drone') id = lastStage;
     if (!guidedCompatible && ['sizing', 'geometry', 'analysis'].includes(id)) id = 'workflow';
     if (stageIds.includes(id)) setLastStage(id);
     setPhase(id);
   };
   const onSection = (id) => go(id);
+  const openWorkflow = (workflow) => { setBlockSeed({ workflow, nonce: Date.now() }); go('workflow'); };
   const chooseModel = (value) => { setModel(value); workbench.current?.setModel(value); };
   const resetProject = async () => {
     if (!await workbench.current?.guard()) return false;
@@ -472,7 +475,7 @@ function App() {
     chooseFamily(chosen.family);
     setProjectType(type); pendingType.current = type;
     setDroneVehicle(type === 'drone' ? vehicle : null);
-    if (type === 'drone') setPhase('vehicle');
+    if (type === 'drone' || type === 'marine') setPhase('system');
     else if (type === 'workflow') setPhase('workflow');
   };
 
@@ -486,7 +489,6 @@ function App() {
     // the rotor family of an opened project is set by the workspace controller in the same update
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProjectId]);
-  useEffect(() => { if (DRONE_PHASES.includes(phase) && projectType !== 'drone') setPhase(lastStage); }, [phase, projectType, lastStage]);
 
   useExecutionMonitor(studyExecution, setStudyExecution, setError);
   useExecutionMonitor(externalExecution, setExternalExecution, setError);
@@ -682,8 +684,13 @@ function App() {
   })} />;
   else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} />;
   else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} />;
-  else if (DRONE_PHASES.includes(phase)) body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext} view={phase}
-    canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')} />;
+  else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+    view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
+    onOpenWorkflow={openWorkflow} />;
+  else if (SECTION_PHASES.includes(phase) && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+    view={phase} onOpenWorkflow={openWorkflow} />;
+  else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={projectType} section={phase}
+    onOpenTemplate={(id) => backendRequest(`/v1/blocks/templates/${id}`).then(openWorkflow).catch((e) => setError(e.message))} />;
   else if (phase === 'studies') body = <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}
     onOpenSource={(record) => { workbench.current?.openProjectById(record.project_id, record.simulation_id); go('analysis'); }}
     configurationBusy={busy || workspaceContext?.busy || !workspaceContext?.ready} selectedRun={selectedStudyRun} activeStudy={studyExecution} onExecutionChange={trackStudyExecution}

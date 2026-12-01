@@ -22,14 +22,14 @@ try {
   await page.getByRole('dialog', { name: 'What are you designing?' }).getByRole('button', { name: /^Drone/ }).click();
   await shot('drone-type');
   await confirmProjectType(page, 'Drone');
-  for (const name of ['Vehicle', 'Propeller', 'Propulsion', 'Structure', 'Control', 'Workflow']) {
+  for (const name of ['System', 'Rotor', 'Power', 'Structure', 'Dynamics', 'Workflow']) {
     await rail.getByRole('button', { name, exact: true }).waitFor();
   }
-  assert.equal(await rail.getByRole('button', { name: 'Design', exact: true }).count(), 0);
+  assert.equal(await rail.getByRole('button', { name: 'Vehicle', exact: true }).count(), 0);  // same sections for every type
   await page.getByText('save the project', { exact: false }).waitFor();
 
   // the first run of the propeller creates the project version
-  await rail.getByRole('button', { name: 'Propeller', exact: true }).click();
+  await rail.getByRole('button', { name: 'Rotor', exact: true }).click();
   await page.getByLabel('Project name', { exact: true }).fill('Drone browser project');
   await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).first().getByRole('button', { name: 'Analysis', exact: true }).click()
     .catch(() => page.getByRole('button', { name: 'Analysis', exact: true }).first().click());
@@ -38,17 +38,17 @@ try {
   await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
   await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor({ timeout: 60000 });
 
-  await rail.getByRole('button', { name: 'Vehicle', exact: true }).click();
+  await rail.getByRole('button', { name: 'System', exact: true }).click();
   await page.getByText(/from Propeller · Ø/).waitFor();
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
   await page.getByText('Hover endurance', { exact: true }).waitFor({ timeout: 90000 });
   await page.getByText('Control authority at hover', { exact: true }).waitFor();
   await shot('drone-vehicle');
 
-  await rail.getByRole('button', { name: 'Propulsion', exact: true }).click();
+  await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByLabel('Kv', { exact: true }).waitFor();
 
-  await rail.getByRole('button', { name: 'Control', exact: true }).click();
+  await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: /^Scenario/ }).click();
   await page.getByLabel('Duration', { exact: true }).fill('3');
   await page.getByLabel('Duration', { exact: true }).blur();

@@ -22,24 +22,37 @@ render. The **selected station** along the blade (0 at the root, 1 at the tip) i
 everywhere: clicking a chart or a row, or pressing ←/→, moves the dashed line, the labels and the
 ring on the render together.
 
-### Project type
+### Project type and the six sections
 
 *New project* first asks what you are designing: a wind turbine (horizontal or vertical axis), a marine or air
-propeller, a drone, or a free workflow. The type decides the sections in the left rail; the shared workspaces
-(Comparisons, Studies, Workflow, Library, Settings) are always there. The type is remembered per project on this
-computer; a project without one follows its rotor family.
+propeller, a drone, or a free workflow. Every type has the **same six sections, in the same order and with the same
+icon** — only what they hold changes:
 
-A **drone** project opens these sections:
+| Section | HAWT | Marine | Air propeller | Drone |
+|---|---|---|---|---|
+| System | site and turbine | hull: resistance and interaction | requirements | vehicle: layout, masses, performance |
+| Rotor | rotor design (Design stages) | propeller design | propeller design | propeller design |
+| Power | drivetrain and energy | propulsion and engine | motor | motor and battery |
+| Structure | blade, hub, nacelle, tower, foundation | propeller blade | propeller blade | propeller blade |
+| Dynamics | control and loads | wake field and cavitation | installation and inflow | flight control |
+| Workflow | block workflows | block workflows | block workflows | block workflows |
 
-| Section | Contents |
-|---|---|
-| Vehicle | Layout (quad, hexa, octo in X or +, Y6, X8, coaxial pair, single rotor), arm, masses, body drag and avionics; *Compute performance*: hover endurance and throttle, thrust-to-weight, power, endurance and range against speed, control authority, top view with the spin directions |
-| Propeller | The Design stages for the propeller; the Vehicle uses its previewed geometry as is (or a parametric propeller chosen in Vehicle) |
-| Propulsion | Brushless motor (Kv, resistance, no-load and maximum current, mass) and battery (cells, capacity, internal resistance, usable capacity, mass) |
-| Structure | The propeller blade |
-| Control | Flight controller (position or attitude cascade, loop bandwidths, limits, motor lag) and a scenario (position step, side gust, heading change); *Simulate*: rate-loop margins, settling, gust drift, saturation and the time series |
+The shared workspaces (Comparisons, Studies, Library, Settings) follow. A section without its own page for a type yet
+stays in place with a note and the ready-made workflows that cover it. Hovering a section shows what it holds for the
+open project. The type is remembered per project on this computer; a project without one follows its rotor family.
 
-The drone data belongs to a project version: save the project (its first run does it) before computing.
+Section pages share one layout: the inputs in collapsible groups on the left, results in the centre, context on the
+right, and in the header **Save**, **Optimise** and the run. *Optimise* opens the section as a block workflow with a
+design optimiser already connected (drone: battery capacity for the longest hover; marine: pitch ratio for the least
+brake power with the Keller check); in the Workflow any setting of any block of the section can be made a variable,
+and every quantity it computes can be an objective or a constraint.
+
+Drone sections: Vehicle (System), Propulsion (Power), Control (Dynamics: PID cascade or LQR, closed-loop scenario,
+comparison of the two). Marine sections: Hull (System: resistance table, wake fraction, thrust deduction,
+relative-rotative efficiency, immersion), Propulsion and engine (Power: propeller model B-series or BEMT, speed–power
+curve, engine top speed and margin, open-water comparison of the two models), Wake and cavitation (Dynamics:
+parametric or measured wake, blade-rate harmonics, local cavitation number). The section data belongs to a project
+version: run the rotor once to create it.
 
 ### Workspaces
 

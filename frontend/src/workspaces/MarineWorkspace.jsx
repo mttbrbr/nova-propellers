@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
+import { request } from '../backend.js';
+import { formatValue } from '../lib/blade.js';
+import LineChart from '../ui/LineChart.jsx';
+import { Metric, Notice, Segmented } from '../ui/controls.jsx';
+import { Group, Notes, NumberInput, SectionHeader, SectionLayout } from './sectionKit.jsx';
+
+// Marine project sections: System = hull (resistance, interaction), Power = propulsion and engine, Dynamics = wake field
+// and cavitation. The propeller is the marine rotor of the version (Rotor section).
+
+const ORANGE = '#FF8533';
+const CYAN = '#4CC9F0';
+const VIOLET = '#B49CFB';
+
+function axis(values) {
+  const lo = Math.min(...values), hi = Math.max(...values);
+  return { domain: [lo, hi], ticks: [lo, (lo + hi) / 2, hi] };
+}
+
+function ResistanceTable({ rows, onChange }) {
+  const set = (i, key, value) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  return <div className="flex flex-col gap-1.5">
+    <div className="grid grid-cols-[1fr_1fr_32px] gap-2 text-xs text-nv-muted"><span>Speed m/s</span><span>Resistance kN</span><span /></div>
+    {rows.map((r, i) => <div key={i} className="grid grid-cols-[1fr_1fr_32px] items-center gap-2">
+      <NumberInputBare label={`Speed ${i + 1}`} value={r.speed_m_s} onChange={(v) => set(i, 'speed_m_s', v)} />
+      <NumberInputBare label={`Resistance ${i + 1}`} value={r.resistance_n} scale={1e3} onChange={(v) => set(i, 'resistance_n', v)} />
+      <button type="button" aria-label={`Remove point ${i + 1}`} disabled={rows.length <= 2} onClick={() => onChange(rows.filter((_, j) => j !== i))}
+        className="grid h-8 w-8 place-items-center rounded-md text-nv-muted hover:bg-nv-hover disabled:opacity-30"><Minus size={14} aria-hidden="true" /></button>
+    </div>)}
+    <button type="button" onClick={() => { const last = rows[rows.length - 1]; onChange([...rows, { speed_m_s: last.speed_m_s + 1, resistance_n: last.resistance_n * 1.3 }]); }}
+      className="inline-flex h-8 items-center gap-1.5 self-start rounded-md px-2 text-[12.5px] text-nv-accent hover:bg-nv-hover"><Plus size={14} aria-hidden="true" /> Add a point</button>
+  </div>;
+}
+
+function NumberInputBare({ label, value, scale = 1, onChange }) {
+  const shown = value == null ? '' : String(Number((value / scale).toPrecision(6)));
+  const [text, setText] = useState(shown);
+  useEffect(() => { setText(shown); }, [shown]);
+  return <input aria-label={label} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)}
+    onBlur={() => { const n = Number(text); onChange(Number.isFinite(n) && text.trim() !== '' ? n * scale : value); }}
+    className="h-8 w-full min-w-0 rounded-md border border-nv-edge bg-nv-chrome px-2 font-mono text-[12.5px] text-nv-ink focus:border-nv-accent focus:outline-none" />;
+}
+
+export default function MarineWorkspace({ context, view = 'system', onOpenWorkflow }) {
+  const simulation = context?.simulation;
+  const spec = simulation?.configuration?.spec;
+  const [record, setRecord] = useState(null);
+  const [config, setConfig] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [propulsion, setPropulsion] = useState(null);
+  const [wake, setWake] = useState(null);
+
+  const load = useCallback(async () => {
+    if (!simulation?.id || spec?.kind !== 'marine') return;
+    setError('');
+    try {
+      const stored = await request(`/v2/simulations/${simulation.id}/marine`);
+      setRecord(stored); setConfig(stored.config);
+    } catch (e) { setError(e.message); }
+  }, [simulation?.id, spec?.kind]);
+  useEffect(() => { setPropulsion(null); setWake(null); load(); }, [load]);
+  const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
+
+  if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The marine data belongs to a project version: run the propeller
+    in the Rotor section to create the first version, or open one from the Library.</Notice></div>;
+  if (spec?.kind !== 'marine') return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">This version is not a marine propeller of the rotor
+    engine: open a marine version to define its hull, propulsion and wake.</Notice></div>;
+  if (!config) return <div className="grid flex-1 place-items-center p-8 text-[13px] text-nv-muted">{error || 'Loading the marine sections…'}</div>;
+
+  const set = (group, key, value) => setConfig((c) => ({ ...c, [group]: { ...c[group], [key]: value } }));
+  const h = config.hull, p = config.propulsion, w = config.wake;
+  const save = async () => {
+    const saved = await request(`/v2/simulations/${simulation.id}/marine`, { config, expected_revision: record.revision ?? null }, 'PUT');
+    setRecord(saved); return saved;
+  };
+  const act = async (kind) => {
+    setBusy(true); setError('');
+    try {
+      if (dirty || record.revision == null) await save();
+      if (kind === 'wake') setWake(await request(`/v2/simulations/${simulation.id}/marine/wake`, { config }));
+      else setPropulsion(await request(`/v2/simulations/${simulation.id}/marine/propulsion`, { config }));
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  const optimise = async () => {
+    setBusy(true); setError('');
+    try { onOpenWorkflow?.(await request(`/v2/simulations/${simulation.id}/marine/workflow`, { config })); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+
+  const resistance = h.resistance || [];
+  const sheet = view === 'system' ? <>
+    <Group title="Resistance" summary={`${resistance.length} points · ${h.resistance_model === 'table' ? 'table' : h.resistance_model}`} defaultOpen>
+      <Segmented label="Resistance model" value={h.resistance_model || 'table'} onChange={(x) => set('hull', 'resistance_model', x)}
+        options={[['table', 'Table R(V)'], ['holtrop', 'Holtrop–Mennen', true, 'Planned: waiting for a verifiable public source'], ['cfd', 'Hull CFD', true, 'External, through integrations']]} />
+      <ResistanceTable rows={resistance} onChange={(rows) => set('hull', 'resistance', rows)} />
+      <p className="m-0 text-xs text-nv-muted">From model tests, a regression or CFD. Holtrop–Mennen is planned; hull CFD runs through the integrations.</p>
+    </Group>
+    <Group title="Hull–propeller interaction" summary={`w ${formatValue(h.wake_fraction, 2)} · t ${formatValue(h.thrust_deduction, 2)}`} defaultOpen>
+      <NumberInput label="Wake fraction w" unit="" value={h.wake_fraction} onChange={(x) => set('hull', 'wake_fraction', x)} />
+      <NumberInput label="Thrust deduction t" unit="" value={h.thrust_deduction} onChange={(x) => set('hull', 'thrust_deduction', x)} />
+      <NumberInput label="Relative rotative η_R" unit="" value={h.relative_rotative_efficiency} onChange={(x) => set('hull', 'relative_rotative_efficiency', x)} />
+      <NumberInput label="Shaft immersion" unit="m" value={h.shaft_depth_m} onChange={(x) => set('hull', 'shaft_depth_m', x)} />
+      <NumberInput label="Keller constant K" unit="" value={h.keller_k} onChange={(x) => set('hull', 'keller_k', x)} />
+    </Group>
+  </> : view === 'power' ? <>
+    <Group title="Propeller model" summary={p.propeller_model === 'bseries' ? 'Wageningen B-series' : 'BEMT'} defaultOpen>
+      <Segmented label="Propeller model" value={p.propeller_model || 'bemt'} onChange={(x) => set('propulsion', 'propeller_model', x)}
+        options={[['bseries', 'B-series'], ['bemt', 'BEMT'], ['lifting_line', 'Lifting line', true, 'Planned'], ['cfd', 'CFD', true, 'External, through integrations']]} />
+      <p className="m-0 text-xs text-nv-muted">Ordered from the fastest to the most faithful. The open-water comparison on the right uses both.</p>
+    </Group>
+    <Group title="Engine" summary={`${formatValue((p.engine?.max_power_w || 0) / 1e6, 3)} MW · ${formatValue(p.engine?.max_rpm, 3)} rpm`} defaultOpen>
+      <NumberInput label="Maximum power" unit="kW" scale={1e3} value={p.engine?.max_power_w} onChange={(x) => set('propulsion', 'engine', { ...p.engine, max_power_w: x })} />
+      <NumberInput label="Maximum speed" unit="rpm" value={p.engine?.max_rpm} onChange={(x) => set('propulsion', 'engine', { ...p.engine, max_rpm: x })} />
+      <NumberInput label="Shaft efficiency" unit="%" scale={0.01} value={p.engine?.shaft_efficiency} onChange={(x) => set('propulsion', 'engine', { ...p.engine, shaft_efficiency: x })} />
+    </Group>
+    <Group title="Speeds" summary={`design ${formatValue(p.design_speed_m_s, 3)} m/s`}>
+      <NumberInput label="Design speed" unit="m/s" value={p.design_speed_m_s} onChange={(x) => set('propulsion', 'design_speed_m_s', x)} />
+      <p className="m-0 text-xs text-nv-muted">The curve is computed at the speeds of the resistance table (System).</p>
+    </Group>
+  </> : <>
+    <Group title="Wake field" summary={w.model === 'parametric' ? 'parametric shape' : 'table'} defaultOpen>
+      <Segmented label="Wake model" value={w.model || 'parametric'} onChange={(x) => set('wake', 'model', x)}
+        options={[['parametric', 'Parametric shape'], ['table', 'Measured table', !w.field, 'Paste a measured field V(r, θ)/V_s in the Workflow block']]} />
+      {w.model !== 'table' && <>
+        <NumberInput label="Peak deficit" unit="" value={w.parametric?.peak_deficit} onChange={(x) => set('wake', 'parametric', { ...w.parametric, peak_deficit: x })} />
+        <NumberInput label="Peak width" unit="°" value={w.parametric?.peak_width_deg} onChange={(x) => set('wake', 'parametric', { ...w.parametric, peak_width_deg: x })} />
+        <NumberInput label="Radial decay" unit="" value={w.parametric?.radial_decay} onChange={(x) => set('wake', 'parametric', { ...w.parametric, radial_decay: x })} />
+        <p className="m-0 text-xs text-nv-muted">A shape for studies, not a measured wake. It is scaled to the mean advance speed.</p>
+      </>}
+    </Group>
+    <Group title="Model around the revolution" summary="quasi-steady BEMT">
+      <Segmented label="Unsteady model" value="bemt" onChange={() => {}}
+        options={[['bemt', 'Quasi-steady'], ['sears', 'Sears lag', true, 'Planned'], ['surface', 'Lifting surface', true, 'Planned']]} />
+    </Group>
+  </>;
+
+  const rows = propulsion?.rows || [];
+  const v = propulsion?.values;
+  const sp = (key, scale = 1) => rows.map((r) => ({ x: r.ship_speed_m_s, y: r[key] * scale }));
+  const speedAxis = rows.length ? axis(rows.map((r) => r.ship_speed_m_s)) : null;
+  const resistanceAxis = resistance.length > 1 ? axis(resistance.map((r) => r.speed_m_s)) : null;
+  let centre;
+  if (view === 'system') {
+    centre = resistanceAxis ? <LineChart title="Resistance and effective power" unit="kN / MW" xLabel="speed m/s" xDomain={resistanceAxis.domain} xTicks={resistanceAxis.ticks} legend
+      series={[{ id: 'r', label: 'R kN', color: ORANGE, points: resistance.map((r) => ({ x: r.speed_m_s, y: r.resistance_n / 1e3 })) },
+        { id: 'pe', label: 'P_E MW', color: CYAN, dashed: true, points: resistance.map((r) => ({ x: r.speed_m_s, y: r.resistance_n * r.speed_m_s / 1e6 })) }]} /> : null;
+  } else if (view === 'power') {
+    centre = v ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Top speed" value={v.top_speed_m_s == null ? '—' : formatValue(v.top_speed_m_s, 3)} unit="m/s" sub={`engine ${formatValue(v.max_power_w / 1e6, 3)} MW`} />
+        <Metric label="Brake power at design" value={v.design_brake_power_w == null ? '—' : formatValue(v.design_brake_power_w / 1e6, 3)} unit="MW"
+          sub={v.design_engine_margin_pct == null ? '' : `margin ${formatValue(v.design_engine_margin_pct, 3)} %`} />
+        <Metric label="Propulsive efficiency" value={formatValue(v.design_propulsive_efficiency, 3)} sub={`η₀ ${formatValue(v.design_open_water_efficiency, 3)} · η_H ${formatValue(v.hull_efficiency, 3)}`} />
+        <Metric label="Rotor speed at design" value={formatValue(v.design_rpm, 3)} unit="rpm" sub={`J ${formatValue(v.design_J, 3)}`} />
+      </dl>
+      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+        <LineChart title="Brake power" unit="MW" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
+          series={[{ id: 'pb', color: ORANGE, points: sp('brake_power_w', 1e-6) }]} />
+        <LineChart title="Rotor speed" unit="rpm" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
+          series={[{ id: 'n', color: CYAN, points: sp('rpm') }]} />
+        <LineChart title="Efficiencies" unit="" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks} legend
+          series={[{ id: 'e0', label: 'η₀', color: VIOLET, points: sp('open_water_efficiency') }, { id: 'ed', label: 'η_D', color: ORANGE, points: sp('propulsive_efficiency') }]} />
+        <LineChart title="Keller margin" unit="A_E/A_0" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
+          series={[{ id: 'k', color: CYAN, points: sp('keller_margin') }]} />
+      </div>
+      {propulsion.open_water && <LineChart title="Open water: B-series (solid) and BEMT (dashed)" unit="" xLabel="J"
+        xDomain={[0, propulsion.open_water.values.zero_thrust_J]} xTicks={[0, propulsion.open_water.values.zero_thrust_J / 2, propulsion.open_water.values.zero_thrust_J]} legend
+        series={[['KT', ORANGE], ['10KQ', CYAN], ['open_water_efficiency', VIOLET]].flatMap(([key, color]) => [
+          { id: key, label: key === 'open_water_efficiency' ? 'η₀' : key, color, points: propulsion.open_water.rows.map((r) => ({ x: r.J, y: r[key] })) },
+          { id: `${key}-bemt`, label: `${key === 'open_water_efficiency' ? 'η₀' : key} BEMT`, color, dashed: true,
+            points: propulsion.open_water.rows.filter((r) => r[`${key}_bemt`] != null).map((r) => ({ x: r.J, y: r[`${key}_bemt`] })) }])} />}
+    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the propulsion for the speed–power curve, the engine margins and the model comparison.</p>;
+  } else {
+    const rot = wake?.rotation || [];
+    centre = wake ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Blade thrust over a revolution" value={`±${formatValue(wake.values.blade_thrust_variation * 50, 3)}`} unit="%" />
+        <Metric label="Blade-rate thrust" value={formatValue(wake.values.blade_rate_thrust_amplitude_pct, 3)} unit="%" sub={`at ${formatValue(wake.values.blade_rate_hz, 3)} Hz`} />
+        <Metric label="Lowest local σ" value={formatValue(wake.values.minimum_local_cavitation_number, 3)}
+          sub={`r/R ${formatValue(wake.values.minimum_sigma_r_over_R, 2)} · ${formatValue(wake.values.minimum_sigma_angle_deg, 3)}°`} />
+        <Metric label="Hull pressure pulses" value="—" sub="Holden: planned" />
+      </dl>
+      <LineChart title="Thrust around the revolution" unit="kN" xLabel="angle °" xDomain={[0, 360]} xTicks={[0, 180, 360]} legend
+        series={[{ id: 'b', label: 'one blade', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n / 1e3 })) },
+          { id: 'r', label: 'shaft ÷ blades', color: CYAN, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.rotor_thrust_n / 1e3 / (spec.geometry?.blades || 1) })) }]} />
+    </> : <p className="m-0 text-[13px] text-nv-muted">Analyse the propeller in the wake for the blade-rate loads and the cavitation around the revolution.</p>;
+  }
+
+  const side = view === 'power' && rows.length ? <>
+    <table className="w-full border-collapse text-[12.5px]"><caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Speed–power</caption>
+      <thead><tr className="text-nv-muted"><th scope="col" className="text-left font-normal">V m/s</th><th scope="col" className="text-right font-normal">P_B MW</th>
+        <th scope="col" className="text-right font-normal">rpm</th><th scope="col" className="text-right font-normal">Keller</th></tr></thead>
+      <tbody>{rows.map((r) => <tr key={r.ship_speed_m_s} className="border-t border-nv-line"><td className="py-1">{formatValue(r.ship_speed_m_s, 3)}</td>
+        <td className="py-1 text-right font-mono">{formatValue(r.brake_power_w / 1e6, 3)}</td><td className="py-1 text-right font-mono">{formatValue(r.rpm, 3)}</td>
+        <td className={`py-1 text-right font-mono ${r.keller_margin < 0 ? 'text-nv-warn' : ''}`}>{formatValue(r.keller_margin, 2)}</td></tr>)}</tbody></table>
+    <Notes notes={propulsion.notes} />
+  </> : view === 'dynamics' && wake ? <>
+    <table className="w-full border-collapse text-[12.5px]"><caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Shaft harmonics</caption>
+      <thead><tr className="text-nv-muted"><th scope="col" className="text-left font-normal">× shaft rate</th><th scope="col" className="text-right font-normal">thrust %</th>
+        <th scope="col" className="text-right font-normal">torque %</th></tr></thead>
+      <tbody>{wake.harmonics.map((r) => <tr key={r.harmonic_of_shaft_rate} className="border-t border-nv-line"><td className="py-1">{r.harmonic_of_shaft_rate}</td>
+        <td className="py-1 text-right font-mono">{formatValue(r.thrust_amplitude_pct, 3)}</td><td className="py-1 text-right font-mono">{formatValue(r.torque_amplitude_pct, 3)}</td></tr>)}</tbody></table>
+    <Notes notes={wake.notes} />
+  </> : <p className="m-0 text-xs text-nv-muted">Propeller of this version: B{spec.geometry?.blades}-{Math.round((spec.geometry?.area_ratio || 0) * 100)},
+    Ø {formatValue(spec.geometry?.diameter_m, 3)} m, P/D {formatValue(spec.geometry?.pitch_ratio, 3)} (Rotor section).</p>;
+
+  const titles = { system: 'System · hull', power: 'Power · propulsion and engine', dynamics: 'Dynamics · wake and cavitation' };
+  return <SectionLayout
+    header={<SectionHeader title={titles[view]} context={context} kind="marine" busy={busy} dirty={dirty}
+      onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
+      runLabel={view === 'dynamics' ? 'Analyse in the wake' : 'Compute propulsion'} onRun={() => act(view === 'dynamics' ? 'wake' : 'propulsion')} />}
+    sheet={sheet}
+    centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
+    side={side} />;
+}

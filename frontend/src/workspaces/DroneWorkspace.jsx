@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Play, Save } from 'lucide-react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
-import { Button, Disclosure, Metric, Notice, Segmented, SelectField, StatusDot } from '../ui/controls.jsx';
+import { Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
+import { Group, Notes, NumberInput, SectionHeader, SectionLayout } from './sectionKit.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -15,27 +15,9 @@ const LAYOUT = { single: [[0], [1], false], coaxial: [[0], [1], true], quad_x: [
   hexa_plus: [[0, 60, 120, 180, 240, 300], [1, -1, 1, -1, 1, -1], false], octo_x: [[22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5], [1, -1, 1, -1, 1, -1, 1, -1], false],
   octo_plus: [[0, 45, 90, 135, 180, 225, 270, 315], [1, -1, 1, -1, 1, -1, 1, -1], false], y6: [[60, 180, 300], [1, 1, 1], true],
   x8: [[45, 135, 225, 315], [1, -1, 1, -1], true] };
-const field = 'h-8 w-full min-w-0 rounded-md border border-nv-edge bg-nv-chrome px-2 font-mono text-[12.5px] text-nv-ink focus:border-nv-accent focus:outline-none';
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
 const VIOLET = '#B49CFB';
-
-// Number in display units (SI = display × scale); empty stays null.
-function NumberInput({ label, unit, value, scale = 1, onChange, placeholder = 'not given' }) {
-  const shown = value == null ? '' : String(Number((value / scale).toPrecision(6)));
-  const [text, setText] = useState(shown);
-  useEffect(() => { setText(shown); }, [shown]);
-  return <label className="grid grid-cols-[132px_minmax(0,1fr)_48px] items-center gap-2 text-[12.5px] text-nv-muted">{label}
-    <input aria-label={label} inputMode="decimal" className={`${field} ${value == null ? 'border-nv-warn/40' : ''}`} value={text} placeholder={placeholder}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => { const t = text.trim(); const n = Number(t); onChange(t === '' ? null : Number.isFinite(n) ? n * scale : value); }} />
-    <span className="text-xs">{unit}</span></label>;
-}
-
-function Group({ title, summary, tone = 'ok', defaultOpen, children }) {
-  return <Disclosure title={<span className="inline-flex items-center gap-2"><StatusDot tone={tone} />{title}</span>} summary={summary} defaultOpen={defaultOpen}>
-    <div className="flex flex-col gap-2">{children}</div></Disclosure>;
-}
 
 function TopView({ configuration }) {
   const [angles, spins, coaxial] = LAYOUT[configuration] || LAYOUT.quad_x;
@@ -109,7 +91,8 @@ function Comparison({ flight }) {
   </table>;
 }
 
-export default function DroneWorkspace({ context, view = 'vehicle', canonical, airfoil, initialVehicle, onOpenPropeller }) {
+export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow }) {
+  const view = { system: 'vehicle', power: 'propulsion', dynamics: 'control' }[section] || section;
   const simulation = context?.simulation;
   const [record, setRecord] = useState(null);
   const [config, setConfig] = useState(null);
@@ -155,6 +138,10 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
 
+  const optimise = async () => {
+    setBusy(true); setError('');
+    try { onOpenWorkflow?.(await request(`/v2/simulations/${simulation.id}/drone/workflow`, body)); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
   const v = config.vehicle, m = config.motor, b = config.battery, c = config.control, sc = config.scenario, p = config.propeller;
   const summary = performance?.summary;
   const masses = performance?.vehicle?.mass_breakdown_kg;
@@ -282,23 +269,14 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
     </> : <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance and forward flight.</p>);
 
   const notes = (view === 'control' ? flight?.notes : performance?.notes) || [];
-  return <div className="relative flex min-h-0 flex-1 flex-col">
-    <header className="flex flex-wrap items-center gap-3 border-b border-nv-line px-4 py-2.5">
-      <span className="text-[13px] font-medium text-nv-ink-strong">{{ vehicle: 'Vehicle', propulsion: 'Propulsion', control: 'Control' }[view]}</span>
-      <span className="text-[12.5px] text-nv-muted">{context.simulationName} · v {context.version} · drone</span>
-      <span className="flex-1" />
-      <Button disabled={busy || !dirty} onClick={() => save().catch((e) => setError(e.message))}><Save size={14} aria-hidden="true" /> Save</Button>
-      <Button variant="primary" disabled={busy} onClick={() => act(runKind)}><Play size={14} aria-hidden="true" /> {busy ? 'Running…' : runKind === 'flight' ? 'Simulate' : 'Compute performance'}</Button>
-    </header>
-    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <aside className="w-full shrink-0 overflow-y-auto border-b border-nv-line px-4 lg:w-[380px] lg:border-b-0 lg:border-r">
-        {view === 'vehicle' ? vehicleSheet : view === 'propulsion' ? propulsionSheet : controlSheet}
-      </aside>
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-5">
-        {error && <Notice tone="err">{error}</Notice>}
-        {centre}
-      </main>
-      <aside className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t border-nv-line p-4 lg:w-[360px] lg:border-l lg:border-t-0">
+  const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control' };
+  return <SectionLayout
+    header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
+      onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
+      runLabel={runKind === 'flight' ? 'Simulate' : 'Compute performance'} onRun={() => act(runKind)} />}
+    sheet={view === 'vehicle' ? vehicleSheet : view === 'propulsion' ? propulsionSheet : controlSheet}
+    centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
+    side={<>
         <div className="grid place-items-center rounded-lg border border-nv-line bg-nv-chrome p-3"><TopView configuration={v.configuration} /></div>
         <p className="m-0 text-xs text-nv-muted">Nose up; orange rotors turn counter-clockwise seen from above, cyan clockwise; dashed: the lower rotor of a coaxial pair.</p>
         {masses && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
@@ -311,8 +289,6 @@ export default function DroneWorkspace({ context, view = 'vehicle', canonical, a
           <span className="flex justify-between text-nv-muted">pitch<span className="font-mono text-nv-ink">{formatValue(summary.max_pitch_moment_nm, 3)} N·m</span></span>
           <span className="flex justify-between text-nv-muted">yaw<span className="font-mono text-nv-ink">{formatValue(summary.max_yaw_moment_nm, 3)} N·m</span></span>
         </div>}
-        {notes.length > 0 && <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-nv-muted">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
-      </aside>
-    </div>
-  </div>;
+        <Notes notes={notes} />
+      </>} />;
 }

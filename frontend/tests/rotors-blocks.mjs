@@ -79,7 +79,7 @@ try {
   await page.locator('.react-flow__node', { hasText: 'sweep' }).first().waitFor();
   await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
   await page.getByText(/^succeeded/).first().waitFor({ timeout: 90000 });
-  await rail.getByRole('button', { name: 'Design', exact: true }).click();
+  await rail.getByRole('button', { name: 'Rotor', exact: true }).click();
 
   // Marine propeller: only tip and hub loss apply; open-water diagram and cavitation.
   await stages.getByRole('button', { name: 'Sizing', exact: true }).click();
