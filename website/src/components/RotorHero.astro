@@ -1,0 +1,266 @@
+---
+/**
+ * Hero with a live three-bladed rotor and its helical tip-vortex wake.
+ * Each blade tip trails a filament: a point shed at wake age a sits at
+ *   x = V·a,  r = R·(1 + e·(1 − exp(−a/τ))),  ψ = Ω(t − a) + 2πk/3
+ * (convected downstream, expanding as behind a wind turbine), with a small
+ * perturbation that grows with age as the helices become unstable.
+ * The pointer turns the camera.
+ */
+interface Props {
+  version: string;
+}
+const { version } = Astro.props;
+const repo = 'https://github.com/mttbrbr/nova-propellers';
+---
+
+<section class="hero">
+  <canvas id="rotor" aria-hidden="true"></canvas>
+  <div class="hero-content wrap">
+    <p class="eyebrow">Open source · Local first · {version}</p>
+    <h1 class="title">
+      Design rotors,<br /><span class="accent">see the physics.</span>
+    </h1>
+    <p class="lead">
+      Nova is a workbench for propellers, marine propellers and wind turbines. Size the rotor, shape
+      the blade, run low-order aerodynamics and structural dynamics, and keep every unit, warning and
+      convergence history in view.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Get Nova</a>
+      <a class="btn" href={repo}>View source ↗</a>
+    </div>
+  </div>
+  <p class="caption">tip-vortex helices · three-bladed rotor · move the pointer</p>
+</section>
+
+<script>
+  const canvas = document.getElementById('rotor') as HTMLCanvasElement | null;
+  if (canvas) {
+    const ctx = canvas.getContext('2d')!;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const B = 3; // blades
+    const OMEGA = 1.1; // rad/s
+    const V = 0.32; // wake convection, rotor radii per second
+    const AGE = 9; // seconds of wake drawn
+    const N = 260; // points per filament
+    let w = 0, h = 0, dpr = 1, s = 1, cx = 0, cy = 0;
+    let yaw = -0.62, pitch = 0.2, tYaw = yaw, tPitch = pitch;
+
+    function resize() {
+      dpr = Math.min(devicePixelRatio || 1, 2);
+      w = canvas!.clientWidth;
+      h = canvas!.clientHeight;
+      canvas!.width = w * dpr;
+      canvas!.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const wide = w > 860;
+      s = Math.min(w, h) * (wide ? 0.27 : 0.22);
+      cx = wide ? w * 0.6 : w * 0.38;
+      cy = wide ? h * 0.5 : h * 0.3;
+    }
+
+    /** 3-D (x downstream, y up, z towards viewer) to screen, plus depth. */
+    function proj(x: number, y: number, z: number): [number, number, number] {
+      const cyw = Math.cos(yaw), syw = Math.sin(yaw);
+      const x1 = x * cyw + z * syw;
+      const z1 = -x * syw + z * cyw;
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const y2 = y * cp - z1 * sp;
+      const z2 = y * sp + z1 * cp;
+      return [cx + x1 * s, cy - y2 * s, z2];
+    }
+
+    function frame(t: number) {
+      yaw += (tYaw - yaw) * 0.04;
+      pitch += (tPitch - pitch) * 0.04;
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineCap = 'round';
+
+      // rotor disk outline
+      ctx.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const a = (i / 80) * Math.PI * 2;
+        const [px, py] = proj(0, Math.cos(a), Math.sin(a));
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // tip-vortex filaments
+      for (let k = 0; k < B; k++) {
+        let prev = proj(0, 0, 0);
+        for (let i = 0; i <= N; i++) {
+          const a = (i / N) * AGE;
+          const psi = OMEGA * (t - a) + (2 * Math.PI * k) / B;
+          const grow = a * a * 0.0016;
+          const r = 1 + 0.28 * (1 - Math.exp(-a / 1.6)) + grow * Math.sin(a * 2.3 + k * 1.7 + t * 0.4);
+          const x = V * a * (1 + 0.6 * a / AGE);
+          const p = proj(x, r * Math.cos(psi), r * Math.sin(psi));
+          if (i) {
+            const fade = Math.pow(1 - a / AGE, 1.4);
+            const depth = 0.55 + 0.45 * Math.tanh(p[2] * 0.9);
+            ctx.strokeStyle = `rgba(255,133,51,${(0.85 * fade * depth).toFixed(3)})`;
+            ctx.lineWidth = (0.8 + 1.6 * depth) * (0.4 + 0.6 * fade);
+            ctx.beginPath();
+            ctx.moveTo(prev[0], prev[1]);
+            ctx.lineTo(p[0], p[1]);
+            ctx.stroke();
+          }
+          prev = p;
+        }
+      }
+
+      // root vortex along the axis
+      const [ax, ay] = proj(0, 0, 0);
+      const [bx, by] = proj(V * AGE * 1.6, 0, 0);
+      const g = ctx.createLinearGradient(ax, ay, bx, by);
+      g.addColorStop(0, 'rgba(255,192,120,0.35)');
+      g.addColorStop(1, 'rgba(255,192,120,0)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      // blades: tapered, twisted planforms
+      for (let k = 0; k < B; k++) {
+        const psi = OMEGA * t + (2 * Math.PI * k) / B;
+        const c = Math.cos(psi), sn = Math.sin(psi);
+        const lead: number[][] = [], trail: number[][] = [];
+        for (let j = 0; j <= 14; j++) {
+          const r = 0.1 + (0.9 * j) / 14;
+          const chord = 0.13 * (1 - 0.62 * r) + 0.02;
+          const twist = Math.atan(0.9 / (Math.PI * r * 2.2)); // angle out of the rotor plane
+          const dx = Math.sin(twist) * chord, dt = Math.cos(twist) * chord;
+          const y = r * c, z = r * sn;
+          // tangential direction is (−sinψ, cosψ) in the y–z plane
+          lead.push(proj(-dx * 0.3, y - sn * dt * 0.3, z + c * dt * 0.3));
+          trail.push(proj(dx * 0.7, y + sn * dt * 0.7, z - c * dt * 0.7));
+        }
+        ctx.beginPath();
+        lead.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        for (let i = trail.length - 1; i >= 0; i--) ctx.lineTo(trail[i][0], trail[i][1]);
+        ctx.closePath();
+        const d = lead[lead.length - 1][2];
+        ctx.fillStyle = `rgba(230,232,234,${(0.7 + 0.2 * Math.tanh(d)).toFixed(3)})`;
+        ctx.fill();
+      }
+
+      // hub
+      const [hx, hy] = proj(0, 0, 0);
+      ctx.fillStyle = '#e7e8ea';
+      ctx.beginPath();
+      ctx.arc(hx, hy, Math.max(4, s * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff8533';
+      ctx.beginPath();
+      ctx.arc(hx, hy, Math.max(2, s * 0.03), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    resize();
+    addEventListener('resize', () => {
+      resize();
+      if (reduce) frame(2); // resizing clears the canvas
+    });
+    addEventListener(
+      'pointermove',
+      (e) => {
+        tYaw = -0.62 + ((e.clientX / innerWidth) - 0.5) * 0.7;
+        tPitch = 0.2 + ((e.clientY / innerHeight) - 0.5) * 0.35;
+      },
+      { passive: true },
+    );
+
+    if (reduce) {
+      frame(2);
+    } else {
+      let visible = true;
+      new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(canvas);
+      const t0 = performance.now();
+      const loop = (now: number) => {
+        if (visible && !document.hidden) frame((now - t0) / 1000);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }
+  }
+</script>
+
+<style>
+  .hero {
+    position: relative;
+    min-height: min(92vh, 860px);
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    border-bottom: 1px solid var(--border);
+    background: radial-gradient(ellipse 60% 70% at 62% 50%, rgba(255, 133, 51, 0.07), transparent 70%);
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .hero-content {
+    position: relative;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .hero-content a {
+    pointer-events: auto;
+  }
+  .title {
+    margin-top: 1rem;
+    font-size: clamp(2.4rem, 6.4vw, 4.6rem);
+    line-height: 1.04;
+    letter-spacing: -0.035em;
+    max-width: 14ch;
+    animation: rise 0.9s var(--ease) both;
+  }
+  .accent {
+    color: var(--accent);
+  }
+  .lead {
+    margin-top: 1.5rem;
+    max-width: 34rem;
+    font-family: var(--sans);
+    font-size: 1.08rem;
+    color: #c4c7cb;
+    animation: rise 0.9s 0.12s var(--ease) both;
+  }
+  .cta {
+    margin-top: 2rem;
+    display: flex;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+    animation: rise 0.9s 0.24s var(--ease) both;
+  }
+  .caption {
+    position: absolute;
+    right: 4%;
+    bottom: 1.2rem;
+    font-size: 0.7rem;
+    color: var(--fg-muted);
+    opacity: 0.6;
+  }
+  @media (max-width: 860px) {
+    .hero {
+      align-items: flex-end;
+      padding: 52vh 0 4rem;
+    }
+    .caption {
+      display: none;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+  }
+</style>

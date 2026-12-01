@@ -1,0 +1,158 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const site = 'Nova';
+const {
+  title,
+  description = 'Nova: open-source, local-first workbench for designing and exploring propellers, marine propellers and wind-turbine rotors.',
+} = Astro.props;
+const fullTitle = title ? `${title} | ${site}` : `${site}: open-source rotor design workbench`;
+const repo = 'https://github.com/mttbrbr/nova-propellers';
+const nav = [
+  { href: '/#features', label: 'Features' },
+  { href: '/#methods', label: 'Methods' },
+  { href: '/#install', label: 'Install' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-256.png" type="image/png" sizes="256x256" />
+    <link rel="apple-touch-icon" href="/icon-256.png" />
+    <meta name="theme-color" content="#0b0d10" />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={new URL('/icon-256.png', Astro.site)} />
+  </head>
+  <body>
+    <header class="site-header">
+      <nav class="wrap">
+        <a href="/" class="brand" aria-label="Nova home">
+          <img src="/favicon.svg" alt="" width="26" height="26" />
+          <span>NOVA</span>
+        </a>
+        <div class="links">
+          {nav.map((n) => <a href={n.href}>{n.label}</a>)}
+          <a href={repo} class="gh">GitHub ↗</a>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <slot />
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <span>Nova · Apache-2.0 · built by <a href="https://www.mttbrbr.com">Matteo Barbieri</a></span>
+        <span class="links">
+          <a href={repo}>Source</a>
+          <a href={`${repo}/blob/main/CHANGELOG.md`}>Changelog</a>
+          <a href={`${repo}/blob/main/ROADMAP.md`}>Roadmap</a>
+          <a href={`${repo}/issues`}>Issues</a>
+        </span>
+      </div>
+    </footer>
+
+    <script>
+      const els = document.querySelectorAll<HTMLElement>('.reveal');
+      if (!('IntersectionObserver' in window)) {
+        els.forEach((el) => el.classList.add('in'));
+      } else {
+        const io = new IntersectionObserver(
+          (entries) =>
+            entries.forEach((e) => {
+              if (e.isIntersecting) {
+                e.target.classList.add('in');
+                io.unobserve(e.target);
+              }
+            }),
+          { rootMargin: '0px 0px -8% 0px' },
+        );
+        els.forEach((el) => io.observe(el));
+      }
+    </script>
+
+    <style>
+      .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        backdrop-filter: blur(10px);
+        background: color-mix(in srgb, var(--bg) 72%, transparent);
+        border-bottom: 1px solid var(--border);
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 3.6rem;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        text-decoration: none;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+      }
+      .brand img {
+        border-radius: 6px;
+      }
+      .links {
+        display: flex;
+        gap: 1.4rem;
+      }
+      .links a {
+        text-decoration: none;
+        color: var(--fg-muted);
+        font-size: 0.88rem;
+        transition: color 0.2s;
+      }
+      .links a:hover {
+        color: var(--fg);
+      }
+      .gh {
+        color: var(--accent) !important;
+      }
+      @media (max-width: 620px) {
+        nav .links a:not(.gh) {
+          display: none;
+        }
+      }
+      .site-footer {
+        border-top: 1px solid var(--border);
+        margin-top: 7rem;
+        padding: 2rem 0;
+        font-size: 0.8rem;
+        color: var(--fg-muted);
+      }
+      .site-footer .wrap {
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 1rem;
+      }
+      .site-footer a {
+        color: var(--fg-muted);
+        text-decoration: none;
+      }
+      .site-footer a:hover {
+        color: var(--fg);
+      }
+    </style>
+  </body>
+</html>
