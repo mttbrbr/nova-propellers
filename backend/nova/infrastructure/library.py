@@ -11,7 +11,7 @@ from nova.core.data import canonical_json, content_hash
 from nova.core.geometry_assets import geometry_definition, geometry_hash
 
 KINDS = {'project', 'asset', 'workflow', 'run', 'integration', 'simulation', 'geometry', 'run_link', 'block_workflow',
-         'structure', 'structure_run'}
+         'structure', 'structure_run', 'drone'}
 
 
 def now():

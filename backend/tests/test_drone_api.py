@@ -1,0 +1,72 @@
+"""Drone sections API: configuration per version, performance and flight simulation."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import database
+from main import app
+from nova.physics import rotors
+
+CANONICAL = {'diameter_m': 0.254, 'blades': 2,
+             'stations': [{'radius_m': 0.254 / 2 * x, 'chord_m': 0.127 * (0.20 - 0.1 * (x - 0.15)),
+                           'twist_deg': 40.0 - 28.0 * (x - 0.15) / 0.85} for x in (0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0)]}
+
+
+class DroneApi(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.db = patch.object(database, 'DB_PATH', Path(self.directory.name) / 'library.sqlite')
+        self.db.start()
+        self.client = TestClient(app)
+        self.client.__enter__()
+        project = self.call('post', '/api/v2/projects', {'name': 'Drone'})
+        self.simulation = self.call('post', '/api/v2/simulations', {'project_id': project['id'], 'name': 'quad', 'kind': 'rotor',
+                                                                    'configuration': {'spec': rotors.merged({'kind': 'propeller'})}})
+        self.base = f"/api/v2/simulations/{self.simulation['id']}/drone"
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        self.db.stop()
+        self.directory.cleanup()
+
+    def call(self, method, path, body=None, status=200):
+        response = getattr(self.client, method)(path, json=body) if body is not None else getattr(self.client, method)(path)
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def test_save_and_reload_the_configuration(self):
+        record = self.call('get', self.base)
+        self.assertIsNone(record['revision'])
+        config = record['config']
+        config['vehicle']['configuration'] = 'hexa_x'
+        saved = self.call('put', self.base, {'config': config})
+        again = self.call('get', self.base)
+        self.assertEqual(again['config']['vehicle']['configuration'], 'hexa_x')
+        self.assertEqual(again['revision'], saved['revision'])
+
+    def test_performance_with_the_design_propeller_or_a_parametric_one(self):
+        config = self.call('get', self.base)['config']
+        missing = self.client.post(f'{self.base}/performance', json={'config': config})
+        self.assertEqual(missing.status_code, 422)
+        self.assertIn('Propeller section has no geometry', missing.text)
+        out = self.call('post', f'{self.base}/performance', {'config': config, 'canonical': CANONICAL, 'airfoil': 'Unknown foil'})
+        self.assertGreater(out['summary']['hover_endurance_min'], 1)
+        self.assertTrue(any('no polar' in n for n in out['notes']))
+        config['propeller']['source'] = 'parametric'
+        out = self.call('post', f'{self.base}/performance', {'config': config})
+        self.assertTrue(any('Parametric propeller' in n for n in out['notes']))
+
+    def test_flight_simulation(self):
+        config = self.call('get', self.base)['config']
+        config['propeller']['source'] = 'parametric'
+        config['scenario'].update(duration_s=4.0, heading_step_time_s=3.0, gust_time_s=2.5)
+        out = self.call('post', f'{self.base}/flight', {'config': config})
+        self.assertGreater(out['margins']['roll_rate_phase_margin_deg'], 40)
+        self.assertEqual(len(out['series']['time_s']), len(out['series']['north']))
+        self.assertIn('motor_4', out['series'])
+        self.assertLess(out['metrics']['gust_drift_m'], 0.3)
+        bad = self.client.post(f'{self.base}/flight', json={'config': {**config, 'scenario': {**config['scenario'], 'dt_s': 0.5}}})
+        self.assertEqual(bad.status_code, 422)
