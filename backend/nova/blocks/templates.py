@@ -476,6 +476,54 @@ TEMPLATES['design_load_cases'] = {
 }
 
 
+TEMPLATES['drone_quad_performance'] = {
+    'name': 'Quadcopter: hover, endurance and forward flight',
+    'description': 'A 10-inch two-blade propeller, a brushless motor and a 4S battery on a quad X frame: hover throttle and '
+                   'endurance, thrust-to-weight, power, endurance and range against speed, control authority.',
+    'nodes': [
+        _node('propeller', 'rotor_propeller', {}, 0, 0),
+        _node('motor', 'drone_motor', {}, 0, 160),
+        _node('battery', 'drone_battery', {}, 0, 320),
+        _node('vehicle', 'multirotor', {}, 300, 220),
+        _node('performance', 'drone_performance', {}, 600, 100),
+    ],
+    'edges': [
+        _edge('motor', 'motor', 'vehicle', 'motor'), _edge('battery', 'battery', 'vehicle', 'battery'),
+        _edge('vehicle', 'vehicle', 'performance', 'vehicle'), _edge('propeller', 'spec', 'performance', 'spec'),
+    ],
+}
+
+
+TEMPLATES['drone_flight_control'] = {
+    'name': 'Quadcopter: flight control, position step and gust',
+    'description': 'The quadcopter of the performance template in closed loop: cascade flight controller with gains from loop '
+                   'bandwidths, 6-DOF plant; a 5 m step north, a 5 m/s side gust and a 45° heading change; margins and time series.',
+    'nodes': [
+        _node('propeller', 'rotor_propeller', {}, 0, 0),
+        _node('motor', 'drone_motor', {}, 0, 160),
+        _node('battery', 'drone_battery', {}, 0, 320),
+        _node('vehicle', 'multirotor', {}, 300, 220),
+        _node('north', 'control_source', {'output': 'north_ref', 'kind': 'step', 'value': 0.0, 'amplitude': 5.0, 'time': 1.0}, 300, -160),
+        _node('altitude', 'control_source', {'output': 'altitude_ref', 'kind': 'constant', 'value': 10.0}, 560, -160),
+        _node('gust', 'control_source', {'output': 'wind_east', 'kind': 'step', 'value': 0.0, 'amplitude': 5.0, 'time': 5.0}, 820, -160),
+        _node('heading', 'control_source', {'output': 'yaw_ref', 'kind': 'step', 'value': 0.0, 'amplitude': 45.0, 'time': 8.0}, 1080, -160),
+        _node('controller', 'flight_controller', {}, 1080, 100),
+        _node('plant', 'multirotor_dynamics', {}, 1340, 100),
+        _node('simulation', 'control_simulation', {'duration_s': 12.0, 'dt_s': 0.004, 'record': [
+            'north', 'east', 'altitude', 'roll', 'pitch', 'yaw', 'roll_rate', 'pitch_rate', 'yaw_rate', 'thrust', 'motor_1', 'motor_2',
+            'motor_3', 'motor_4', 'mixer_saturated', 'north_ref', 'altitude_ref', 'yaw_ref', 'wind_east']}, 1600, 100),
+    ],
+    'edges': [
+        _edge('motor', 'motor', 'vehicle', 'motor'), _edge('battery', 'battery', 'vehicle', 'battery'),
+        _edge('north', 'dynamics', 'altitude', 'dynamics'), _edge('altitude', 'dynamics', 'gust', 'dynamics'),
+        _edge('gust', 'dynamics', 'heading', 'dynamics'), _edge('heading', 'dynamics', 'controller', 'dynamics'),
+        _edge('vehicle', 'vehicle', 'controller', 'vehicle'), _edge('propeller', 'spec', 'controller', 'spec'),
+        _edge('controller', 'dynamics', 'plant', 'dynamics'), _edge('vehicle', 'vehicle', 'plant', 'vehicle'),
+        _edge('propeller', 'spec', 'plant', 'spec'), _edge('plant', 'dynamics', 'simulation', 'dynamics'),
+    ],
+}
+
+
 def templates():
     return [{'id': key, 'name': t['name'], 'description': t['description']} for key, t in TEMPLATES.items()]
 

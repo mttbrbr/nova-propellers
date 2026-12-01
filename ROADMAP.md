@@ -253,6 +253,21 @@ Git): IEA Wind 15-MW (Apache-2.0, NREL/TP-5000-75698) and NREL 5-MW (OpenFAST/r-
   (needs turbulent wind files and the controller); validation against measurements (wind turbine field or tunnel data
   with clear licences).
 
+## Phase 9 — Drones
+
+Owner decision (2026-12-01): every drone type, block workflows first; the project type chosen at the start will open
+type-specific sections (propeller design, structure, control…); a Gazebo link later.
+
+- Done: drone blocks — brushless motor, battery, multirotor vehicle (single, coaxial, quad/hexa/octo X and +, Y6, X8),
+  drone performance (hover, full throttle, trimmed forward flight with a Glauert forward-flight blade-element model equal
+  to the axial BEMT in hover, endurance and range, allocation matrix, roll/pitch/yaw authority); template
+  *Quadcopter: hover, endurance and forward flight*. Flight controller (position → velocity → attitude → rate cascade,
+  gains from loop bandwidths, yaw-first mixer desaturation, rate-loop margins) and 6-DOF multirotor plant in the control
+  simulation; template *Quadcopter: flight control, position step and gust*. UI mockup approved: project type at the
+  start, Drone sections Vehicle, Propeller, Propulsion, Structure, Control, Workflow.
+- Next: the project type at the start and the Drone sections in the interface; LQR for the multirotor; fixed-wing VTOL; arm and frame modes; tonal
+  noise; validation against public propeller measurements; Gazebo export.
+
 ### Next
 
 - Qualify the external runs: CalculiX shell modes against the beam, DUST against BEMT/OpenFAST, a real

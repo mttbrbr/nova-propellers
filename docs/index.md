@@ -37,6 +37,7 @@ technical/architecture
 technical/rotor-models
 technical/vawt
 technical/marine-propellers
+technical/drones
 technical/block-workflows
 technical/structural-dynamics
 technical/blade-sections-fem

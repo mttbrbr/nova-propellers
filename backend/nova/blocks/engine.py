@@ -22,7 +22,7 @@ from nova.physics import rotors
 from nova.physics.corrections import corrections_from
 from nova.physics.vawt import METHODS as VAWT_METHODS
 
-from . import control, economics, farm, fem, optimization, performance, structural
+from . import control, drone, economics, farm, fem, optimization, performance, structural
 from .catalog import BLOCKS
 from .constraints import evaluate_check, normalise, penalty, report
 from .expressions import ExpressionError, evaluate
@@ -718,6 +718,8 @@ HANDLERS = {
     'sensor': control.sensor, 'actuator': control.element_block('actuator', control.ACTUATOR_KEYS, 'actuator'),
     'signal_filter': control.element_block('filter', control.FILTER_KEYS, 'signal_filter'), 'lqr_controller': control.lqr_controller,
     'abl_wind': control.abl_wind, 'lidar': control.element_block('lidar', control.LIDAR_KEYS, 'lidar'),
+    'drone_motor': drone.motor, 'drone_battery': drone.battery, 'multirotor': drone.multirotor,
+    'flight_controller': drone.flight_controller, 'multirotor_dynamics': drone.multirotor_dynamics,
 }
 LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run, 'openfast_linearization': _openfast_linearization,
         'performance_map': performance.performance_map, 'cp_flexible': performance.cp_flexible,
@@ -725,7 +727,8 @@ LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run,
         'multi_fidelity': optimization.multi_fidelity, 'calculix_blade_modes': fem.calculix_blade_modes,
         'wind_farm': farm.wind_farm, 'dust_rotor': farm.dust_rotor,
         'rotor_dynamics': control.rotor_dynamics, 'control_simulation': control.control_simulation,
-        'turbine_linear_model': control.turbine_linear_model, 'load_cases': control.load_cases}
+        'turbine_linear_model': control.turbine_linear_model, 'load_cases': control.load_cases,
+        'drone_performance': lambda node, args, cancelled: drone.performance(node, args)}
 SUBGRAPH = {'design_optimizer', 'pareto_optimizer', 'multi_fidelity'}
 
 

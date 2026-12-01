@@ -20,7 +20,8 @@ from nova.physics.layup import default_composite
 from nova.physics.rotors import DEFAULTS
 
 TYPES = ('record', 'rotor_spec', 'rotor_result', 'table', 'report', 'openfast_case', 'hub', 'nacelle', 'tower', 'blade',
-         'attachment', 'modal', 'layup', 'farm_turbine', 'farm_layout', 'wind_climate', 'dynamics', 'linear_model')
+         'attachment', 'modal', 'layup', 'farm_turbine', 'farm_layout', 'wind_climate', 'dynamics', 'linear_model',
+         'motor', 'battery', 'vehicle')
 
 
 def port(name, kind, optional=False, label=None):
@@ -283,6 +284,54 @@ BLOCKS = {
         defaults={'shape': 'tubular', 'height_m': None, 'base_height_m': 0.0, 'base_diameter_m': None, 'top_diameter_m': None,
                   'wall_thickness_m': None, 'youngs_modulus_pa': 2.1e11, 'density_kg_m3': 7850.0, 'damping_pct': 1.0, 'stations': [],
                   'foundation': None}),
+    'drone_motor': dict(
+        family='specific', category='Drone', label='Motor (brushless)',
+        description='Brushless DC motor: Kv, winding resistance, no-load current, current limit and mass. K_t = 60 / (2π K_v).',
+        inputs=[], outputs=[port('motor', 'motor')],
+        defaults={'name': 'motor', 'kv_rpm_per_v': 920.0, 'resistance_ohm': 0.08, 'no_load_current_a': 0.5, 'max_current_a': 40.0,
+                  'mass_kg': 0.06}),
+    'drone_battery': dict(
+        family='specific', category='Drone', label='Battery',
+        description='Battery pack: cells in series, capacity, internal resistance per cell, nominal cell voltage, usable fraction '
+                    'of the capacity and mass.',
+        inputs=[], outputs=[port('battery', 'battery')],
+        defaults={'name': 'battery', 'cells': 4, 'capacity_mah': 5000.0, 'cell_resistance_ohm': 0.004, 'cell_voltage_v': 3.7,
+                  'usable_fraction': 0.8, 'mass_kg': 0.5}),
+    'multirotor': dict(
+        family='specific', category='Drone', label='Multirotor vehicle',
+        description='Rotor layout (single, coaxial, quad, hexa, octo in X or +, Y6, X8), arm length, masses, body drag area, '
+                    'avionics power and ESC efficiency; inertia estimated from the layout when not given.',
+        inputs=[port('motor', 'motor'), port('battery', 'battery')],
+        outputs=[port('vehicle', 'vehicle'), port('table', 'table'), port('values', 'record')],
+        defaults={'configuration': 'quad_x', 'arm_length_m': 0.225, 'frame_mass_kg': 0.45, 'payload_kg': 0.2,
+                  'propeller_mass_kg': 0.012, 'drag_area_m2': 0.02, 'avionics_power_w': 5.0, 'esc_efficiency': 0.95,
+                  'inertia_kg_m2': None}),
+    'drone_performance': dict(
+        family='specific', category='Drone', label='Drone performance',
+        description='Hover and trimmed forward flight with the propeller of the rotor block: rotor speed, throttle, power, '
+                    'battery current, endurance and range against speed; thrust-to-weight, figure of merit, control '
+                    'allocation and the roll, pitch and yaw authority at hover.',
+        inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')],
+        outputs=[port('table', 'table'), port('values', 'record'), port('allocation', 'table')],
+        defaults={'speeds_m_s': [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]}),
+    'flight_controller': dict(
+        family='specific', category='Drone', label='Flight controller',
+        description='Multirotor cascade: position → velocity (PI) → attitude (P) → body rate (PID) → mixer with yaw-first '
+                    'desaturation, altitude PID → collective thrust. Gains from loop bandwidths (Hz) and the vehicle inertia; reports '
+                    'the rate-loop crossover, phase and gain margins. Mode attitude takes roll_ref and pitch_ref instead of a position.',
+        inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec'), port('dynamics', 'dynamics', True)],
+        outputs=[port('dynamics', 'dynamics'), port('values', 'record')],
+        defaults={'mode': 'position', 'goals': {'rate_bandwidth_hz': 3.0, 'attitude_bandwidth_hz': 1.2, 'velocity_bandwidth_hz': 0.4,
+                                                'position_bandwidth_hz': 0.12, 'altitude_bandwidth_hz': 0.5, 'yaw_rate_bandwidth_hz': 1.5},
+                  'max_tilt_deg': 30.0, 'max_rate_deg_s': 220.0, 'max_speed_m_s': 10.0, 'motor_time_constant_s': 0.03,
+                  'control_period_s': 0.004}),
+    'multirotor_dynamics': dict(
+        family='specific', category='Drone', label='Multirotor flight dynamics',
+        description='6-DOF multirotor plant for the control simulation: rigid body, motor speed lag, propeller map, body drag with '
+                    'wind. Reads motor_<i> throttles and wind_north/east/down; writes position, attitude, rates and rotor speeds.',
+        inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec'), port('dynamics', 'dynamics', True)],
+        outputs=[port('dynamics', 'dynamics')],
+        defaults={'initial_altitude_m': 10.0, 'initial_yaw_deg': 0.0, 'motor_time_constant_s': 0.03, 'substeps': 2}),
     'blade_structure': dict(
         family='specific', category='OpenFAST structure', label='Blade structure',
         description='Mass per length and flap/edge bending stiffness along the span (0 = root, 1 = tip), tip mass and damping. Optional columns for the '

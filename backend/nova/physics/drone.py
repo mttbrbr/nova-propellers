@@ -1,0 +1,423 @@
+"""Multirotor drones: rotor in forward flight, propulsion chain, vehicle trim, endurance and control allocation.
+
+Rotor in edgewise flow (forward flight)
+---------------------------------------
+Blade-element momentum with Glauert's forward-flight momentum per annulus (Leishman, *Principles of Helicopter
+Aerodynamics*, 2nd ed., 2006, ch. 2–3): at radius r the induced velocity v(r) through the disk satisfies
+
+    B · mean_ψ dT_BE(r, ψ) = 4π r ρ F v √(V_t² + (V_n + v)²)
+
+with V_n the free-stream component through the disk (positive from the thrust side, as in climb) and V_t the edgewise
+component. The blade element at azimuth ψ (ψ = 90° advancing) sees U_T = Ω r (1 − a') + V_t sin ψ and U_P = V_n + v,
+with the swirl a' from the angular momentum of the annulus, B · mean_ψ dF_t = 4π r² ρ F Ω a' √(V_t² + (V_n + v)²). The
+radial flow component is left out and the induced velocity is uniform around each annulus; in hover and axial flow the
+balance is the axial blade-element momentum method. Outputs: thrust, torque, the in-plane H-force
+(opposing the edgewise flow), and the rolling and pitching moments of the azimuth-varying lift.
+
+Propulsion chain
+----------------
+Brushless DC motor with constant K_v, winding resistance R and no-load current I₀: K_t = 60 / (2π K_v),
+I = Q / K_t + I₀, V = Ω K_t + I R. The ESC is a switch with constant efficiency (throttle = V_motor / V_battery). The
+battery is S cells with a nominal open-circuit voltage and an internal resistance per cell; the loaded voltage
+follows from the power drawn, the flight time from the usable capacity and the battery current.
+
+Vehicle
+-------
+Rotor layouts in body axes (x forward, y right, z down). Spin +1 is counter-clockwise seen from above; its reaction
+yaws the body nose-right (+N). Coaxial pairs: equal thrust, the lower rotor in the slipstream of the upper one with
+the momentum-theory interference factor κ_int = 1.281 on the pair's ideal induced power (Leishman 2006, §6.3).
+Forward-flight trim: the thrust vector tilts forward until it balances weight and drag (body drag area plus the rotor
+H-forces); rotor–rotor and rotor–body interference in forward flight are left out.
+"""
+import math
+
+import numpy as np
+from scipy.optimize import brentq, linprog
+
+from . import rotors
+from .axial import _coefficients
+
+G = 9.80665
+COAXIAL_INTERFERENCE = 1.2808  # induced-power factor of a coaxial pair, lower rotor in the fully developed upper slipstream
+AZIMUTHS = 16
+BISECTIONS = 60
+
+CONFIGURATIONS = {
+    # name: (arm angles from the nose towards the right, deg; spins; coaxial)
+    'single': ([0.0], [1], False),
+    'coaxial': ([0.0], [1], True),
+    'quad_x': ([45.0, 135.0, 225.0, 315.0], [1, -1, 1, -1], False),
+    'quad_plus': ([0.0, 90.0, 180.0, 270.0], [1, -1, 1, -1], False),
+    'hexa_x': ([30.0 + 60.0 * k for k in range(6)], [1, -1] * 3, False),
+    'hexa_plus': ([60.0 * k for k in range(6)], [1, -1] * 3, False),
+    'octo_x': ([22.5 + 45.0 * k for k in range(8)], [1, -1] * 4, False),
+    'octo_plus': ([45.0 * k for k in range(8)], [1, -1] * 4, False),
+    'y6': ([60.0, 180.0, 300.0], [1, 1, 1], True),
+    'x8': ([45.0, 135.0, 225.0, 315.0], [1, -1, 1, -1], True),
+}
+LABELS = {'single': 'Single rotor', 'coaxial': 'Coaxial pair', 'quad_x': 'Quad X', 'quad_plus': 'Quad +', 'hexa_x': 'Hexa X',
+          'hexa_plus': 'Hexa +', 'octo_x': 'Octo X', 'octo_plus': 'Octo +', 'y6': 'Y6 (coaxial)', 'x8': 'X8 (coaxial)'}
+
+
+class DroneError(ValueError):
+    pass
+
+
+# ------------------------------------------------------------------ layout and allocation
+
+def layout(configuration, arm_length_m):
+    """Rotors of a configuration: position (body axes, m), spin (+1 counter-clockwise from above) and level."""
+    if configuration not in CONFIGURATIONS:
+        raise DroneError(f'configuration must be one of {", ".join(CONFIGURATIONS)}')
+    angles, spins, coaxial = CONFIGURATIONS[configuration]
+    radius = 0.0 if configuration in ('single', 'coaxial') else float(arm_length_m)
+    out = []
+    for angle, spin in zip(angles, spins):
+        a = math.radians(angle)
+        position = [radius * math.cos(a), radius * math.sin(a), 0.0]
+        out.append({'position_m': position, 'spin': spin, 'level': 'upper' if coaxial else 'single', 'arm_deg': angle})
+        if coaxial:
+            out.append({'position_m': position, 'spin': -spin, 'level': 'lower', 'arm_deg': angle})
+    return out
+
+
+def allocation(rotor_list, torque_per_thrust_m):
+    """Control-allocation matrix: [T, L, M, N] = A · [T₁ … T_n] (thrust up, body moments roll, pitch, yaw)."""
+    A = np.zeros((4, len(rotor_list)))
+    for i, r in enumerate(rotor_list):
+        x, y, _ = r['position_m']
+        A[:, i] = [1.0, -y, x, r['spin'] * torque_per_thrust_m]
+    return A
+
+
+def authority(A, hover_thrust_n, max_thrust_n):
+    """Largest roll, pitch and yaw moments available while holding the hover thrust (each rotor 0 … T_max)."""
+    n = A.shape[1]
+    weight = hover_thrust_n * n
+    out = {}
+    for row, name in ((1, 'roll'), (2, 'pitch'), (3, 'yaw')):
+        others = [k for k in (1, 2, 3) if k != row]
+        equality = np.vstack([A[0], A[others]])
+        result = linprog(-A[row], A_eq=equality, b_eq=[weight, 0.0, 0.0], bounds=[(0.0, max_thrust_n)] * n, method='highs')
+        out[name] = float(-result.fun) if result.status == 0 else 0.0
+    return out
+
+
+# ------------------------------------------------------------------ rotor in forward flight
+
+class Rotor:
+    """A propeller specification prepared for repeated operating-point evaluations."""
+
+    def __init__(self, spec):
+        spec = rotors.merged(spec)
+        if spec['kind'] != 'propeller':
+            raise DroneError('A drone needs an air propeller')
+        built, self.rotor, self.fluid = rotors.build(spec)
+        self.corrections = rotors.checked_corrections('propeller', built.get('corrections'))
+        rotor = self.rotor
+        inner = (rotor.radius_m > rotor.hub_radius_m + 1e-9) & (rotor.radius_m < rotor.tip_radius_m - 1e-9) & (rotor.chord_m > 0)
+        self.r, self.chord = rotor.radius_m[inner], rotor.chord_m[inner]
+        self.theta = np.radians(rotor.twist_deg[inner] + rotor.pitch_deg)
+        self.R, self.B = float(rotor.tip_radius_m), int(rotor.blades)
+        self.hub = float(rotor.hub_radius_m)
+        self.diameter = 2 * self.R
+        self.area = math.pi * self.R**2
+        self.rho = self.fluid.density_kg_m3
+        self.psi = (np.arange(AZIMUTHS) + 0.5) / AZIMUTHS * 2 * math.pi
+        self.spec = spec
+
+    def _elements(self, omega, V_n, V_t, v, swirl):
+        r = self.r[:, None]
+        psi = (self.psi if V_t else np.array([0.0]))[None, :]  # axial flow: every azimuth is the same
+        U_T = omega * r * (1 - swirl)[:, None] + V_t * np.sin(psi)
+        U_P = np.broadcast_to((V_n + v)[:, None], U_T.shape)
+        phi = np.arctan2(U_P, U_T)
+        alpha = np.degrees(self.theta[:, None] - phi)
+        W = np.hypot(U_T, U_P)
+        chord = np.broadcast_to(self.chord[:, None], W.shape)
+        cl, cd, _, mach = _coefficients(self.rotor, self.fluid, self.corrections, alpha.ravel(), np.broadcast_to(r, W.shape).ravel(),
+                                        chord.ravel(), W.ravel(), 2 * math.pi, 0.0)
+        cl, cd = cl.reshape(W.shape), cd.reshape(W.shape)
+        q = 0.5 * self.rho * W**2 * chord
+        normal = q * (cl * np.cos(phi) - cd * np.sin(phi))       # along the thrust, per metre of one blade
+        drag = q * (cl * np.sin(phi) + cd * np.cos(phi))         # in the plane, opposing the rotation
+        return normal, drag, np.max(np.asarray(mach))
+
+    def _tip_loss(self, omega, V_n, v):
+        r = self.r
+        phi = np.maximum(np.arctan2(V_n + v, omega * r), 1e-4)
+        f_tip = self.B * (self.R - r) / (2 * r * np.sin(phi))
+        F = 2 / math.pi * np.arccos(np.clip(np.exp(-f_tip), 0.0, 1.0))
+        if self.hub > 0:
+            f_hub = self.B * (r - self.hub) / (2 * r * np.sin(phi))
+            F = F * 2 / math.pi * np.arccos(np.clip(np.exp(-f_hub), 0.0, 1.0))
+        return np.maximum(F, 1e-3)
+
+    def operate(self, rpm, V_n=0.0, V_t=0.0):
+        """Loads at a rotor speed in a flow with components V_n (through the disk, from the thrust side) and V_t (edgewise)."""
+        omega = rpm * math.pi / 30
+        if omega <= 0:
+            raise DroneError('Rotor speed must be positive')
+        if V_t > 0.6 * omega * self.R:
+            raise DroneError('Edgewise speed too high for the blade-element model (advance ratio above 0.6)')
+        r = self.r
+        tip_speed = omega * self.R
+        lo = np.full_like(r, -0.5 * max(V_n, 0.0))
+        hi = np.full_like(r, 2.0 * tip_speed)
+        swirl = np.zeros_like(r)
+        for step in range(BISECTIONS):
+            v = 0.5 * (lo + hi)
+            normal, drag, _ = self._elements(omega, V_n, V_t, v, swirl)
+            F = self._tip_loss(omega, V_n, v)
+            through = np.sqrt(V_t**2 + (V_n + v) ** 2)
+            element = self.B * normal.mean(axis=1)
+            momentum = 4 * math.pi * r * self.rho * F * v * through
+            high = element > momentum
+            lo = np.where(high, v, lo)
+            hi = np.where(high, hi, v)
+            # angular momentum of the slipstream: B·dF_t = 4π r² ρ F Ω a' U (U the mass-flow velocity)
+            target = self.B * drag.mean(axis=1) / np.maximum(4 * math.pi * r**2 * self.rho * F * omega * through, 1e-12)
+            swirl = swirl + 0.5 * (np.clip(target, 0.0, 0.5) - swirl)
+        v = 0.5 * (lo + hi)
+        normal, drag, mach = self._elements(omega, V_n, V_t, v, swirl)
+        psi = (self.psi if V_t else np.array([0.0]))[None, :]
+        nodes = np.concatenate([[self.hub], r, [self.R]])
+        pad = lambda f: np.concatenate([[0.0], f, [0.0]])  # noqa: E731
+        integrate = lambda f: float(np.trapezoid(pad(f), nodes))  # noqa: E731
+        thrust = self.B * integrate(normal.mean(axis=1))
+        torque = self.B * integrate((drag * r[:, None]).mean(axis=1))
+        h_force = self.B * integrate((drag * np.sin(psi)).mean(axis=1))
+        roll = self.B * integrate((normal * r[:, None] * np.sin(psi)).mean(axis=1))
+        pitch = -self.B * integrate((normal * r[:, None] * np.cos(psi)).mean(axis=1))
+        power = torque * omega
+        induced = float(np.trapezoid(pad(v * r), nodes) * 2 / (self.R**2 - self.hub**2))
+        return {'rpm': float(rpm), 'thrust_n': thrust, 'torque_nm': torque, 'power_w': power, 'h_force_n': h_force,
+                'roll_moment_nm': roll, 'pitch_moment_nm': pitch, 'induced_velocity_m_s': induced,
+                'advance_ratio': V_t / tip_speed, 'tip_mach': float(mach)}
+
+    def for_thrust(self, thrust_n, V_n=0.0, V_t=0.0, rpm_max=None, guess=None):
+        """Rotor speed that gives a thrust (bracketed root of the thrust–speed curve)."""
+        if thrust_n <= 0:
+            raise DroneError('Thrust per rotor must be positive')
+        tip_limit = 0.85 * self.fluid.speed_of_sound_m_s
+        high = rpm_max or tip_limit / self.R * 30 / math.pi
+        low = max(1.0, 0.02 * high, (V_t / 0.6) / self.R * 30 / math.pi * 1.01)
+        # thrust grows about as rpm²: a few scaled steps, then a bracketed root if they do not settle
+        rpm = min(high, max(low, (guess or 0.5 * high)))
+        for _ in range(8):
+            point = self.operate(rpm, V_n, V_t)
+            if point['thrust_n'] <= 0:
+                break
+            if abs(point['thrust_n'] - thrust_n) < 1e-5 * thrust_n:
+                return point
+            rpm = min(high, max(low, rpm * math.sqrt(thrust_n / point['thrust_n'])))
+        f = lambda rpm: self.operate(rpm, V_n, V_t)['thrust_n'] - thrust_n  # noqa: E731
+        if f(high) < 0:
+            raise DroneError(f'The propeller cannot give {thrust_n:.3g} N below a tip Mach number of 0.85')
+        if f(low) > 0:
+            low = max(1.0, 0.25 * low)
+        rpm = brentq(f, low, high, xtol=1e-3, rtol=1e-6)
+        return self.operate(rpm, V_n, V_t)
+
+
+# ------------------------------------------------------------------ propulsion chain
+
+def motor_record(config):
+    m = {k: config.get(k) for k in ('kv_rpm_per_v', 'resistance_ohm', 'no_load_current_a', 'max_current_a', 'mass_kg')}
+    for key, value in m.items():
+        if value is None or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise DroneError(f'Motor: {key} must be a non-negative number')
+    if m['kv_rpm_per_v'] <= 0 or m['max_current_a'] <= 0:
+        raise DroneError('Motor: Kv and the maximum current must be positive')
+    m['name'] = config.get('name') or 'motor'
+    m['torque_constant_nm_per_a'] = 60 / (2 * math.pi * m['kv_rpm_per_v'])
+    return m
+
+
+def battery_record(config):
+    b = {k: config.get(k) for k in ('cells', 'capacity_mah', 'cell_resistance_ohm', 'cell_voltage_v', 'usable_fraction', 'mass_kg')}
+    for key, value in b.items():
+        if value is None or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise DroneError(f'Battery: {key} must be a non-negative number')
+    if int(b['cells']) != b['cells'] or not 1 <= b['cells'] <= 30:
+        raise DroneError('Battery: cells must be an integer in 1–30')
+    if not 0 < b['usable_fraction'] <= 1:
+        raise DroneError('Battery: usable_fraction must be in (0, 1]')
+    if b['capacity_mah'] <= 0 or b['cell_voltage_v'] <= 0:
+        raise DroneError('Battery: capacity and cell voltage must be positive')
+    b['name'] = config.get('name') or 'battery'
+    b['open_circuit_v'] = b['cells'] * b['cell_voltage_v']
+    b['resistance_ohm'] = b['cells'] * b['cell_resistance_ohm']
+    b['energy_wh'] = b['open_circuit_v'] * b['capacity_mah'] / 1000
+    return b
+
+
+def motor_state(motor, rpm, torque_nm):
+    """Current, voltage and electrical power of the motor at a speed and shaft torque."""
+    kt = motor['torque_constant_nm_per_a']
+    current = torque_nm / kt + motor['no_load_current_a']
+    voltage = rpm / motor['kv_rpm_per_v'] + current * motor['resistance_ohm']
+    power = voltage * current
+    shaft = torque_nm * rpm * math.pi / 30
+    return {'current_a': current, 'voltage_v': voltage, 'electrical_power_w': power,
+            'motor_efficiency': shaft / power if power > 0 else 0.0}
+
+
+def battery_state(battery, power_w):
+    """Loaded voltage and current of the battery delivering a power (open-circuit voltage minus the internal drop)."""
+    E, R = battery['open_circuit_v'], battery['resistance_ohm']
+    if R <= 0:
+        return {'voltage_v': E, 'current_a': power_w / E}
+    disc = E**2 - 4 * R * power_w
+    if disc < 0:
+        raise DroneError(f'The battery cannot deliver {power_w:.4g} W (internal resistance)')
+    current = (E - math.sqrt(disc)) / (2 * R)
+    return {'voltage_v': E - current * R, 'current_a': current}
+
+
+def full_throttle(rotor, motor, voltage_v, V_n=0.0, V_t=0.0):
+    """Rotor speed and thrust with the full battery voltage on the motor."""
+    kt, kv, R, i0 = motor['torque_constant_nm_per_a'], motor['kv_rpm_per_v'], motor['resistance_ohm'], motor['no_load_current_a']
+    def balance(rpm):
+        current = (voltage_v - rpm / kv) / R if R > 0 else motor['max_current_a']
+        return kt * (current - i0) - rotor.operate(rpm, V_n, V_t)['torque_nm']
+    top = voltage_v * kv * 0.999
+    low = max(1.0, 0.05 * top)
+    if balance(low) < 0:
+        raise DroneError('The motor cannot turn the propeller at this voltage')
+    rpm = brentq(balance, low, top, xtol=1e-2)
+    point = rotor.operate(rpm, V_n, V_t)
+    return {**point, **motor_state(motor, rpm, point['torque_nm'])}
+
+
+# ------------------------------------------------------------------ vehicle
+
+def vehicle_record(config, motor, battery):
+    configuration = config.get('configuration', 'quad_x')
+    rotor_list = layout(configuration, config.get('arm_length_m', 0.0))
+    n = len(rotor_list)
+    for key in ('frame_mass_kg', 'payload_kg', 'drag_area_m2', 'avionics_power_w', 'propeller_mass_kg'):
+        value = config.get(key, 0.0)
+        if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise DroneError(f'{key} must be a non-negative number')
+    esc = config.get('esc_efficiency', 0.95)
+    if not 0 < esc <= 1:
+        raise DroneError('esc_efficiency must be in (0, 1]')
+    masses = {'frame': config.get('frame_mass_kg', 0.0), 'payload': config.get('payload_kg', 0.0),
+              'motors': n * motor['mass_kg'], 'propellers': n * config.get('propeller_mass_kg', 0.0), 'battery': battery['mass_kg']}
+    total = sum(masses.values())
+    if total <= 0:
+        raise DroneError('The vehicle has no mass')
+    arm = config.get('arm_length_m', 0.0)
+    inertia = config.get('inertia_kg_m2')
+    estimated = inertia is None
+    if estimated:
+        # motors and propellers as points at the arm tips, the rest as a solid sphere of radius 0.3 × arm
+        point = masses['motors'] / n + masses['propellers'] / n
+        central = total - n * point
+        ixx = sum(point * p['position_m'][1] ** 2 for p in rotor_list) + 0.4 * central * (0.3 * arm) ** 2
+        iyy = sum(point * p['position_m'][0] ** 2 for p in rotor_list) + 0.4 * central * (0.3 * arm) ** 2
+        izz = ixx + iyy
+        inertia = [ixx, iyy, izz]
+    return {'kind': 'multirotor', 'configuration': configuration, 'label': LABELS[configuration], 'rotors': rotor_list,
+            'arm_length_m': arm, 'mass_kg': total, 'mass_breakdown_kg': masses, 'inertia_kg_m2': [float(v) for v in inertia],
+            'inertia_estimated': estimated, 'drag_area_m2': config.get('drag_area_m2', 0.0),
+            'avionics_power_w': config.get('avionics_power_w', 0.0), 'esc_efficiency': esc, 'motor': motor, 'battery': battery}
+
+
+def _flight_point(vehicle, rotor, V, guess=None):
+    """Trimmed forward flight at speed V: tilt, per-rotor operating point, electrical chain."""
+    m, n = vehicle['mass_kg'], len(vehicle['rotors'])
+    weight = m * G
+    rho = rotor.rho
+    body_drag = 0.5 * rho * V**2 * vehicle['drag_area_m2']
+    coaxial = any(r['level'] == 'lower' for r in vehicle['rotors'])
+    h = 0.0
+    for _ in range(4):
+        drag = body_drag + n * h
+        tilt = math.atan2(drag, weight)
+        thrust = math.hypot(weight, drag) / n
+        point = rotor.for_thrust(thrust, V * math.sin(tilt), V * math.cos(tilt), guess=guess)
+        guess = point['rpm']
+        if abs(point['h_force_n'] - h) < 1e-3 * thrust:
+            break
+        h = point['h_force_n']
+    torque = point['torque_nm']
+    extra = 0.0
+    if coaxial:
+        ideal = thrust * math.sqrt(thrust / (2 * rho * rotor.area))
+        extra = (COAXIAL_INTERFERENCE - 1) * 2 * ideal  # the pair's induced-power increase, carried by the lower rotor
+    shaft = []
+    for r in vehicle['rotors']:
+        shaft.append(torque + (extra / (point['rpm'] * math.pi / 30) if r['level'] == 'lower' else 0.0))
+    motor = vehicle['motor']
+    states = [motor_state(motor, point['rpm'], q) for q in shaft]
+    electrical = sum(s['electrical_power_w'] for s in states) / vehicle['esc_efficiency'] + vehicle['avionics_power_w']
+    battery = battery_state(vehicle['battery'], electrical)
+    worst = max(states, key=lambda s: s['voltage_v'])
+    throttle = worst['voltage_v'] / battery['voltage_v']
+    usable_ah = vehicle['battery']['capacity_mah'] / 1000 * vehicle['battery']['usable_fraction']
+    minutes = usable_ah / battery['current_a'] * 60
+    return {'speed_m_s': V, 'tilt_deg': math.degrees(tilt), 'thrust_per_rotor_n': thrust, 'rpm': point['rpm'],
+            'shaft_power_w': sum(q * point['rpm'] * math.pi / 30 for q in shaft), 'electrical_power_w': electrical,
+            'battery_current_a': battery['current_a'], 'battery_voltage_v': battery['voltage_v'], 'throttle': throttle,
+            'motor_current_a': max(s['current_a'] for s in states), 'motor_efficiency': worst['motor_efficiency'],
+            'endurance_min': minutes, 'range_km': V * minutes * 60 / 1000, 'advance_ratio': point['advance_ratio'],
+            'h_force_n': point['h_force_n'], 'tip_mach': point['tip_mach'], 'body_drag_n': body_drag,
+            'feasible': throttle <= 1.0 and max(s['current_a'] for s in states) <= motor['max_current_a']}
+
+
+def performance(vehicle, spec, speeds=None):
+    """Hover, full-throttle margins, forward-flight sweep, endurance and range, control allocation and authority."""
+    rotor = Rotor(spec)
+    speeds = list(speeds) if speeds is not None else [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]
+    if any(v < 0 for v in speeds):
+        raise DroneError('Speeds must be non-negative')
+    rows, notes = [], []
+    for V in sorted(set([0.0] + speeds)):
+        try:
+            rows.append(_flight_point(vehicle, rotor, V, rows[-1]['rpm'] if rows else None))
+        except DroneError as exc:
+            notes.append(f'{V:g} m/s: {exc}')
+            break
+    hover = rows[0]
+    battery = vehicle['battery']
+    top = full_throttle(rotor, vehicle['motor'], hover['battery_voltage_v'])
+    n = len(vehicle['rotors'])
+    weight = vehicle['mass_kg'] * G
+    hover_point = rotor.for_thrust(hover['thrust_per_rotor_n'], guess=hover['rpm'])
+    kappa = hover_point['torque_nm'] / hover_point['thrust_n']
+    A = allocation(vehicle['rotors'], kappa)
+    reach = authority(A, hover['thrust_per_rotor_n'], top['thrust_n'])
+    Ixx, Iyy, Izz = vehicle['inertia_kg_m2']
+    ideal = hover['thrust_per_rotor_n'] * math.sqrt(hover['thrust_per_rotor_n'] / (2 * rotor.rho * rotor.area))
+    feasible = [r for r in rows if r['feasible']]
+    best_endurance = max(feasible, key=lambda r: r['endurance_min']) if feasible else None
+    best_range = max(feasible, key=lambda r: r['range_km']) if feasible else None
+    summary = {
+        'mass_kg': vehicle['mass_kg'], 'rotors': n, 'disk_loading_n_m2': hover['thrust_per_rotor_n'] / rotor.area,
+        'hover_rpm': hover['rpm'], 'hover_throttle': hover['throttle'], 'hover_power_w': hover['electrical_power_w'],
+        'hover_current_a': hover['battery_current_a'], 'hover_endurance_min': hover['endurance_min'],
+        'figure_of_merit': ideal / hover_point['power_w'], 'thrust_to_weight': n * top['thrust_n'] / weight,
+        'max_thrust_per_rotor_n': top['thrust_n'], 'full_throttle_current_a': top['current_a'],
+        'max_roll_moment_nm': reach['roll'], 'max_pitch_moment_nm': reach['pitch'], 'max_yaw_moment_nm': reach['yaw'],
+        'max_roll_acceleration_deg_s2': math.degrees(reach['roll'] / Ixx) if Ixx > 0 else None,
+        'max_pitch_acceleration_deg_s2': math.degrees(reach['pitch'] / Iyy) if Iyy > 0 else None,
+        'max_yaw_acceleration_deg_s2': math.degrees(reach['yaw'] / Izz) if Izz > 0 else None,
+        'best_endurance_speed_m_s': best_endurance['speed_m_s'] if best_endurance else None,
+        'best_endurance_min': best_endurance['endurance_min'] if best_endurance else None,
+        'best_range_speed_m_s': best_range['speed_m_s'] if best_range else None,
+        'best_range_km': best_range['range_km'] if best_range else None,
+        'battery_energy_wh': battery['energy_wh'], 'torque_per_thrust_m': kappa,
+    }
+    if hover['throttle'] > 0.75:
+        notes.append(f'Hover throttle {hover["throttle"]:.0%}: little margin for control and gusts (aim for 40–60 %)')
+    if summary['thrust_to_weight'] < 1.5:
+        notes.append(f'Thrust-to-weight {summary["thrust_to_weight"]:.2f} below 1.5: the vehicle can barely manoeuvre')
+    if top['current_a'] > vehicle['motor']['max_current_a']:
+        notes.append(f'Full throttle draws {top["current_a"]:.1f} A per motor, above the motor limit {vehicle["motor"]["max_current_a"]:g} A')
+    if vehicle['inertia_estimated']:
+        notes.append('Inertia estimated: motors and propellers at the arm tips, the rest as a sphere of radius 0.3 × arm')
+    if any(r['level'] == 'lower' for r in vehicle['rotors']):
+        notes.append(f'Coaxial pairs: lower rotor with the momentum interference factor {COAXIAL_INTERFERENCE} on the induced power')
+    return {'summary': summary, 'flight': rows, 'allocation': A.tolist(), 'full_throttle': top, 'notes': notes}
