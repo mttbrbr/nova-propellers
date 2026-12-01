@@ -125,3 +125,72 @@ class CoupledBlock(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Drivetrain(unittest.TestCase):
+    """Shaft torsion between rotor and generator in the coupled model."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.blade, cls.tower, cls.hub, cls.nacelle, cls.spec = _example()
+        cls.rotor = structural._rotor(cls.spec)
+        cls.length = cls.rotor['tip'] - cls.rotor['hub']
+        stiff_blade = copy.deepcopy(cls.blade)
+        stiff_blade['stations'] = [(x, m, f * 1e4, e * 1e4) for x, m, f, e in cls.blade['stations']]
+        cls.stiff_blade = modal.blade_beam(stiff_blade, cls.length, cls.rotor['twist'])
+        cls.stiff_tower = copy.deepcopy(cls.tower)
+        cls.stiff_tower['stations'] = [(x, m, fa * 1e5, ss * 1e5) for x, m, fa, ss in cls.tower['stations']]
+        blade = coupled.Blade(cls.stiff_blade, 0.0, cls.rotor['hub'], {'flap': 1, 'edge': 1}, {})
+        cls.inertia = 3 * blade.moments[2] + cls.hub['inertia_kg_m2']
+
+    def _drivetrain_hz(self, drivetrain, blade_beam=None, tower=None):
+        tower_beam = modal.tower_beam(tower or self.stiff_tower, _nacelle_body(self.nacelle))
+        curves, _ = coupled.campbell(blade_beam or self.stiff_blade, tower_beam, blades=3, hub_radius=self.rotor['hub'],
+                                     hub_offset=(self.nacelle['tower_top_to_shaft_m'], 0.0, self.nacelle['overhang_m']), rpm=[0.0, 1.0],
+                                     blade_counts={'flap': 1, 'edge': 1}, tower_counts={'fa': 1, 'ss': 1}, blade_damping={},
+                                     tower_damping=0.0, hub=self.hub, drivetrain=drivetrain)
+        return [c['frequency_hz'][0] for c in curves if c['direction'] == 'drivetrain_torsion']
+
+    def test_braked_rigid_rotor_on_the_shaft_spring(self):
+        k = 0.5 * self.inertia  # 0.11 Hz, well below every elastic mode of the stiffened structure
+        found = self._drivetrain_hz({'stiffness': k, 'damping': 0.0, 'generator_inertia': None})
+        expected = np.sqrt(k / self.inertia) / (2 * np.pi)
+        self.assertAlmostEqual(found[0], expected, delta=1e-3 * expected)
+
+    def test_free_generator_gives_the_two_inertia_mode(self):
+        k, generator = 0.5 * self.inertia, 0.25 * self.inertia
+        found = self._drivetrain_hz({'stiffness': k, 'damping': 0.0, 'generator_inertia': generator})
+        expected = np.sqrt(k * (1 / self.inertia + 1 / generator)) / (2 * np.pi)
+        self.assertAlmostEqual(found[0], expected, delta=1e-3 * expected)
+        self.assertGreater(min(found), 0.5 * expected)  # the rigid rotor–generator spin is not listed
+
+    def test_flexible_blades_lower_the_shaft_mode(self):
+        k = 4 * self.inertia
+        rigid = self._drivetrain_hz({'stiffness': k, 'generator_inertia': None})[0]
+        flexible = self._drivetrain_hz({'stiffness': k, 'generator_inertia': None},
+                                       blade_beam=modal.blade_beam(self.blade, self.length, self.rotor['twist']))[0]
+        self.assertLess(flexible, rigid)
+
+    def test_nacelle_needs_the_generator_inertia(self):
+        config = {**TEMPLATES_NACELLE(), 'drivetrain_stiffness_nm_rad': 1e8}
+        with self.assertRaisesRegex(st.StructureError, 'generator_inertia_kg_m2 is required'):
+            st.nacelle_record(config)
+
+    def test_block_options(self):
+        nacelle = st.nacelle_record({**TEMPLATES_NACELLE(), 'drivetrain_stiffness_nm_rad': 4 * self.inertia,
+                                     'generator_inertia_kg_m2': 10.0, 'gearbox_ratio': 50.0})
+        self.assertAlmostEqual(nacelle['drivetrain']['generator_inertia_lss_kg_m2'], 25000.0)
+        args = {'blade': self.blade, 'spec': self.spec, 'tower': self.tower, 'nacelle': nacelle, 'hub': self.hub}
+        base = {'rpm_max': 1.0, 'points': 3, 'flap_modes': 1, 'edge_modes': 1, 'tower_modes': 1, 'coupling': 'mbc'}
+        braked = structural.campbell({'config': {**base, 'brake': True}}, args)
+        labels = [c['label'] for c in braked['modal']['campbell']['curves']]
+        self.assertIn('Drivetrain torsion 1', labels)
+        self.assertTrue(any('generator held by the brake' in n for n in braked['notes']))
+        rigid = structural.campbell({'config': {**base, 'drivetrain': 'rigid'}}, args)
+        self.assertNotIn('Drivetrain torsion 1', [c['label'] for c in rigid['modal']['campbell']['curves']])
+        with self.assertRaises(structural.StructuralError):
+            structural.campbell({'config': {**base, 'drivetrain': 'loose'}}, args)
+
+
+def TEMPLATES_NACELLE():
+    return dict({n['id']: n for n in TEMPLATES['structural_campbell']['nodes']}['nacelle']['config'])

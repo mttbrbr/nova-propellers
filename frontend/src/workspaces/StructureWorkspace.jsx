@@ -35,8 +35,10 @@ function Section({ title, summary, tone, children, defaultOpen }) {
     <div className="flex flex-col gap-2">{children}</div></Disclosure>;
 }
 
+const OPTIONAL = ['youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape', 'drivetrain_stiffness_nm_rad', 'drivetrain_damping_nms_rad',
+  'generator_inertia_kg_m2', 'gearbox_ratio'];
 const complete = (item) => item && Object.entries(item).every(([k, v]) => (k === 'foundation' ? !v || Object.values(v).every((x) => x != null)
-  : ['youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape'].includes(k) || v != null));
+  : OPTIONAL.includes(k) || v != null));
 
 // Tower base: clamped, lumped springs, or a pile embedded in a Winkler soil (backend/nova/physics/foundation.py).
 const FOUNDATION_START = {
@@ -258,6 +260,17 @@ export default function StructureWorkspace({ context }) {
           <NumberInput label="Overhang" unit="m" value={config.nacelle.overhang_m} onChange={(v) => set('nacelle', { ...config.nacelle, overhang_m: v })} />
           <NumberInput label="Shaft height" unit="m" value={config.nacelle.tower_top_to_shaft_m} onChange={(v) => set('nacelle', { ...config.nacelle, tower_top_to_shaft_m: v })} />
           <p className="m-0 text-xs text-nv-muted">Overhang is negative for an upwind rotor. Without hub and nacelle only the blade is analysed.</p>
+          <Disclosure title="Drivetrain (optional)" summary={config.nacelle.drivetrain_stiffness_nm_rad ? 'flexible shaft' : 'rigid'}>
+            <div className="flex flex-col gap-2">
+              <NumberInput label="Shaft stiffness" unit="GN·m" scale={1e9} placeholder="rigid" value={config.nacelle.drivetrain_stiffness_nm_rad}
+                onChange={(v) => set('nacelle', { ...config.nacelle, drivetrain_stiffness_nm_rad: v })} />
+              <NumberInput label="Generator inertia" unit="kg·m²" placeholder="HSS" value={config.nacelle.generator_inertia_kg_m2}
+                onChange={(v) => set('nacelle', { ...config.nacelle, generator_inertia_kg_m2: v })} />
+              <NumberInput label="Gearbox ratio" unit="" placeholder="1" value={config.nacelle.gearbox_ratio}
+                onChange={(v) => set('nacelle', { ...config.nacelle, gearbox_ratio: v })} />
+              <p className="m-0 text-xs text-nv-muted">Low-speed-shaft torsional stiffness; generator inertia about the high-speed shaft (ratio 1 for direct drive). Adds the drivetrain torsion mode to the coupled Campbell diagram.</p>
+            </div>
+          </Disclosure>
         </Section>}
         {wind && <Section title="Tower" tone={complete(config.tower) ? 'ok' : 'warn'} summary={complete(config.tower) ? `tubular · ${formatValue(config.tower.height_m, 3)} m · ${foundationLabel(config.tower.foundation)}` : 'to fill in'}>
           <NumberInput label="Height" unit="m" value={config.tower.height_m} onChange={(v) => set('tower', { ...config.tower, height_m: v })} />

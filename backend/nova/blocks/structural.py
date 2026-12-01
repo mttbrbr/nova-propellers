@@ -331,6 +331,24 @@ def _finish_campbell(result, record, notes, operating):
         notes.append(f'Mode tracking uncertain (MAC < 0.8) for {", ".join(weak)}: modes may swap between speeds')
 
 
+def _drivetrain(config, nacelle):
+    """Drivetrain of the coupled model from the nacelle block and the `drivetrain` / `brake` options."""
+    mode = config.get('drivetrain', 'flexible')
+    if mode not in ('rigid', 'flexible'):
+        raise StructuralError('drivetrain must be rigid or flexible')
+    data = nacelle.get('drivetrain')
+    if mode == 'rigid' or not data:
+        return None, 'Rigid drivetrain: the rotor turns at the prescribed speed (no shaft torsion or generator degree of freedom).'
+    brake = bool(config.get('brake', False))
+    drivetrain = {'stiffness': data['stiffness_nm_rad'], 'damping': data['damping_nms_rad'],
+                  'generator_inertia': None if brake else data['generator_inertia_lss_kg_m2']}
+    note = (f'Flexible drivetrain: shaft torsion {data["stiffness_nm_rad"]:.4g} N·m/rad between rotor and generator, '
+            + ('generator held by the brake.' if brake else
+               f'generator inertia {data["generator_inertia_lss_kg_m2"]:.4g} kg·m² on the low-speed shaft (free rotor–generator rotation '
+               'is a rigid-body motion and is not listed).'))
+    return drivetrain, note
+
+
 def _coupled_campbell(config, args, rotor, length, twist, twist_notes, operating, rpm, harmonics, counts, attachments):
     blade, tower, nacelle = args['blade'], args.get('tower'), args.get('nacelle')
     if tower is None or nacelle is None:
@@ -347,12 +365,13 @@ def _coupled_campbell(config, args, rotor, length, twist, twist_notes, operating
     tower_counts = {k: v for k, v in tower_counts.items() if v and k in modal.available(tower_model, 'tower')}
     if not blade_counts or not tower_counts:
         raise StructuralError('Ask for at least one blade mode and one tower mode')
+    drivetrain, drivetrain_note = _drivetrain(config, nacelle)
     try:
         curves, short = coupled.campbell(blade_model, tower_model, blades=rotor['blades'], hub_radius=rotor['hub'],
                                          hub_offset=(nacelle['tower_top_to_shaft_m'], 0.0, nacelle['overhang_m']), rpm=rpm,
                                          blade_counts=blade_counts, tower_counts=tower_counts,
                                          blade_damping=modal.blade_damping(blade), tower_damping=tower['damping_pct'] / 100,
-                                         hub=args.get('hub'))
+                                         hub=args.get('hub'), drivetrain=drivetrain)
     except (coupled.CoupledError, modal.ModalError) as exc:
         raise StructuralError(str(exc)) from exc
     harmonics = sorted(set(harmonics or [1, rotor['blades'], 2 * rotor['blades']]))
@@ -364,7 +383,7 @@ def _coupled_campbell(config, args, rotor, length, twist, twist_notes, operating
              'Rotor–tower coupled modes in the fixed frame: tower modes and the rotating-blade modes of every blade coupled through '
              'the hub motion (mass, Coriolis, centrifugal and gyroscopic terms), multi-blade coordinates (collective, backward and '
              'forward whirl), azimuth-averaged system (MBC3, Bir 2008). Isotropic rotor, no gravity, no aerodynamics, no shaft tilt '
-             'or precone, rigid drivetrain (no generator degree of freedom).',
+             'or precone.', drivetrain_note,
              f'Tower: nacelle at the top, rotor coupled through its {rotor["blades"]} flexible blades'
              + (' and a rotating hub' if args.get('hub') else ' (hub mass not connected)')]
     if short:

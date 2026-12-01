@@ -429,7 +429,7 @@ False         Echo        - Echo input data to "<RootName>.ech" (flag)
 {_flag(settings['edge_dof'])}         EdgeDOF     - First edgewise blade mode DOF (flag)
 False         PitchDOF    - Blade pitch DOF (flag)
 False         TeetDOF     - Rotor-teeter DOF (flag) [unused for 3 blades]
-False         DrTrDOF     - Drivetrain rotational-flexibility DOF (flag)
+{settings.get('_drtrdof', 'False')}         DrTrDOF     - Drivetrain rotational-flexibility DOF (flag)
 {settings.get('_gendof', 'False')}         GenDOF      - Generator DOF (flag)
 False         YawDOF      - Yaw DOF (flag)
 {_flag(settings['tower_fa_dof'])}         TwFADOF1    - First fore-aft tower bending-mode DOF (flag)
@@ -541,8 +541,8 @@ False         PtfmYDOF    - Platform yaw rotation DOF (flag)
 ---------------------- DRIVETRAIN ----------------------------------------------
         100   GBoxEff     - Gearbox efficiency (%)
 {_num(settings.get('_gbratio', 1.0))}   GBRatio     - Gearbox ratio (-)
-    1.0E+08   DTTorSpr    - Drivetrain torsional spring (N-m/rad) (unused: DrTrDOF is off)
-    1.0E+05   DTTorDmp    - Drivetrain torsional damper (N-m/(rad/s)) (unused: DrTrDOF is off)
+{_num(settings.get('_dttorspr', 1.0e8))}   DTTorSpr    - Drivetrain torsional spring (N-m/rad)
+{_num(settings.get('_dttordmp', 1.0e5))}   DTTorDmp    - Drivetrain torsional damper (N-m/(rad/s))
 ---------------------- FURLING -------------------------------------------------
 False         Furling     - Read in additional model properties for furling turbine (flag) [must currently be FALSE)
 "unused"      FurlFile    - Name of file containing furling properties (quoted string) [unused when Furling=False]
@@ -744,8 +744,15 @@ def write_case(spec, directory, settings=None, structure=None, controller=None, 
             extra[f'{root}_ElastoDyn.dat'] = _elastodyn(rotor.blades, tip, hub, rpm, pitch, hub_r, nac, tower, blade, resolved)
             extra[f'{root}_ServoDyn.dat'] = discon.servodyn(controller)
             extra[discon.PARAMETERS] = discon.parameters(controller)
-            assumptions.append('Free rotor speed: generator degree of freedom (rigid drivetrain) driven by the Nova DISCON controller '
-                               '(kω² torque law and PI pitch, the same as the control blocks)')
+            shaft = nac.get('drivetrain')
+            if shaft:
+                resolved.update(_drtrdof='True', _dttorspr=shaft['stiffness_nm_rad'], _dttordmp=shaft['damping_nms_rad'])
+                extra[f'{root}_ElastoDyn.dat'] = _elastodyn(rotor.blades, tip, hub, rpm, pitch, hub_r, nac, tower, blade, resolved)
+            assumptions.append('Free rotor speed: generator degree of freedom '
+                               + (f'with drivetrain torsion (DTTorSpr {shaft["stiffness_nm_rad"]:.4g} N·m/rad from the nacelle block)'
+                                  if shaft else '(rigid drivetrain)')
+                               + ' driven by the Nova DISCON controller (kω² torque law and PI pitch, the same as the control blocks); '
+                               'generator inertia and gearbox ratio from the controller block')
         else:
             assumptions.append('Rotor speed is prescribed (no generator, drivetrain or controller dynamics)')
     else:

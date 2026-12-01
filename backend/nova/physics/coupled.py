@@ -35,6 +35,7 @@ AZIMUTHS = 36
 SAMPLES = 81
 HUB_RING = 6
 EPS = 1e-4
+RIGID_BODY = 1e-3  # rad/s: eigenvalues below this are rigid-body motions
 
 
 class CoupledError(ValueError):
@@ -143,12 +144,16 @@ def _directions(psi):
 class System:
     """Periodic second-order system of the tower and B blades at a rotor speed."""
 
-    def __init__(self, tower, blades, count, omega, hub_offset, hub_ring=()):
+    def __init__(self, tower, blades, count, omega, hub_offset, hub_ring=(), drivetrain=None):
         self.tower, self.blade, self.B, self.omega = tower, blades, count, omega
         self.d = np.asarray(hub_offset, dtype=float)
         self.hub_ring = hub_ring  # (mass, radius) of each hub point
         self.nt, self.nb = len(tower.natural), len(blades.natural)
-        self.n = self.nt + self.B * self.nb
+        # drivetrain: shaft torsion between the rotor and the generator. None keeps the rotor speed prescribed (rigid
+        # drivetrain); otherwise {'stiffness', 'damping', 'generator_inertia' (low-speed shaft, None = brake engaged)}
+        self.drivetrain = drivetrain
+        self.nd = 0 if drivetrain is None else (1 if drivetrain.get('generator_inertia') is None else 2)
+        self.n = self.nt + self.B * self.nb + self.nd
 
     def _quadratic(self, psi):
         """M, N, R of the kinetic energy ½ẋᵀMẋ + ẋᵀNx + ½xᵀRx (blade–blade blocks excluded) at azimuth ψ.
@@ -164,9 +169,15 @@ class System:
         bodies = [(psi + 2 * np.pi * b / self.B, bl.moments, b) for b in range(self.B)]
         for k, (mass, radius) in enumerate(self.hub_ring):
             bodies.append((psi + 2 * np.pi * k / len(self.hub_ring), (mass, mass * radius, mass * radius**2, None, None), None))
+        rotor = nt + self.B * nb  # index of the rotor rotation φ about the shaft (when the drivetrain is flexible)
         for angle, (m0, m1, m2, SY, SrY), b in bodies:
             e_r, e_t = _directions(angle)
             Ler, Let = _skew(e_r) @ At, _skew(e_t) @ At
+            if self.nd:
+                # rotor rotation φ: velocity φ̇ r e_t of every point; the tower-top rotation about the shaft turns the rotor
+                M[rotor, rotor] += m2
+                M[rotor, :nt] += m2 * e_z @ At
+                M[:nt, rotor] += m2 * e_z @ At
             # tower–tower
             M[:nt, :nt] += m0 * L0.T @ L0 - m1 * (L0.T @ Ler + Ler.T @ L0) + m2 * Ler.T @ Ler
             N[:nt, :nt] += -Om * (m1 * L0.T @ Let - m2 * Ler.T @ Let)
@@ -188,6 +199,11 @@ class System:
             Rtq = -Om**2 * Let.T @ dESrY - Om**2 * At.T @ St @ dESrY
             R[:nt, cols] += Rtq
             R[cols, :nt] += Rtq.T
+            if self.nd:
+                # φ̇ couples with the in-plane motion (Σ m r v̇) and, through Coriolis, with the radial motion (2Ω Σ m r u)
+                M[rotor, cols] += SrY[1]
+                M[cols, rotor] += SrY[1]
+                N[rotor, cols] += 2 * Om * SrY[0]
         return M, N, R
 
     def matrices(self, psi):
@@ -213,6 +229,17 @@ class System:
             M[cols, cols] += np.eye(nb)
             K[cols, cols] += np.diag(bl.natural**2)
             D[cols, cols] += bl.gyro + np.diag(2 * bl.ratio * bl.natural)
+        if self.nd:
+            r, dt = nt + self.B * nb, self.drivetrain
+            k, c = dt['stiffness'], dt.get('damping', 0.0)
+            if self.nd == 1:  # generator held by the brake
+                K[r, r] += k
+                D[r, r] += c
+            else:
+                g = r + 1
+                M[g, g] += dt['generator_inertia']
+                K[np.ix_([r, g], [r, g])] += k * np.array([[1.0, -1.0], [-1.0, 1.0]])
+                D[np.ix_([r, g], [r, g])] += c * np.array([[1.0, -1.0], [-1.0, 1.0]])
         return M, D, K
 
     # ------------------------------------------------------------------ multi-blade coordinates
@@ -249,9 +276,19 @@ class System:
         t, t1, t2 = self._blade_rows(psi)
         T, T1, T2 = (np.zeros((self.n, self.n)) for _ in range(3))
         T[:nt, :nt] = np.eye(nt)
+        end = self.n - self.nd
         for target, rows in ((T, t), (T1, t1), (T2, t2)):
-            target[nt:, nt:] = np.kron(rows, np.eye(nb))
+            target[nt:end, nt:end] = np.kron(rows, np.eye(nb))
+        T[end:, end:] = np.eye(self.nd)
         return T, T1, T2
+
+    def weights(self):
+        """Kinetic-energy weight of every coordinate (modal coordinates are mass-normalised; the drivetrain angles are not)."""
+        w = np.ones(self.n)
+        if self.nd:
+            M, _, _ = self.matrices(0.0)
+            w[self.n - self.nd:] = np.diag(M)[self.n - self.nd:]
+        return w
 
     def averaged(self, azimuths=AZIMUTHS):
         """Azimuth-averaged first-order system matrix in multi-blade coordinates."""
@@ -274,6 +311,7 @@ class System:
         for h in self.harmonics():
             for k, f in enumerate(self.blade.families):
                 out.append(('blade', f, h))
+        out += [('drivetrain', 'torsion', None)] * self.nd
         return out
 
 
@@ -281,20 +319,21 @@ def modes(system):
     """Eigen-solution of the averaged MBC system: list of modes with frequency, damping and participation."""
     A = system.averaged()
     lam, vec = eig(A)
-    upper = lam.imag > 1e-7
+    upper = (lam.imag > 1e-7) & (np.abs(lam) > RIGID_BODY)  # a free generator adds the rigid rotor–generator spin
     lam, vec = lam[upper], vec[:system.n, upper]
     order = np.argsort(lam.imag)
     out = []
     labels = system.labels()
     nt, nb = system.nt, system.nb
     harmonics = system.harmonics()
+    weights = system.weights()
     for k in order:
         z = vec[:, k]
-        energy = np.abs(z) ** 2
+        energy = np.abs(z) ** 2 * weights
         energy = energy / max(energy.sum(), 1e-300)
         share = {}
         for weight, (component, family, h) in zip(energy, labels):
-            key = f'tower_{family}' if component == 'tower' else f'blade_{family}'
+            key = f'{component}_{family}'
             share[key] = share.get(key, 0.0) + float(weight)
         dominant = max(share, key=share.get)
         whirl = None
@@ -345,7 +384,8 @@ def shape(system, z):
     blades = []
     for b in range(system.B):
         q = sum(t[b, j] * z[nt + j * nb: nt + (j + 1) * nb] for j in range(len(system.harmonics())))
-        blades.append((bl.w[pick] @ q, bl.v[pick] @ q))
+        rigid = bl.radius[pick] * z[nt + system.B * nb] if system.nd else 0.0  # rotor rotation about the shaft
+        blades.append((bl.w[pick] @ q, bl.v[pick] @ q + rigid))
     peak = max([np.max(np.abs(fa)), np.max(np.abs(ss))] + [np.max(np.abs(f)) for pair in blades for f in pair])
     biggest = max([fa, ss] + [f for pair in blades for f in pair], key=lambda f: np.max(np.abs(f)))
     phase = biggest[np.argmax(np.abs(biggest))]
@@ -373,7 +413,7 @@ def _label(mode):
 
 
 def campbell(blade_beam, tower_beam, *, blades, hub_radius, hub_offset, rpm, blade_counts, tower_counts,
-             blade_damping, tower_damping, hub=None):
+             blade_damping, tower_damping, hub=None, drivetrain=None):
     """Coupled Campbell diagram in the fixed frame over `rpm`; modes tracked between speeds by MAC."""
     if blades < 3:
         raise CoupledError('The multi-blade-coordinate transformation needs at least three blades')
@@ -387,7 +427,7 @@ def campbell(blade_beam, tower_beam, *, blades, hub_radius, hub_offset, rpm, bla
     for speed in rpm:
         omega = speed * np.pi / 30
         blade = Blade(blade_beam, omega, hub_radius, blade_counts, blade_damping)
-        systems.append(System(tower, blade, blades, omega, hub_offset, ring))
+        systems.append(System(tower, blade, blades, omega, hub_offset, ring, drivetrain))
         solutions.append(modes(systems[-1]))
     # Track from the highest speed down: at standstill the whirl pairs are degenerate and their shapes arbitrary.
     tracks = [[m] for m in solutions[-1]]

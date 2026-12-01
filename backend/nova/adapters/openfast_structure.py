@@ -11,7 +11,8 @@ from nova.physics import foundation
 
 HUB = {'mass_kg': None, 'inertia_kg_m2': None, 'cm_downwind_m': 0.0, 'precone_deg': 0.0}
 NACELLE = {'mass_kg': None, 'yaw_inertia_kg_m2': None, 'overhang_m': None, 'shaft_tilt_deg': 0.0, 'tower_top_to_shaft_m': None,
-           'cm_downwind_m': 0.0, 'cm_lateral_m': 0.0, 'cm_up_m': 0.0}
+           'cm_downwind_m': 0.0, 'cm_lateral_m': 0.0, 'cm_up_m': 0.0, 'drivetrain_stiffness_nm_rad': None,
+           'drivetrain_damping_nms_rad': 0.0, 'generator_inertia_kg_m2': None, 'gearbox_ratio': 1.0}
 TOWER = {'shape': 'tubular', 'height_m': None, 'base_height_m': 0.0, 'base_diameter_m': None, 'top_diameter_m': None,
          'wall_thickness_m': None, 'youngs_modulus_pa': 2.1e11, 'density_kg_m3': 7850.0, 'damping_pct': 1.0, 'stations': [],
          'foundation': None}
@@ -21,7 +22,9 @@ LIMITS = {'mass_kg': (0.0, 1e8), 'inertia_kg_m2': (0.0, 1e12), 'yaw_inertia_kg_m
           'shaft_tilt_deg': (-30.0, 30.0), 'tower_top_to_shaft_m': (0.0, 100.0), 'height_m': (0.1, 1000.0),
           'base_height_m': (-200.0, 1000.0), 'base_diameter_m': (0.01, 50.0), 'top_diameter_m': (0.01, 50.0),
           'wall_thickness_m': (1e-4, 5.0), 'youngs_modulus_pa': (1e8, 1e12), 'density_kg_m3': (100.0, 2e4),
-          'damping_pct': (0.0, 20.0), 'tip_mass_kg': (0.0, 1e6), 'flap_damping_pct': (0.0, 20.0), 'edge_damping_pct': (0.0, 20.0)}
+          'damping_pct': (0.0, 20.0), 'tip_mass_kg': (0.0, 1e6), 'flap_damping_pct': (0.0, 20.0), 'edge_damping_pct': (0.0, 20.0),
+          'drivetrain_stiffness_nm_rad': (1.0, 1e13), 'drivetrain_damping_nms_rad': (0.0, 1e12), 'generator_inertia_kg_m2': (1e-6, 1e10),
+          'gearbox_ratio': (1.0, 1000.0)}
 MINIMUM_STATIONS = 2
 # Optional per-station columns used by the 3-D beam of the structural-dynamics blocks (ElastoDyn ignores them).
 # name → may be zero or negative? Stiffnesses must be positive, inertias non-negative, twist and offsets free.
@@ -89,6 +92,19 @@ def nacelle_record(config):
               'cm_downwind_m': _value(config, 'cm_downwind_m', 'Nacelle', problems, False) or 0.0,
               'cm_lateral_m': _value(config, 'cm_lateral_m', 'Nacelle', problems, False) or 0.0,
               'cm_up_m': _value(config, 'cm_up_m', 'Nacelle', problems, False) or 0.0}
+    # drivetrain (optional): low-speed-shaft torsional spring and damper; generator inertia about the high-speed shaft
+    stiffness = _value(config, 'drivetrain_stiffness_nm_rad', 'Nacelle', problems, False, positive=True)
+    if stiffness is not None:
+        ratio = _value(config, 'gearbox_ratio', 'Nacelle', problems, False, positive=True) or 1.0
+        damping = _value(config, 'drivetrain_damping_nms_rad', 'Nacelle', problems, False) or 0.0
+        if damping < 0:
+            problems.append('drivetrain_damping_nms_rad must be zero or positive')
+        generator = _value(config, 'generator_inertia_kg_m2', 'Nacelle', problems, False, positive=True)
+        if generator is None:
+            problems.append('generator_inertia_kg_m2 is required with a drivetrain stiffness')
+        record['drivetrain'] = {'stiffness_nm_rad': stiffness, 'damping_nms_rad': damping, 'gearbox_ratio': ratio,
+                                'generator_inertia_hss_kg_m2': generator,
+                                'generator_inertia_lss_kg_m2': generator * ratio**2 if generator else None}
     _finish('Nacelle', problems)
     return record
 

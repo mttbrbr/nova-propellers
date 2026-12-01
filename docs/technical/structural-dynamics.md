@@ -243,6 +243,20 @@ Checks (`backend/tests/test_coupled.py`):
 - at standstill with very stiff blades the tower modes equal those of the tower carrying the rotor as
   a rigid body (0.2 %).
 
+### Drivetrain
+
+With `drivetrain_stiffness_nm_rad`, `generator_inertia_kg_m2` (about the high-speed shaft) and `gearbox_ratio` in the
+nacelle block, the coupled Campbell diagram adds the rotation $\varphi$ of the rotor about the shaft. Every point of the
+rotor moves by $r\,\dot\varphi$ in the plane of rotation, so $\varphi$ couples with the in-plane (edgewise) blade
+motion through the mass, with the radial blade motion through Coriolis ($2\Omega \sum m r u$) and with the tower-top
+rotation about the shaft axis. The shaft spring (and damper) ties $\varphi$ to the generator: held by the brake
+(`brake: true`, as in a parked eigenanalysis) or free with its inertia $N^2 J_\text{gen}$ on the low-speed shaft; the
+rigid spin of rotor and generator together is then a zero-frequency motion and is not listed. `drivetrain: "rigid"`
+keeps the rotor speed prescribed.
+
+Checks (`backend/tests/test_coupled.py`): with stiff blades and tower the braked mode is $\sqrt{k/J_\text{rotor}}$ and
+the free one $\sqrt{k(1/J_\text{rotor} + 1/J_\text{gen})}$ within 0.1 %; flexible blades lower it.
+
 ### Structure workspace
 
 The *Structure* workspace (left rail) holds the structure of the open project version, apart from its

@@ -274,7 +274,8 @@ BLOCKS = {
         description='Nacelle mass and yaw inertia, centre of mass from the tower top, rotor overhang, shaft tilt and tower-top-to-shaft height.',
         inputs=[], outputs=[port('nacelle', 'nacelle')],
         defaults={'mass_kg': None, 'yaw_inertia_kg_m2': None, 'overhang_m': None, 'shaft_tilt_deg': 0.0, 'tower_top_to_shaft_m': None,
-                  'cm_downwind_m': 0.0, 'cm_lateral_m': 0.0, 'cm_up_m': 0.0}),
+                  'cm_downwind_m': 0.0, 'cm_lateral_m': 0.0, 'cm_up_m': 0.0, 'drivetrain_stiffness_nm_rad': None,
+                  'drivetrain_damping_nms_rad': 0.0, 'generator_inertia_kg_m2': None, 'gearbox_ratio': 1.0}),
     'tower': dict(
         family='specific', category='OpenFAST structure', label='Tower',
         description='Tubular steel tower from diameters and wall (mass and stiffness follow from the material), or a table of mass and bending stiffness over the height. Clamped at the base, or on a foundation: lateral and rocking springs, or a pile embedded in a Winkler soil.',
@@ -396,13 +397,14 @@ BLOCKS = {
         description='Blade (rotating frame) and tower frequencies against rotor speed with the 1P, BP, 2BP excitation lines (or your '
                     'harmonics), crossings and the smallest margin at the operating speed. Modes are tracked between speeds by MAC. '
                     'coupling "mbc" couples rotor and tower in multi-blade coordinates (fixed frame: collective, backward and forward '
-                    'whirl); it needs the tower and nacelle blocks and three or more blades.',
+                    'whirl); it needs the tower and nacelle blocks and three or more blades. With a drivetrain stiffness in the nacelle '
+                    'block the shaft torsion is a degree of freedom (brake: generator held, as in a parked eigenanalysis).',
         inputs=[port('blade', 'blade'), port('spec', 'rotor_spec'), port('tower', 'tower', True), port('nacelle', 'nacelle', True),
                 port('hub', 'hub', True), port('attachments', 'attachment', True)],
         outputs=[port('table', 'table'), port('values', 'record'), port('modal', 'modal')],
         defaults={'rpm_min': 0.0, 'rpm_max': None, 'points': 31, 'operating_rpm': None, 'flap_modes': 2, 'edge_modes': 1,
                   'torsion_modes': 0, 'tower_modes': 2, 'tower_torsion_modes': 0, 'harmonics': [], 'use_aerodynamic_twist': True,
-                  'top_mass_kg': None, 'top_inertia_kg_m2': 0.0, 'coupling': 'none'}),
+                  'top_mass_kg': None, 'top_inertia_kg_m2': 0.0, 'coupling': 'none', 'drivetrain': 'flexible', 'brake': False}),
     # ------------------------------------------------------------ control and co-simulation
     'control_source': dict(
         family='general', category='Control', label='Signal source',
