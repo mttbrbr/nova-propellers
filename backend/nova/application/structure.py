@@ -57,8 +57,13 @@ def default(spec):
     return config
 
 
+# fields that may stay empty: no foundation (clamped base), no drivetrain data (rigid drivetrain)
+OPTIONAL = ('stations', 'foundation', 'drivetrain_stiffness_nm_rad', 'drivetrain_damping_nms_rad', 'generator_inertia_kg_m2',
+            'gearbox_ratio')
+
+
 def _filled(record):
-    return isinstance(record, dict) and all(v is not None for k, v in record.items() if k not in ('stations',))
+    return isinstance(record, dict) and all(v is not None for k, v in record.items() if k not in OPTIONAL)
 
 
 def _records(config, spec):
@@ -86,7 +91,8 @@ def _records(config, spec):
                     parts[name] = build({**item, **({'stations': []} if name == 'tower' and item.get('shape') == 'tubular' else {})})
                 except st.StructureError as exc:
                     raise StructureError(str(exc)) from exc
-            elif item and any(v is not None for k, v in item.items() if k not in ('youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape')):
+            elif item and any(v is not None for k, v in item.items()
+                              if k not in ('youngs_modulus_pa', 'density_kg_m3', 'damping_pct', 'shape') + OPTIONAL):
                 notes.append(f'{name.capitalize()} incomplete: left out until every value is given')
     return parts, sections, notes
 

@@ -99,3 +99,10 @@ def test_tower_modes_block_reports_the_foundation():
     out = structural.tower_modes({'config': {'modes': 1}}, {'tower': tower})
     assert any('embedded pile 30 m' in note for note in out['notes'])
     assert out['modal']['modes'][0]['shape'][0] > 0.01  # the base moves
+
+
+def test_structure_workspace_keeps_a_clamped_tower_and_a_rigid_drivetrain():
+    from nova.application import structure
+    assert structure._filled({'height_m': 90.0, 'foundation': None})
+    assert structure._filled({'mass_kg': 1.0, 'drivetrain_stiffness_nm_rad': None, 'generator_inertia_kg_m2': None})
+    assert not structure._filled({'height_m': None, 'foundation': None})
