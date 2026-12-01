@@ -11,7 +11,7 @@ from nova.core.data import canonical_json, content_hash
 from nova.core.geometry_assets import geometry_definition, geometry_hash
 
 KINDS = {'project', 'asset', 'workflow', 'run', 'integration', 'simulation', 'geometry', 'run_link', 'block_workflow',
-         'structure', 'structure_run', 'drone'}
+         'structure', 'structure_run', 'drone', 'marine'}
 
 
 def now():
@@ -260,8 +260,8 @@ ACTIVE_STATES = ('queued', 'running', 'cancelling')
 
 
 def delete_project(id):
-    """Remove a project with its simulations, geometry revisions, runs, run links and the structure and drone data of
-    its versions.
+    """Remove a project with its simulations, geometry revisions, runs, run links and the structure, drone and marine
+    data of its versions.
 
     Shared assets stay: they are content-addressed and may be referenced elsewhere.
     """
@@ -271,7 +271,7 @@ def delete_project(id):
             raise KeyError('Project not found')
         owned = []
         for row in db.execute("SELECT id, kind, document FROM nova_records WHERE kind IN "
-                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone')").fetchall():
+                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone', 'marine')").fetchall():
             document = json.loads(row['document'])
             if document.get('project_id') != id:
                 continue

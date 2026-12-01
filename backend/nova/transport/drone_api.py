@@ -80,3 +80,12 @@ def drone_flight(simulation_id: str, request: DroneRunRequest):
         return service.flight(_config(simulation_id, request), request.canonical, request.airfoil, compare=request.compare)
     except service.DroneServiceError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post('/workflow')
+def drone_workflow(simulation_id: str, request: DroneRunRequest):
+    _simulation(simulation_id)
+    try:
+        return service.workflow(_config(simulation_id, request), request.canonical, request.airfoil)
+    except service.DroneServiceError as exc:
+        raise HTTPException(422, str(exc)) from exc

@@ -82,3 +82,14 @@ class DroneApi(unittest.TestCase):
         self.assertEqual(len(library.list_records('drone')), 1)
         library.delete_project(self.project['id'])
         self.assertEqual(library.list_records('drone'), [])
+
+    def test_workflow_from_the_sections_runs_the_optimiser(self):
+        from nova.blocks import engine
+        config = self.call('get', self.base)['config']
+        config['propeller']['source'] = 'parametric'
+        workflow = self.call('post', f'{self.base}/workflow', {'config': config})
+        out = engine.execute(workflow)
+        self.assertEqual(out['status'], 'succeeded', {k: v.get('error') for k, v in out['blocks'].items()})
+        best = out['blocks']['optimiser']['outputs']['values']
+        self.assertLessEqual(best['hover_throttle'], 0.75 + 1e-6)
+        self.assertGreater(best['hover_endurance_min'], 15.0)

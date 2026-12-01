@@ -155,3 +155,42 @@ def _flight(config, canonical=None, airfoil=None, cancelled=None):
                'motor_at_limit_pct': float(np.mean((motors >= 0.999) | (motors <= 0.001)) * 100)}
     return {'series': series, 'metrics': metrics, 'margins': built['values'], 'notes': notes + built['notes'] + plant['notes'],
             'scenario': scenario, 'rotors': n}
+
+
+def workflow(config, canonical=None, airfoil=None):
+    """The drone sections as a block workflow with a design optimiser connected: by default the battery capacity for the
+    longest hover (its mass follows the pack's current specific energy), with the hover throttle and thrust-to-weight
+    as hard checks. Any setting of the motor, battery, vehicle or performance blocks can then be made a variable."""
+    spec, notes = propeller_spec(config, canonical, airfoil)
+    battery = dict(config.get('battery') or {})
+    try:
+        record = drone.battery_record(battery)
+    except drone.DroneError as exc:
+        raise DroneServiceError(str(exc)) from exc
+    battery.update(mass_kg=None, specific_energy_wh_kg=round(record['energy_wh'] / record['mass_kg'], 3))
+
+    def node(id, type, cfg, x, y):
+        return {'id': id, 'type': type, 'config': cfg, 'position': {'x': x, 'y': y}}
+
+    def edge(a, ap, b, bp):
+        return {'source': a, 'source_port': ap, 'target': b, 'target_port': bp}
+    capacity = float(battery.get('capacity_mah') or 5000.0)
+    nodes = [
+        node('propeller', 'rotor_propeller', {'geometry': spec['geometry'], 'section': spec['section'], 'method': 'bemt', 'bindings': {}}, 0, 0),
+        node('optimiser', 'design_optimizer', {
+            'variables': [{'path': 'block:battery:capacity_mah', 'min': round(0.3 * capacity), 'max': round(4 * capacity)}],
+            'objectives': [{'expression': 'hover_endurance_min', 'sense': 'maximize', 'weight': 1.0}],
+            'checks': [{'quantity': 'hover_throttle', 'operator': '<=', 'value': 0.75, 'severity': 'hard', 'label': 'Hover throttle'},
+                       {'quantity': 'thrust_to_weight', 'operator': '>=', 'value': 2.0, 'severity': 'hard', 'label': 'Thrust-to-weight'}],
+            'method': 'cobyla', 'max_evaluations': 60}, 280, 0),
+        node('motor', 'drone_motor', dict(config.get('motor') or {}), 0, 200),
+        node('battery', 'drone_battery', battery, 0, 380),
+        node('vehicle', 'multirotor', dict(config.get('vehicle') or {}), 280, 300),
+        node('performance', 'drone_performance', {'speeds_m_s': [0.0]}, 560, 100),
+        node('report', 'report', {'title': 'Drone optimisation'}, 840, 100),
+    ]
+    edges = [edge('propeller', 'spec', 'optimiser', 'spec'), edge('optimiser', 'spec', 'performance', 'spec'),
+             edge('motor', 'motor', 'vehicle', 'motor'), edge('battery', 'battery', 'vehicle', 'battery'),
+             edge('vehicle', 'vehicle', 'performance', 'vehicle'), edge('performance', 'values', 'report', 'a'),
+             edge('performance', 'table', 'report', 'b')]
+    return {'schema_version': 2, 'kind': 'blocks', 'name': 'Drone optimisation', 'nodes': nodes, 'edges': edges, 'notes': notes}

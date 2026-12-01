@@ -26,7 +26,9 @@ def self_propulsion(node, args):
         speeds = [r['ship_speed_m_s'] for r in rows]
         for key in ('rpm', 'J', 'KT', '10KQ', 'open_water_efficiency', 'delivered_power_w', 'brake_power_w', 'propulsive_efficiency',
                     'cavitation_number_07R', 'thrust_loading_tau_c', 'keller_margin', 'minimum_local_cavitation_number'):
-            values[f'design_{key}'] = float(np.interp(design, speeds, [r[key] for r in rows]))
+            column = [r[key] for r in rows]
+            if all(v is not None for v in column):  # the B-series has no sections: no local cavitation number
+                values[f'design_{key}'] = float(np.interp(design, speeds, column))
         if values.get('max_power_w'):
             values['design_engine_margin_pct'] = (1 - values['design_brake_power_w'] / values['max_power_w']) * 100
     model = out['summary']['propeller_model']
