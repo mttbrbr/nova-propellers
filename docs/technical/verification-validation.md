@@ -129,6 +129,12 @@ before the comparison.
 | 2nd tower fore-aft / side-to-side | 2.9078 / 2.9539 | 2.9003 / 2.9361 | +0.3 / +0.6 % |
 :::
 
+The aerodynamics are compared with OpenFAST's steady-state aero map of the same turbine (r-test regression baseline:
+8 rpm, tip-speed ratio 3–15.5, pitch 0–25°, AeroDyn blade and DU/NACA64 airfoil tables): Nova's rigid BEM with
+2.5° precone and 5° tilt is within 0.0074 in CP and 0.0042 in CT over the operating envelope (CP > 0, pitch ≤ 10°,
+λ ≤ 10.5), for example CP 0.4800 against 0.4831 at λ = 8 and 0° pitch; in the propeller-brake states (negative power,
+high pitch and λ) the coefficients are 1–5 % smaller in magnitude.
+
 Blade and tower masses agree within 0.7 % and 0.0001 %. Nova's drivetrain is rigid, so FAST's drivetrain-torsion mode
 (0.6205 Hz) has no counterpart. The tower of the IEA 15-MW turbine is not compared: its 0.17 Hz first mode includes
 the soil springs of the embedded monopile, and Nova clamps the tower at its base (foundation flexibility is not

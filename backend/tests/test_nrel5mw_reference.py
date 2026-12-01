@@ -23,6 +23,18 @@ class StandstillModes(unittest.TestCase):
                 for error in (errors[key] if isinstance(errors[key], list) else [errors[key]]):
                     self.assertLess(abs(error), TOLERANCE[check], (key, errors[key]))
 
+    def test_aero_map(self):
+        if not (nrel5mw.available() and nrel5mw.aero_available()):
+            self.skipTest('NREL 5-MW aero map files not available')
+        tolerance = next(c['tolerance_abs'] for c in CASE['checks'] if c['id'] == 'aeromap')
+        rows = nrel5mw.compare_aeromap()
+        self.assertEqual(len(rows), 36)
+        envelope = [r for r in rows if r['cp_reference'] > 0 and r['pitch_deg'] <= 10.5 and r['tsr'] <= 10.6]
+        self.assertGreaterEqual(len(envelope), 10)
+        for r in envelope:
+            self.assertLess(abs(r['cp'] - r['cp_reference']), tolerance['cp'], r)
+            self.assertLess(abs(r['ct'] - r['ct_reference']), tolerance['ct'], r)
+
     def test_manifest_matches_the_pinned_files(self):
         pinned = {f['path']: f['sha256'] for f in CASE['sources']['structure']['files']}
         self.assertEqual(pinned, nrel5mw.FILES)
