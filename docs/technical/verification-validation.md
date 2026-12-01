@@ -103,3 +103,33 @@ model (flexible blade, prebend) closes most of the gap (table above) and stays w
 model changes: shell walls lie inside the outer surface at the stiffness centroid of their stack (their lengths and
 the torsion cells measured there); imported polars that cover ±180° are used as given; the BEM accounts for precone
 and shaft tilt; the steady aeroelastic model accounts for prebend and tilt.
+
+
+### Code-to-code checks: NREL 5-MW reference turbine
+
+The land-based NREL 5-MW turbine [Jonkman J. et al., *Definition of a 5-MW Reference Wind Turbine for Offshore System
+Development*, NREL/TP-500-38060, 2009] is built from the ElastoDyn files of the OpenFAST regression tests
+(`OpenFAST/r-test`, Apache-2.0, pinned commit, `python -m validation.nrel5mw`). Nova's coupled rotor–tower model
+(multi-blade coordinates, parked rotor) is compared with the FAST eigenanalysis of Table 9-1 (stationary turbine,
+brake engaged, no aerodynamics); manifest `validation/cases/nrel5mw_standstill_modes.json`, tolerance 3 % declared
+before the comparison.
+
+:::{table} NREL 5-MW full-system natural frequencies (Hz)
+:name: tab-nrel5mw
+
+| Mode | Nova | FAST (report) | Difference |
+|---|---|---|---|
+| 1st tower fore-aft | 0.3206 | 0.3240 | −1.0 % |
+| 1st tower side-to-side | 0.3197 | 0.3120 | +2.5 % |
+| 1st blade asymmetric flapwise (pair) | 0.6732 / 0.6776 | 0.6664 / 0.6675 | +1.0 / +1.5 % |
+| 1st blade collective flap | 0.6976 | 0.6993 | −0.2 % |
+| 1st blade asymmetric edgewise (pair) | 1.0861 / 1.1035 | 1.0793 / 1.0898 | +0.6 / +1.3 % |
+| 2nd blade asymmetric flapwise (pair) | 1.9005 / 1.9538 | 1.9223 / 1.9337 | −1.1 / +1.0 % |
+| 2nd blade collective flap | 1.9783 | 2.0205 | −2.1 % |
+| 2nd tower fore-aft / side-to-side | 2.9078 / 2.9539 | 2.9003 / 2.9361 | +0.3 / +0.6 % |
+:::
+
+Blade and tower masses agree within 0.7 % and 0.0001 %. Nova's drivetrain is rigid, so FAST's drivetrain-torsion mode
+(0.6205 Hz) has no counterpart. The tower of the IEA 15-MW turbine is not compared: its 0.17 Hz first mode includes
+the soil springs of the embedded monopile, and Nova clamps the tower at its base (foundation flexibility is not
+modelled).
