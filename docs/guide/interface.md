@@ -22,6 +22,25 @@ render. The **selected station** along the blade (0 at the root, 1 at the tip) i
 everywhere: clicking a chart or a row, or pressing ←/→, moves the dashed line, the labels and the
 ring on the render together.
 
+### Project type
+
+*New project* first asks what you are designing: a wind turbine (horizontal or vertical axis), a marine or air
+propeller, a drone, or a free workflow. The type decides the sections in the left rail; the shared workspaces
+(Comparisons, Studies, Workflow, Library, Settings) are always there. The type is remembered per project on this
+computer; a project without one follows its rotor family.
+
+A **drone** project opens these sections:
+
+| Section | Contents |
+|---|---|
+| Vehicle | Layout (quad, hexa, octo in X or +, Y6, X8, coaxial pair, single rotor), arm, masses, body drag and avionics; *Compute performance*: hover endurance and throttle, thrust-to-weight, power, endurance and range against speed, control authority, top view with the spin directions |
+| Propeller | The Design stages for the propeller; the Vehicle uses its previewed geometry as is (or a parametric propeller chosen in Vehicle) |
+| Propulsion | Brushless motor (Kv, resistance, no-load and maximum current, mass) and battery (cells, capacity, internal resistance, usable capacity, mass) |
+| Structure | The propeller blade |
+| Control | Flight controller (position or attitude cascade, loop bandwidths, limits, motor lag) and a scenario (position step, side gust, heading change); *Simulate*: rate-loop margins, settling, gust drift, saturation and the time series |
+
+The drone data belongs to a project version: save the project (its first run does it) before computing.
+
 ### Workspaces
 
 :::{table} Workspaces

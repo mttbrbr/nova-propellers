@@ -265,7 +265,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   gains from loop bandwidths, yaw-first mixer desaturation, rate-loop margins) and 6-DOF multirotor plant in the control
   simulation; template *Quadcopter: flight control, position step and gust*. UI mockup approved: project type at the
   start, Drone sections Vehicle, Propeller, Propulsion, Structure, Control, Workflow.
-- Next: the project type at the start and the Drone sections in the interface; LQR for the multirotor; fixed-wing VTOL; arm and frame modes; tonal
+- Done (interface): project type chosen at creation; Drone sections Vehicle, Propeller, Propulsion, Structure, Control
+  with performance and closed-loop flight from the version's drone record; browser journey.
+- Next: LQR for the multirotor; fixed-wing VTOL; arm and frame modes; tonal
   noise; validation against public propeller measurements; Gazebo export.
 
 ### Next
