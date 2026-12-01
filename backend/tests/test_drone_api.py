@@ -22,7 +22,7 @@ class DroneApi(unittest.TestCase):
         self.db.start()
         self.client = TestClient(app)
         self.client.__enter__()
-        project = self.call('post', '/api/v2/projects', {'name': 'Drone'})
+        project = self.project = self.call('post', '/api/v2/projects', {'name': 'Drone'})
         self.simulation = self.call('post', '/api/v2/simulations', {'project_id': project['id'], 'name': 'quad', 'kind': 'rotor',
                                                                     'configuration': {'spec': rotors.merged({'kind': 'propeller'})}})
         self.base = f"/api/v2/simulations/{self.simulation['id']}/drone"
@@ -68,5 +68,14 @@ class DroneApi(unittest.TestCase):
         self.assertEqual(len(out['series']['time_s']), len(out['series']['north']))
         self.assertIn('motor_4', out['series'])
         self.assertLess(out['metrics']['gust_drift_m'], 0.3)
+        short = self.call('post', f'{self.base}/flight', {'config': {**config, 'scenario': {**config['scenario'], 'duration_s': 2.0}}})
+        self.assertIsNone(short['metrics']['gust_drift_m'])  # the gust comes after the end
         bad = self.client.post(f'{self.base}/flight', json={'config': {**config, 'scenario': {**config['scenario'], 'dt_s': 0.5}}})
         self.assertEqual(bad.status_code, 422)
+
+    def test_deleting_the_project_removes_its_drone_data(self):
+        from nova.infrastructure import library
+        self.call('put', self.base, {'config': self.call('get', self.base)['config']})
+        self.assertEqual(len(library.list_records('drone')), 1)
+        library.delete_project(self.project['id'])
+        self.assertEqual(library.list_records('drone'), [])

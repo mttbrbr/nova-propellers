@@ -99,6 +99,11 @@ def _sources(scenario):
                step('yaw_ref', 0.0, s['heading_step_deg'], s['heading_step_time_s'])]
 
 
+def _peak(values, mask):
+    """Largest magnitude where the mask holds; None when the event lies after the end of the simulation."""
+    return float(np.abs(values[mask]).max()) if mask.any() else None
+
+
 def flight(config, canonical=None, airfoil=None, cancelled=None):
     """Closed-loop flight of the scenario: time series, statistics and the rate-loop margins."""
     try:
@@ -129,7 +134,7 @@ def flight(config, canonical=None, airfoil=None, cancelled=None):
     reached = np.where(after & (np.abs(north - target) <= 0.1 * abs(target or 1)))[0]
     metrics = {'north_overshoot_pct': float((north.max() - target) / abs(target) * 100) if target else 0.0,
                'north_settling_s': float(times[reached[0]] - scenario['north_step_time_s']) if reached.size else None,
-               'gust_drift_m': float(np.abs(signals['east'][times >= scenario['gust_time_s']]).max()) if scenario['gust_east_m_s'] else 0.0,
+               'gust_drift_m': _peak(signals['east'], times >= scenario['gust_time_s']) if scenario['gust_east_m_s'] else 0.0,
                'max_tilt_deg': float(np.max(np.hypot(signals['roll'], signals['pitch']))),
                'heading_final_deg': float(signals['yaw'][-1]), 'altitude_error_max_m': float(np.abs(signals['altitude'] - scenario['altitude_m']).max()),
                'saturation_pct': float(np.mean(signals['mixer_saturated']) * 100),

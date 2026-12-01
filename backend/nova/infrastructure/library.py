@@ -260,7 +260,8 @@ ACTIVE_STATES = ('queued', 'running', 'cancelling')
 
 
 def delete_project(id):
-    """Remove a project with its simulations, geometry revisions, runs and run links.
+    """Remove a project with its simulations, geometry revisions, runs, run links and the structure and drone data of
+    its versions.
 
     Shared assets stay: they are content-addressed and may be referenced elsewhere.
     """
@@ -269,7 +270,8 @@ def delete_project(id):
         if not db.execute("SELECT id FROM nova_records WHERE id=? AND kind='project'", (id,)).fetchone():
             raise KeyError('Project not found')
         owned = []
-        for row in db.execute("SELECT id, kind, document FROM nova_records WHERE kind IN ('simulation', 'geometry', 'run', 'run_link')").fetchall():
+        for row in db.execute("SELECT id, kind, document FROM nova_records WHERE kind IN "
+                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone')").fetchall():
             document = json.loads(row['document'])
             if document.get('project_id') != id:
                 continue
