@@ -591,6 +591,31 @@ TEMPLATES['marine_bseries_selection'] = {
 }
 
 
+TEMPLATES['drone_battery_optimisation'] = {
+    'name': 'Quadcopter: battery size for the longest hover',
+    'description': 'The optimiser varies the battery capacity (its mass follows from a specific energy of 150 Wh/kg) and the '
+                   'blocks of the vehicle and of the performance re-run for every candidate: a heavier battery stores more energy '
+                   'but needs more power, so the longest hover lies inside the range.',
+    'nodes': [
+        _node('propeller', 'rotor_propeller', {}, 0, 0),
+        _node('optimiser', 'design_optimizer', {
+            'variables': [{'path': 'block:battery:capacity_mah', 'min': 2000.0, 'max': 40000.0}],
+            'objectives': [{'expression': 'hover_endurance_min', 'sense': 'maximize', 'weight': 1.0}],
+            'checks': [{'quantity': 'hover_throttle', 'operator': '<=', 'value': 0.75, 'severity': 'hard', 'label': 'Hover throttle'}],
+            'method': 'cobyla', 'max_evaluations': 60}, 280, 0),
+        _node('motor', 'drone_motor', {}, 0, 200),
+        _node('battery', 'drone_battery', {'mass_kg': None, 'specific_energy_wh_kg': 150.0}, 0, 380),
+        _node('vehicle', 'multirotor', {}, 280, 300),
+        _node('performance', 'drone_performance', {'speeds_m_s': [0.0]}, 560, 100),
+    ],
+    'edges': [
+        _edge('propeller', 'spec', 'optimiser', 'spec'), _edge('optimiser', 'spec', 'performance', 'spec'),
+        _edge('motor', 'motor', 'vehicle', 'motor'), _edge('battery', 'battery', 'vehicle', 'battery'),
+        _edge('vehicle', 'vehicle', 'performance', 'vehicle'),
+    ],
+}
+
+
 def templates():
     return [{'id': key, 'name': t['name'], 'description': t['description']} for key, t in TEMPLATES.items()]
 

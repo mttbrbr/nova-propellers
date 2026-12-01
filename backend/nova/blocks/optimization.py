@@ -118,6 +118,9 @@ class Evaluator:
         self.base, self.variables, self.checks = base_spec, variables, checks
         self.budget, self.cancelled = budget, cancelled
         self.downstream = DOWNSTREAM.get() if downstream else None
+        targets = {block_path(item['path'])[0] for item in variables if block_path(item['path']) is not None}
+        if targets and self.downstream is not None and hasattr(self.downstream, 'check'):
+            self.downstream.check(targets)  # a clear message before any evaluation
         self.overrides = overrides or {}
         self.history, self.cache = [], {}
         self.label = None

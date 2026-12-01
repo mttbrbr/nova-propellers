@@ -237,3 +237,28 @@ def test_lqr_flies_the_template_scenario():
     assert v['north_final'] == pytest.approx(5.0, abs=0.1)
     assert v['east_max'] < 0.2 and v['yaw_final'] == pytest.approx(45.0, abs=2.5)
     assert max(abs(v['roll_min']), abs(v['pitch_min']), v['roll_max'], v['pitch_max']) < 40  # clipped errors keep the tilt bounded
+
+
+# ------------------------------------------------------------------ optimisation across sections
+
+def test_battery_capacity_optimum_is_interior_and_outputs_follow_it():
+    """The battery is not downstream of the optimiser: it is re-run with its descendants for every candidate and
+    once more with the optimum, so every output belongs to the optimum."""
+    out = engine.execute(templates.template('drone_battery_optimisation'))
+    assert all(b['status'] == 'succeeded' for b in out['blocks'].values()), out['blocks']
+    best = out['blocks']['optimiser']['outputs']['values']
+    assert 12000 < best['battery_capacity_mah'] < 30000  # heavier batteries stop paying beyond about 20 Ah
+    battery = out['blocks']['battery']['outputs']['battery']
+    assert battery['capacity_mah'] == pytest.approx(best['battery_capacity_mah'])
+    assert battery['mass_kg'] == pytest.approx(battery['energy_wh'] / 150.0)
+    final = out['blocks']['performance']['outputs']['values']
+    assert final['hover_endurance_min'] == pytest.approx(best['hover_endurance_min'], rel=1e-9)
+
+
+def test_a_block_feeding_the_optimiser_cannot_be_a_variable():
+    workflow = templates.template('drone_battery_optimisation')
+    optimiser = next(n for n in workflow['nodes'] if n['id'] == 'optimiser')
+    optimiser['config']['variables'] = [{'path': 'block:propeller:geometry.blades', 'min': 2, 'max': 4}]
+    out = engine.execute(workflow)
+    assert out['blocks']['optimiser']['status'] == 'failed'
+    assert 'feeds optimiser' in out['blocks']['optimiser']['error']

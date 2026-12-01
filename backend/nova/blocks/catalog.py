@@ -325,10 +325,11 @@ BLOCKS = {
     'drone_battery': dict(
         family='specific', category='Drone', label='Battery',
         description='Battery pack: cells in series, capacity, internal resistance per cell, nominal cell voltage, usable fraction '
-                    'of the capacity and mass.',
+                    'of the capacity and mass; leave the mass empty and give the specific energy (Wh/kg) to make the mass follow '
+                    'the capacity (for sizing and optimisation).',
         inputs=[], outputs=[port('battery', 'battery')],
         defaults={'name': 'battery', 'cells': 4, 'capacity_mah': 5000.0, 'cell_resistance_ohm': 0.004, 'cell_voltage_v': 3.7,
-                  'usable_fraction': 0.8, 'mass_kg': 0.5}),
+                  'usable_fraction': 0.8, 'mass_kg': 0.5, 'specific_energy_wh_kg': None}),
     'multirotor': dict(
         family='specific', category='Drone', label='Multirotor vehicle',
         description='Rotor layout (single, coaxial, quad, hexa, octo in X or +, Y6, X8), arm length, masses, body drag area, '

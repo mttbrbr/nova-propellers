@@ -235,6 +235,15 @@ def motor_record(config):
 
 
 def battery_record(config):
+    """Battery pack; with `specific_energy_wh_kg` and no mass, the mass follows the stored energy (so that a capacity
+    can be optimised with its weight)."""
+    config = dict(config)
+    specific = config.get('specific_energy_wh_kg')
+    if config.get('mass_kg') in (None, 0, 0.0) and specific:
+        if not isinstance(specific, (int, float)) or not 20 <= specific <= 500:
+            raise DroneError('Battery: specific_energy_wh_kg must be in 20–500')
+        energy = float(config.get('cells') or 0) * float(config.get('cell_voltage_v') or 0) * float(config.get('capacity_mah') or 0) / 1000
+        config['mass_kg'] = energy / specific
     b = {k: config.get(k) for k in ('cells', 'capacity_mah', 'cell_resistance_ohm', 'cell_voltage_v', 'usable_fraction', 'mass_kg')}
     for key, value in b.items():
         if value is None or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:

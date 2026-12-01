@@ -748,29 +748,52 @@ def _schedule(checked, lookup):
     return order
 
 
-def _downstream(nid, checked, lookup, order, outputs, cancelled):
-    """Evaluator of the blocks downstream of an optimiser for candidate outputs of that optimiser."""
-    children = {}
+def _graph(checked):
+    children, parents = {}, {}
     for target, ports in checked['inbound'].items():
         for src, _ in ports.values():
             children.setdefault(src, set()).add(target)
-    reach, stack = set(), [nid]
+            parents.setdefault(target, set()).add(src)
+    return children, parents
+
+
+def _closure(start, links):
+    reach, stack = set(), list(start)
     while stack:
-        for child in children.get(stack.pop(), ()):
-            if child not in reach:
-                reach.add(child)
-                stack.append(child)
-    chain = [n for n in order if n in reach]
-    for m in chain:
+        for nxt in links.get(stack.pop(), ()):
+            if nxt not in reach:
+                reach.add(nxt)
+                stack.append(nxt)
+    return reach
+
+
+def _downstream(nid, checked, lookup, order, outputs, cancelled):
+    """Evaluator of the blocks downstream of an optimiser for candidate outputs of that optimiser. A block whose
+    settings are optimised is re-run with its descendants even when it does not depend on the optimiser (a motor or a
+    battery beside the rotor); blocks upstream of the optimiser cannot be optimised, as they feed it."""
+    children, parents = _graph(checked)
+    below = _closure([nid], children)
+    above = _closure([nid], parents)
+    for m in below:
         if lookup[m]['type'] in SUBGRAPH:
             raise BlockError(f'Optimiser {m} is downstream of optimiser {nid}: nested optimisation is not supported')
+
+    def check(targets):
+        for target in targets:
+            if target not in lookup:
+                raise BlockError(f'Unknown block {target} in the optimiser variables')
+            if target == nid or target in above:
+                raise BlockError(f'Block {target} feeds optimiser {nid}: only blocks it does not depend on can be optimised')
 
     def evaluate_chain(own, settings=None):
         local = {**outputs, nid: own}
         record, feasible, violation = {}, True, 0.0
-        for target in settings or {}:
-            if target not in chain:
-                raise BlockError(f'Block {target} is not downstream of optimiser {nid}: only blocks after it can be optimised')
+        targets = set(settings or {})
+        check(targets)
+        reach = below | targets | _closure(targets, children)
+        if any(lookup[m]['type'] in SUBGRAPH for m in reach - {nid}):
+            raise BlockError('An optimised block feeds another optimiser: nested optimisation is not supported')
+        chain = [n for n in order if n in reach and n != nid]
         for m in chain:
             node = with_settings(lookup[m], (settings or {}).get(m))
             inbound = checked['inbound'][m]
@@ -787,6 +810,7 @@ def _downstream(nid, checked, lookup, order, outputs, cancelled):
                 feasible = False
                 violation += penalty(node.get('config', {}).get('checks') or [], args['values'])
         return record, feasible, violation
+    evaluate_chain.check = check
     return evaluate_chain
 
 
@@ -825,6 +849,20 @@ def with_settings(node, settings):
     return node
 
 
+def _rerun_with_optimum(targets, checked, lookup, outputs, blocks, cancelled):
+    """Optimised blocks that ran before the optimiser (independent branches), and their descendants that ran too, run
+    again with the optimum settings so that every output belongs to the optimum."""
+    children, _ = _graph(checked)
+    again = targets | _closure(targets, children)
+    for m in [n for n in checked['order'] if n in again and n in outputs]:
+        node = lookup[m]
+        args = {port: outputs[src][out] for port, (src, out) in checked['inbound'][m].items()}
+        started = time.perf_counter()
+        result = LONG[node['type']](node, args, cancelled) if node['type'] in LONG else HANDLERS[node['type']](node, args)
+        outputs[m] = result
+        blocks[m] = {**blocks.get(m, {}), 'status': 'succeeded', 'outputs': result, 'seconds': round(time.perf_counter() - started, 4)}
+
+
 def execute(workflow, *, progress=None, cancelled=None):
     checked = validate(workflow)
     lookup = {node['id']: node for node in workflow['nodes']}
@@ -861,8 +899,11 @@ def execute(workflow, *, progress=None, cancelled=None):
                 if not result['report']['feasible'] and node.get('config', {}).get('on_violation') == 'stop':
                     status = 'violated'
             outputs[nid] = result
-            for target, settings in (result.get('block_settings') or {}).items() if node['type'] in SUBGRAPH else ():
+            optimum = (result.get('block_settings') or {}) if node['type'] in SUBGRAPH else {}
+            for target, settings in optimum.items():
                 lookup[target] = with_settings(lookup[target], settings)  # downstream blocks run with the optimum
+            if optimum:
+                _rerun_with_optimum(set(optimum), checked, lookup, outputs, blocks, cancelled)
             blocks[nid] = {'status': status, 'outputs': result, 'seconds': round(time.perf_counter() - started, 4)}
         except InterruptedError:
             raise
