@@ -38,6 +38,25 @@ class BladeStructure(unittest.TestCase):
         self.assertLess(abs(out['edge_error_pct']), TOLERANCE['first_edge'], out)
 
 
+class CompositeSections(unittest.TestCase):
+    def test_blade_from_the_windio_layup(self):
+        out = iea15.composite_blade(_data())
+        self.assertLess(abs(out['mass_kg_error_pct']), TOLERANCE['composite_mass'], out['nova'])
+        self.assertLess(abs(out['flap_hz_error_pct']), TOLERANCE['composite_flap'], out['nova'])
+        self.assertLess(abs(out['edge_hz_error_pct']), TOLERANCE['composite_edge'], out['nova'])
+        root = out['sections'][0]  # the root cylinder: thin-wall theory is exact there
+        for key in ('mass_kg_m', 'EA_n', 'EI_flap_nm2', 'EI_edge_nm2', 'GJ_nm2'):
+            self.assertLess(abs(root[f'{key}_error_pct']), 0.5, key)
+
+
+class SteadyAeroelastic(unittest.TestCase):
+    def test_flexible_rotor_in_region_two(self):
+        for row in iea15.steady_aeroelastic(_data(), winds=(7.43, 8.42)):
+            self.assertTrue(row['converged'])
+            self.assertLess(abs(row['cp_error_pct']), TOLERANCE['steady_aeroelastic'], row)
+            self.assertLess(abs(row['ct_error_pct']), TOLERANCE['steady_aeroelastic'], row)
+
+
 class Provenance(unittest.TestCase):
     def test_manifest_matches_the_pinned_files(self):
         pinned = {f['path']: f['sha256'] for f in CASE['sources']['definition']['files']}

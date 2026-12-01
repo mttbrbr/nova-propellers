@@ -189,10 +189,19 @@ def _flow(mode, st, phi, V, omega, r):
     return through, tangential, a, 1 - tangential / (omega * r)
 
 
-def solve_axial(rotor: AxialRotor, *, mode, velocity_m_s, rpm, fluid: Fluid, corrections: AxialCorrections):
+def solve_axial(rotor: AxialRotor, *, mode, velocity_m_s, rpm, fluid: Fluid, corrections: AxialCorrections, precone_deg=0.0,
+                tilt_deg=0.0):
+    """Steady BEM of an axial rotor. Precone β and shaft tilt γ (azimuth-averaged, as in CCBlade without yaw): every
+    element sees the wind component V cos γ cos β normal to its rotation plane; radii are those of the rotor plane
+    (projected), so the span of an element is dr / cos β and its torque Ft r dr / cos β, while its thrust stays Fn dr.
+    Coefficients are referred to the free-stream speed and the projected disc."""
     if mode not in ('turbine', 'propeller'):
         raise ValueError('Mode must be turbine or propeller')
-    V = float(velocity_m_s)
+    cone, tilt = math.radians(float(precone_deg)), math.radians(float(tilt_deg))
+    if not (abs(cone) < math.radians(30) and abs(tilt) < math.radians(30)):
+        raise ValueError('Precone and shaft tilt must be within ±30°')
+    free_V = float(velocity_m_s)
+    V = free_V * math.cos(cone) * math.cos(tilt)
     omega = 2 * math.pi * float(rpm) / 60.0
     if not math.isfinite(V) or not math.isfinite(omega) or omega <= 0:
         raise ValueError('Rotational speed must be positive and velocity finite')
@@ -204,7 +213,7 @@ def solve_axial(rotor: AxialRotor, *, mode, velocity_m_s, rpm, fluid: Fluid, cor
     inner = (rotor.radius_m > rotor.hub_radius_m + 1e-9) & (rotor.radius_m < R - 1e-9) & (rotor.chord_m > 0)
     r, chord = rotor.radius_m[inner], rotor.chord_m[inner]
     theta = np.radians(rotor.twist_deg[inner] + rotor.pitch_deg)
-    tsr = omega * R / V if V > 0 else math.inf
+    tsr = omega * R / V if V > 0 else math.inf  # local (normal-component) tip-speed ratio for the tip-loss model
     slope = lift_slope(rotor.section, r) if corrections.rotational_augmentation != 'none' else 2 * math.pi
     alpha0 = zero_lift_angle(rotor.section, r) if corrections.rotational_augmentation != 'none' else 0.0
     args = (mode, rotor, fluid, corrections)
@@ -215,7 +224,7 @@ def solve_axial(rotor: AxialRotor, *, mode, velocity_m_s, rpm, fluid: Fluid, cor
     W = np.hypot(axial, tangential)
     q = 0.5 * fluid.density_kg_m3 * W**2
     dT = rotor.blades * q * chord * st['cn']
-    dQ = rotor.blades * q * chord * st['ct'] * r
+    dQ = rotor.blades * q * chord * st['ct'] * r / math.cos(cone)
     # Loads vanish at the hub and tip ends of the blade.
     nodes = np.concatenate([[max(rotor.hub_radius_m, rotor.radius_m[0])], r, [R]])
     thrust = float(np.trapezoid(np.concatenate([[0], dT, [0]]), nodes))
@@ -226,11 +235,11 @@ def solve_axial(rotor: AxialRotor, *, mode, velocity_m_s, rpm, fluid: Fluid, cor
     n, D = rpm / 60.0, 2 * R
     coefficients = {'KT': thrust / (rho * n**2 * D**4), 'KQ': torque / (rho * n**2 * D**5),
                     'CP_prop': power / (rho * n**3 * D**5)}
-    if V > 0:
-        coefficients.update(J=V / (n * D), CP=power / (0.5 * rho * area * V**3), CT=thrust / (0.5 * rho * area * V**2),
-                            CQ=torque / (0.5 * rho * area * R * V**2), TSR=tsr)
+    if free_V > 0:
+        coefficients.update(J=free_V / (n * D), CP=power / (0.5 * rho * area * free_V**3), CT=thrust / (0.5 * rho * area * free_V**2),
+                            CQ=torque / (0.5 * rho * area * R * free_V**2), TSR=omega * R / free_V)
     if mode == 'propeller':
-        coefficients['efficiency'] = (thrust * V / power) if V > 0 and power > 0 else None
+        coefficients['efficiency'] = (thrust * free_V / power) if free_V > 0 and power > 0 else None
         ideal = thrust * math.sqrt(max(thrust, 0) / (2 * rho * area)) if V == 0 else None
         coefficients['figure_of_merit'] = (ideal / power) if ideal is not None and power > 0 else None
     warnings = []
@@ -249,8 +258,9 @@ def solve_axial(rotor: AxialRotor, *, mode, velocity_m_s, rpm, fluid: Fluid, cor
     } for i in range(r.size)]
     return {
         'mode': mode, 'performance': {'thrust_n': thrust, 'torque_nm': torque, 'power_w': power},
-        'operating': {'velocity_m_s': V, 'rpm': float(rpm), 'omega_rad_s': omega, 'tip_speed_m_s': omega * R,
-                      'tip_speed_ratio': tsr if math.isfinite(tsr) else None},
+        'operating': {'velocity_m_s': free_V, 'rpm': float(rpm), 'omega_rad_s': omega, 'tip_speed_m_s': omega * R,
+                      'tip_speed_ratio': omega * R / free_V if free_V > 0 else None,
+                      **({'precone_deg': float(precone_deg), 'tilt_deg': float(tilt_deg), 'normal_velocity_m_s': V} if cone or tilt else {})},
         'coefficients': coefficients, 'stations': stations, 'converged': bool(solved.all()),
         'solidity': rotor.solidity, 'warnings': warnings,
     }

@@ -64,3 +64,42 @@ version, the solver configuration and the pass/fail criteria.
 
 The full protocol and the reviewed results are in `VALIDATION.md` and
 `verification/bemt-pre-experimental-verification.md` in the repository.
+
+### Code-to-code checks: IEA Wind 15-MW reference turbine
+
+The definition of the IEA 15-MW reference turbine [Gaertner et al., NREL/TP-5000-75698, International Energy
+Agency, 2020; data: IEA Wind TCP Task 37, `IEAWindTask37/IEA-15-240-RWT`, Apache-2.0] is a public, documented
+turbine computed with other codes (CCBlade, PreComp/VABS, BModes, OpenFAST). Nova fetches the windIO definition,
+the tabular summary and the v1.0 ElastoDyn blade file at pinned commits, checks their SHA-256 and keeps them in the
+local-only reference-data folder (`python -m validation.iea15`); the case manifest
+`validation/cases/iea15_reference_turbine.json` lists sources, licence, quoted values and tolerances declared
+before the comparison. These are **code-to-code** checks, not validation against measurements.
+
+:::{table} IEA 15-MW checks
+:name: tab-iea15
+
+| Check | Nova | Reference | Difference | Tolerance |
+|---|---|---|---|---|
+| Design-point CP (rigid steady BEM, TSR 9, pitch 0°) | 0.4878 | 0.489 (CCBlade, report) | −0.2 % | 1 % |
+| Design-point CT | 0.7956 | 0.799 (CCBlade, report) | −0.4 % | 1 % |
+| Blade mass, v1.0 properties | 65 208 kg | 65 250 kg (report) | −0.06 % | 1 % |
+| First flapwise frequency, clamped, v1.0 | 0.558 Hz | 0.555 Hz (BModes, report) | +0.6 % | 2 % |
+| First edgewise frequency, clamped, v1.0 | 0.645 Hz | 0.642 Hz (BModes, report) | +0.4 % | 2 % |
+| Blade mass from Nova's composite sections (windIO layup) | 68.1 t | 66.9 t (beam properties) | +1.8 % | 5 % |
+| First flap frequency, composite sections vs beam properties (same solver) | 0.532 Hz | 0.519 Hz | +2.5 % | 5 % |
+| First edge frequency, composite sections vs beam properties (same solver) | 0.739 Hz | 0.726 Hz | +1.7 % | 5 % |
+| Steady aeroelastic CP, region 2 (7.4 / 8.4 m/s) | 0.4706 / 0.4658 | 0.4616 (OpenFAST) | +1.9 / +0.9 % | 3 % |
+| Steady aeroelastic CT, region 2 (7.4 / 8.4 m/s) | 0.7766 / 0.7702 | 0.7783 (OpenFAST) | −0.2 / −1.0 % | 3 % |
+:::
+
+Section by section the thin-wall composite model differs from the reference beam properties by about ±11 % in
+mass and axial stiffness, +1 to +10 % in flapwise stiffness (+17 % in the root transition), within ±15 % in
+edgewise stiffness up to 80 % span but −15 to −43 % on the outer blade, and −21 to +15 % in torsion; at the
+root cylinder, where thin-wall theory is exact, every quantity agrees within 0.1 %. The tabulated steady-state
+performance of the repository comes from OpenFAST with flexible blades, 6° tilt, 4° precone and 4 m prebend: Nova's
+rigid BEM with tilt and precone is 3.5 % higher in power and 1.3 % in thrust in region 2; the steady aeroelastic
+model (flexible blade, prebend) closes most of the gap (table above) and stays within +3 to +7 % at high pitch
+(17–25 m/s), where blade torsion and in-plane deflection, not modelled, matter more. These comparisons led to four
+model changes: shell walls lie inside the outer surface at the stiffness centroid of their stack (their lengths and
+the torsion cells measured there); imported polars that cover ±180° are used as given; the BEM accounts for precone
+and shaft tilt; the steady aeroelastic model accounts for prebend and tilt.

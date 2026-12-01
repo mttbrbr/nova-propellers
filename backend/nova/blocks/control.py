@@ -712,7 +712,7 @@ def load_cases(node, args, cancelled=None):
     if total > int(config['max_simulations']):
         raise ControlBlockError(f'{total} simulations exceed max_simulations ({config["max_simulations"]})')
     rows, life_terms, extremes, energy, extrapolated = [], {k: 0.0 for k in fatigue_signals}, {}, 0.0, {}
-    histories, sources = [], {}
+    histories, sources, weak = [], {}, []
     hours = 365.25 * 24
     done = 0
     for case in cases:
@@ -807,6 +807,16 @@ def load_cases(node, args, cancelled=None):
                 except ex.ExtremesError as exc:
                     raise ControlBlockError(f'{name}, {signal}: {exc}') from exc
                 extrapolated[f'{signal}_extrapolated_{years:g}y'] = level
+                # IEC 61400-1 asks for at least one hour of simulation per wind-speed bin (e.g. six 10-min seeds); a tail
+                # fitted on few peaks extrapolates far beyond the data
+                hours = min(len(by_speed[V]) for V in speeds) * span / 3600
+                tail = min(int(round(m['tail_share'] * len(m['peaks']))) for m in models)
+                observed = max(m['max'] for m in models)
+                reliable = hours >= 1.0 and tail >= EXTRAPOLATION_MIN_TAIL
+                extrapolated[f'{signal}_extrapolation_reliable'] = 1.0 if reliable else 0.0
+                if not reliable:
+                    weak.append(f'{signal}: {hours * 60:.3g} min per wind speed, {tail} tail peaks, return level {level / observed:.3g} × the '
+                                'largest simulated value')
                 low, high = extremes.get(signal, (math.inf, -math.inf))
                 if gamma * level > high:
                     sources[signal] = f'{name}: {years:g}-year return level × {gamma:g}'
@@ -831,6 +841,9 @@ def load_cases(node, args, cancelled=None):
              'case (peaks between mean up-crossings, Weibull tail fitted over μ + 1.4σ, Weibull-weighted long-term distribution, '
              'maxima only); dynamic AEP '
              'from the mean power of the power-production fatigue cases (availability 100 %)']
+    if weak:
+        notes.insert(0, 'Extrapolation on too little data (IEC 61400-1 asks for at least one hour per wind speed and a well-populated '
+                        'tail): ' + '; '.join(weak) + '. Treat these return levels as indicative and lengthen the simulations or add seeds')
     standing = sorted({str(c.get('name', 'DLC')) for c in cases if c.get('operation', 'parked' if c.get('parked') else 'power_production') != 'power_production'})
     if standing:
         notes.append(f'Parked / idling cases ({", ".join(standing)}): pitch and generator-torque commands replaced by constants '
@@ -860,6 +873,7 @@ def _envelope(t, signals, points):
 
 
 OPERATIONS = ('power_production', 'parked', 'idling')
+EXTRAPOLATION_MIN_TAIL = 20  # peaks above the fitting threshold, at the worst-sampled wind speed
 PLANTS = ('aeroelastic_turbine', 'rotor_plant')
 
 

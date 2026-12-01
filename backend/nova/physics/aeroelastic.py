@@ -16,7 +16,8 @@ changes those loads. Each iteration
 until the cone and twist angles settle (under-relaxed fixed point). Thrust is ∫ f_n cos β ds, torque
 ∫ f_t r ds, both over the blade length; coefficients refer to the undeformed rotor area.
 
-Not modelled: prebend, sweep, in-plane (edgewise) deflection in the aerodynamics, the propeller moment and
+Prebend (an unloaded out-of-plane offset along the span) adds its slope to the cone; shaft tilt γ reduces the normal
+wind to V cos γ (azimuth-averaged). Not modelled: sweep, in-plane (edgewise) deflection in the aerodynamics, the propeller moment and
 bend–twist coupling in the torsion, gravity, unsteady effects.
 """
 import math
@@ -55,7 +56,8 @@ def _bemt(rotor, fluid, corrections, *, V, omega, r, s, chord, theta):
             'alpha_deg': st['alpha'], 'a': a, 'phi': phi, 'solved': solved}
 
 
-def solve(spec, blade, *, precone_deg=0.0, relaxation=0.5, iterations=40, tolerance=1e-5, twist=None, attachments=()):
+def solve(spec, blade, *, precone_deg=0.0, relaxation=0.5, iterations=40, tolerance=1e-5, twist=None, attachments=(), prebend=None,
+          tilt_deg=0.0):
     """Steady aeroelastic operating point of a HAWT; returns coefficients, deflections and the rigid reference."""
     built, rotor, fluid = rotors.build(rotors.merged(spec))
     if built['kind'] != 'hawt':
@@ -75,19 +77,24 @@ def solve(spec, blade, *, precone_deg=0.0, relaxation=0.5, iterations=40, tolera
     fraction = np.array([row[0] for row in blade['stations']])
     gj = np.interp(x, fraction, extended['torsional_stiffness_nm2']) if 'torsional_stiffness_nm2' in extended else None
     offset = np.interp(x, fraction, extended['elastic_axis_offset_m']) if 'elastic_axis_offset_m' in extended else np.zeros_like(x)
-    beta = np.full_like(s, math.radians(precone_deg))
+    # prebend: out-of-plane offset of the unloaded blade (m, positive downwind, negative towards the wind) as a function of
+    # the span fraction; its slope adds to the cone of every element
+    bend = np.asarray(prebend(x), float) if callable(prebend) else np.zeros_like(x) if prebend is None else np.interp(x, *prebend)
+    bend_slope = np.gradient(bend, s) if np.any(bend) else np.zeros_like(s)
+    beta = math.radians(precone_deg) + np.arctan(bend_slope)
+    normal_V = V * math.cos(math.radians(tilt_deg))
     twist_e = np.zeros_like(s)
     history = []
     for step in range(iterations):
         grid = np.concatenate([[0.0], s])
         cos_grid = np.concatenate([[math.cos(beta[0])], np.cos(beta)])
         r = hub + np.concatenate([[0.0], np.cumsum((cos_grid[1:] + cos_grid[:-1]) / 2 * np.diff(grid))])[1:]
-        f = _bemt(rotor, fluid, corrections, V=V * np.cos(beta), omega=omega, r=r, s=s, chord=chord, theta=theta0 - twist_e)
+        f = _bemt(rotor, fluid, corrections, V=normal_V * np.cos(beta), omega=omega, r=r, s=s, chord=chord, theta=theta0 - twist_e)
         positions = np.concatenate([[0.0], x, [1.0]])
         pad = lambda v: np.concatenate([[v[0]], v, [0.0]])  # noqa: E731
         xs, w, v = flexible.deflection(beam, omega=omega, hub_radius=hub, positions=positions, loads_out=pad(f['fn']), loads_in=pad(f['ft']))
         slope = np.gradient(w, xs * L)
-        new_beta = math.radians(precone_deg) + np.arctan(np.interp(x, xs, slope))
+        new_beta = math.radians(precone_deg) + np.arctan(np.interp(x, xs, slope) + bend_slope)
         new_twist = twist_e
         if gj is not None:
             moment = f['chord_normal'] * offset

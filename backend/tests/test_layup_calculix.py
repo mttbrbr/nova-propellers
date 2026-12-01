@@ -34,7 +34,8 @@ DAT = """
 class Sections(unittest.TestCase):
     def test_thin_circular_tube(self):
         p = properties(2.0, '0012', shell=STEEL, blend=0.0, points=400)
-        r, t = 1.0, 0.01
+        t = 0.01
+        r = 1.0 - t / 2  # the outline is the outer surface: the wall's mid-surface radius
         self.assertAlmostEqual(p['EI_flap_nm2'] / (math.pi * r**3 * t * 2e11), 1.0, delta=1e-4)
         self.assertAlmostEqual(p['EI_edge_nm2'] / (math.pi * r**3 * t * 2e11), 1.0, delta=1e-4)
         self.assertAlmostEqual(p['GJ_nm2'] / (2 * math.pi * r**3 * t * 8e10), 1.0, delta=1e-4)

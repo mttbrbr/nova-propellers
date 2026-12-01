@@ -208,12 +208,13 @@ def performance_reference(data: dict) -> list[dict]:
 
 
 def compare_performance(data: dict, stations: int = 40) -> dict:
-    """Nova's BEMT at every reference operating point (same wind, pitch and rotor speed): aerodynamic power and thrust."""
+    """Nova's rigid BEMT (4° precone, 6° tilt) at every reference operating point (same wind, pitch and rotor speed):
+    aerodynamic power and thrust. The reference blades are flexible, so this measures the rigid-blade gap."""
     from nova.physics import rotors
     spec = rotor_spec(data, stations)
     rows = []
     for ref in performance_reference(data):
-        case = {**spec, 'geometry': {**spec['geometry'], 'pitch_deg': ref['pitch_deg']},
+        case = {**spec, 'geometry': {**spec['geometry'], 'pitch_deg': ref['pitch_deg'], 'precone_deg': 4.0, 'shaft_tilt_deg': 6.0},
                 'operating': {'velocity_m_s': ref['wind_m_s'], 'rpm': ref['rpm']}}
         result = rotors.analyze(case)
         perf = result['performance']
@@ -284,3 +285,225 @@ if __name__ == '__main__':  # python -m validation.iea15: fetch the pinned refer
     reference = load()
     print('design point', design_point(reference))
     print('blade (v1.0)', blade_modes_report(reference))
+
+
+# ------------------------------------------------------------------ composite blade sections
+
+def _grid(item, x, default=None):
+    if item is None:
+        return default
+    if isinstance(item, (int, float)):
+        return float(item)
+    return float(np.interp(x, item['grid'], item['values']))
+
+
+class WindIOBlade:
+    """The windIO blade structure resolved at a span station: airfoil outline, laminate at every point of the outline
+    (layers placed by their non-dimensional arc position, from the suction-side trailing edge, s = 0, round the leading
+    edge to the pressure-side trailing edge, s = 1) and the shear webs."""
+
+    def __init__(self, model: dict):
+        from nova.physics.layup import stiffness
+        blade = model['components']['blade']
+        self.shape = blade['outer_shape']
+        self.structure = blade['structure']
+        self.length = float(blade['reference_axis']['z']['values'][-1])
+        self.anchors = {a['name']: a for a in self.structure['anchors']}
+        for web in self.structure['webs']:
+            for a in web.get('anchors') or []:
+                self.anchors.setdefault(a['name'], a)
+        self.plies = {}
+        for m in model['materials']:
+            if m['name'] not in {layer['material'] for layer in self.structure['layers']}:
+                continue
+            if m.get('orth'):
+                E, G, nu = m['E'], m['G'], m['nu']
+                material = {'E1_pa': E[0], 'E2_pa': E[1], 'G12_pa': G[0], 'nu12': nu[0], 'density_kg_m3': m['rho']}
+            else:
+                material = {'E_pa': m['E'], 'G_pa': m['G'], 'density_kg_m3': m['rho']}
+            self.plies[m['name']] = stiffness(material, m['name'])
+        foils = {a['name']: a for a in model['airfoils']}
+        family = sorted({e['name'] for e in self.shape['airfoils']}, key=lambda n: foils[n]['rthick'])
+        self.family = [(foils[n]['rthick'], foils[n]['coordinates']) for n in family]
+
+    def _arc(self, ref, x, handle):
+        if isinstance(ref, dict) and 'anchor' in ref:
+            anchor = self.anchors[ref['anchor']['name']]
+            return _grid(anchor[ref['anchor']['handle']], x)
+        return _grid(ref, x)
+
+    def coordinates(self, x, points=161):
+        """Airfoil at span fraction x, blended in relative thickness between the two neighbouring airfoils of the family."""
+        from nova.physics.section_properties import coordinate_outline
+        t = _grid(self.shape['rthick'], x)
+        ts = [f[0] for f in self.family]
+        t = min(max(t, ts[0]), ts[-1])
+        k = int(np.clip(np.searchsorted(ts, t) - 1, 0, len(ts) - 2))
+        w = (t - ts[k]) / (ts[k + 1] - ts[k]) if ts[k + 1] > ts[k] else 0.0
+        (ua, la), (ub, lb) = (coordinate_outline(self.family[i][1], points) for i in (k, k + 1))
+        upper, lower = (1 - w) * ua + w * ub, (1 - w) * la + w * lb
+        loop = np.vstack([upper[::-1], lower[1:]])
+        return {'x': loop[:, 0].tolist(), 'y': loop[:, 1].tolist()}
+
+    def section(self, x, points=161):
+        """Arguments of nova.physics.section_properties.properties for the station at span fraction x."""
+        from nova.physics.layup import Laminate
+        from nova.physics.section_properties import coordinate_outline
+        chord = _grid(self.shape['chord'], x)
+        coords = self.coordinates(x, points)
+        upper, lower = coordinate_outline(coords, 400)
+
+        def arcs(curve):
+            return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(curve, axis=0).T))])
+        su, sl = arcs(upper), arcs(lower)
+        total = su[-1] + sl[-1]
+
+        def nd_arc(y, surface):
+            if surface == 'upper':
+                return (su[-1] - np.interp(y, upper[:, 0], su)) / total
+            return (su[-1] + np.interp(y, lower[:, 0], sl)) / total
+
+        def chord_at(s):
+            arc = s * total
+            if arc <= su[-1]:
+                return float(np.interp(su[-1] - arc, su, upper[:, 0])), 'upper'
+            return float(np.interp(arc - su[-1], sl, lower[:, 0])), 'lower'
+
+        shell = []
+        for layer in self.structure['layers']:
+            if 'web' in layer:
+                continue
+            t = _grid(layer.get('thickness'), x, 0.0)
+            if t <= 0:
+                continue
+            a, b = self._arc(layer['start_nd_arc'], x, 'start'), self._arc(layer['end_nd_arc'], x, 'end')
+            shell.append((min(a, b), max(a, b), t, _grid(layer.get('fiber_orientation'), x, 0.0), layer['material']))
+        cache = {}
+
+        def region(y, surface):
+            s = 0.0 if surface == 'te' else nd_arc(min(max(y, 0.0), 1.0), surface)
+            key = tuple(i for i, (a, b, *_rest) in enumerate(shell) if a - 1e-9 <= s <= b + 1e-9)
+            if key not in cache:
+                laminate = Laminate()
+                for i in key:
+                    a, b, t, angle, material = shell[i]
+                    Q, rho = self.plies[material]
+                    laminate.add(Q, rho, t, angle, material)
+                wall = laminate.wall()
+                if wall is None:
+                    raise ValueError(f'No laminate at span {x:.3f}, arc {s:.3f}')
+                wall['components'] = [shell[i][4] for i in key]
+                cache[key] = wall
+            return cache[key]
+
+        webs = []
+        for web in self.structure['webs']:
+            layers = [l for l in self.structure['layers'] if l.get('web') == web['name']]
+            laminate = Laminate()
+            for layer in layers:
+                t = _grid(layer.get('thickness'), x, 0.0)
+                if t > 0:
+                    Q, rho = self.plies[layer['material']]
+                    laminate.add(Q, rho, t, _grid(layer.get('fiber_orientation'), x, 0.0), layer['material'])
+            wall = laminate.wall()
+            if wall is None:
+                continue
+            start, end = self._arc(web['start_nd_arc'], x, 'start'), self._arc(web['end_nd_arc'], x, 'end')
+            (ys, _), (yp, _) = chord_at(start), chord_at(end)
+            webs.append({'position': 0.5 * (ys + yp), 'E_pa': wall['E'], 'G_pa': wall['G'], 'density_kg_m3': wall['rho'],
+                         'thickness_m': wall['t'], 'materials': wall['materials'], 'name': web['name']})
+        return {'chord': chord, 'code': coords, 'region': region, 'webs': webs}
+
+
+def beam_reference(data: dict) -> list[dict]:
+    """Section properties of the repository's beam model (BeamDyn 6×6 matrices at the reference axis), reduced to the
+    quantities of a thin-wall section analysis: mass per length, EA, the principal bending stiffnesses about the
+    neutral axis (Schur complement of the axial term) and the torsional stiffness about the shear centre."""
+    sheet = data['tabular']['Blade Structural Properties']
+    header = sheet[1]
+    out = []
+    for row in sheet[2:]:
+        if not row or not isinstance(row[0], float):
+            continue
+        r = dict(zip(['s'] + header[1:], row))
+        K = np.array([[r[f'K_{min(i, j)}{max(i, j)}'] for j in range(1, 7)] for i in range(1, 7)])
+        axial = K[2, 2]
+        bending = K[3:5, 3:5] - np.outer(K[2, 3:5], K[2, 3:5]) / axial
+        lo, hi = np.linalg.eigvalsh(bending)
+        shear = K[0:2, 0:2]
+        torsion = K[5, 5] - K[5, 0:2] @ np.linalg.solve(shear, K[0:2, 5])
+        out.append({'fraction': r['s'], 'mass_kg_m': r['M_11'], 'EA_n': axial, 'EI_flap_nm2': lo, 'EI_edge_nm2': hi, 'GJ_nm2': torsion})
+    return out
+
+
+def compare_sections(data: dict, points: int = 161) -> list[dict]:
+    """Nova's thin-wall composite section (classical lamination theory, multi-cell torsion) from the windIO layup,
+    against the repository's beam properties at the same span stations."""
+    from nova.physics.section_properties import properties
+    blade = WindIOBlade(data['model'])
+    rows = []
+    for ref in beam_reference(data):
+        x = ref['fraction']
+        args = blade.section(x, points)
+        p = properties(args['chord'], args['code'], region=args['region'], webs=args['webs'], points=points)
+        row = {'fraction': x, 'chord_m': args['chord'], 'webs': len(args['webs'])}
+        for key in ('mass_kg_m', 'EA_n', 'EI_flap_nm2', 'EI_edge_nm2', 'GJ_nm2'):
+            row[key] = p[key]
+            row[f'{key}_reference'] = ref[key]
+            row[f'{key}_error_pct'] = (p[key] / ref[key] - 1) * 100
+        rows.append(row)
+    return rows
+
+
+def composite_blade(data: dict) -> dict:
+    """Blade-level effect of the section model: mass and first clamped flap and edge frequencies of the blade built from
+    Nova's composite sections, against the same beam solver fed with the repository's beam properties."""
+    from nova.adapters import openfast_structure as st
+    from nova.blocks import structural
+    rows = compare_sections(data)
+    reference = beam_reference(data)
+    spec = rotor_spec(data, 20)
+    length = float(data['model']['components']['blade']['reference_axis']['z']['values'][-1])
+
+    def evaluate(items):
+        stations = [{'span_fraction': r['fraction'], 'mass_per_length_kg_m': r['mass_kg_m'], 'flap_stiffness_nm2': r['EI_flap_nm2'],
+                     'edge_stiffness_nm2': r['EI_edge_nm2']} for r in items]
+        blade = st.blade_record({'stations': stations, 'tip_mass_kg': 0.0, 'flap_damping_pct': 0.0, 'edge_damping_pct': 0.0})
+        out = structural.blade_modes({'config': {'flap_modes': 1, 'edge_modes': 1, 'torsion_modes': 0}}, {'blade': blade, 'spec': spec})
+        modes = {m['label']: m['frequency_hz'] for m in out['modal']['modes']}
+        mass = float(np.trapezoid([s['mass_per_length_kg_m'] for s in stations], [s['span_fraction'] * length for s in stations]))
+        return {'mass_kg': mass, 'flap_hz': modes['Blade flap 1'], 'edge_hz': modes['Blade edge 1']}
+    nova, ref = evaluate(rows), evaluate(reference)
+    return {'nova': nova, 'reference': ref, 'sections': rows,
+            **{f'{k}_error_pct': (nova[k] / ref[k] - 1) * 100 for k in nova}}
+
+
+def steady_aeroelastic(data: dict, winds=None) -> list[dict]:
+    """Nova's steady aeroelastic rotor (BEM on the deflected blade, rotating beam with the repository's beam properties,
+    4° precone, 6° shaft tilt, the 4 m prebend) at the reference operating points, against the repository's steady-state
+    performance (OpenFAST with flexible blades and ROSCO)."""
+    from nova.adapters import openfast_structure as st
+    from nova.physics import aeroelastic
+    model = data['model']
+    blade_def = model['components']['blade']
+    shape = blade_def['outer_shape']
+    stations = [{'span_fraction': r['fraction'], 'mass_per_length_kg_m': r['mass_kg_m'], 'flap_stiffness_nm2': r['EI_flap_nm2'],
+                 'edge_stiffness_nm2': r['EI_edge_nm2']} for r in beam_reference(data)]
+    blade = st.blade_record({'stations': stations, 'tip_mass_kg': 0.0, 'flap_damping_pct': 3.0, 'edge_damping_pct': 3.0})
+    axis = blade_def['reference_axis']['x']
+    cone = float(model['components']['hub'].get('cone_angle', 0.0))
+    tilt = float(model['components'].get('drivetrain', {}).get('outer_shape', {}).get('uptilt', math.radians(6.0)))
+    tilt = math.degrees(tilt) if tilt < 1.0 else tilt
+    spec = rotor_spec(data)
+    rows = []
+    for ref in performance_reference(data):
+        if winds is not None and not any(abs(ref['wind_m_s'] - w) < 0.05 for w in winds):
+            continue
+        case = {**spec, 'geometry': {**spec['geometry'], 'pitch_deg': ref['pitch_deg']}, 'operating': {'velocity_m_s': ref['wind_m_s'], 'rpm': ref['rpm']}}
+        out = aeroelastic.solve(case, blade, precone_deg=cone, tilt_deg=tilt,
+                                twist=lambda x: np.interp(x, shape['twist']['grid'], shape['twist']['values']),
+                                prebend=(np.asarray(axis['grid'], float), np.asarray(axis['values'], float)))
+        rows.append({'wind_m_s': ref['wind_m_s'], 'cp': out['CP'], 'ct': out['CT'], 'cp_reference': ref['cp_aero'], 'ct_reference': ref['ct'],
+                     'cp_error_pct': (out['CP'] / ref['cp_aero'] - 1) * 100, 'ct_error_pct': (out['CT'] / ref['ct'] - 1) * 100,
+                     'tip_flap_m': out['tip_flap_m'], 'converged': out['converged']})
+    return rows

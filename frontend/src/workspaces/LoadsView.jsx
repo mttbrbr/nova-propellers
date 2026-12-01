@@ -120,11 +120,14 @@ export default function LoadsView({ result, blockId, onRun, running, onClose }) 
       <main className="flex min-w-0 flex-col gap-4 overflow-y-auto p-5">
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {first ? kpi(`Lifetime DEL, ${label(first[0])} (m = ${first[1]})`, values[`${first[0]}_lifetime_del`], UNITS[first[0]] || '', 'Weibull-weighted fatigue cases') : kpi('Lifetime DEL', null, '', 'no fatigue signal')}
-          {kpi(`50-year extreme, ${label(firstExtreme || '')}`, extrap, UNITS[firstExtreme] || '', extrap != null ? 'extrapolated (DLC 1.1)' : 'no extrapolation case')}
+          {kpi(`50-year extreme, ${label(firstExtreme || '')}`, extrap, UNITS[firstExtreme] || '', extrap == null ? 'no extrapolation case'
+            : values[`${firstExtreme}_extrapolation_reliable`] === 0 ? 'indicative: too little data (see note)' : 'extrapolated (DLC 1.1)',
+            values[`${firstExtreme}_extrapolation_reliable`] === 0 ? 'warn' : undefined)}
           {kpi(`Design max, ${label(firstExtreme || '')}`, firstExtreme ? values[`${firstExtreme}_design_max`] : null, UNITS[firstExtreme] || '',
             table.design_sources?.[firstExtreme] || (gov ? `largest simulated in ${gov.case}` : ''), 'warn')}
           {kpi('Dynamic AEP', values.aep_dynamic_kwh != null ? values.aep_dynamic_kwh / 1000 : null, 'MWh', 'mean power of the fatigue cases')}
         </div>
+        {(block.outputs.notes || []).filter((n) => n.startsWith('Extrapolation on too little data')).map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
         <section aria-label="Time series" className="flex flex-col gap-2 rounded-xl border border-nv-line bg-nv-panel p-3">
           <h3 className="m-0 text-[13px] font-semibold text-nv-ink">{history ? `${history.case} · ${formatValue(history.wind_speed_m_s, 3)} m/s · seed ${history.seed}` : 'Time series'}</h3>
           {!history ? <Notice tone="info">This run kept no time series (store_histories off).</Notice>

@@ -11,10 +11,27 @@
       "license": "Apache-2.0",
       "redistribution": "allowed with the licence and attribution; Nova still keeps the files out of Git and fetches them at pinned commits",
       "files": [
-        {"path": "WT_Ontology/IEA-15-240-RWT.yaml", "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484", "sha256": "af51499e4d4b35293f9c6bca7701a9af6df0b3884c532891b1cc133efd420978"},
-        {"path": "Documentation/IEA-15-240-RWT_tabular.xlsx", "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484", "sha256": "9ed6ee219a97c443d0b900498e3ef4fefa12d855d9a7c9e4c5b9bc0702b9078a"},
-        {"path": "LICENSE", "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484", "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"},
-        {"path": "OpenFAST/IEA-15-240-RWT/IEA-15-240-RWT_ElastoDyn_blade.dat", "commit": "630f7cbc6a7092caf5b9c3d4401c8102a60728a4", "tag": "v1.0", "sha256": "8866041298a08bf92835e3377fe5a1daa7246f4feaf44d18246ab5973677a5b2"}
+        {
+          "path": "WT_Ontology/IEA-15-240-RWT.yaml",
+          "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484",
+          "sha256": "af51499e4d4b35293f9c6bca7701a9af6df0b3884c532891b1cc133efd420978"
+        },
+        {
+          "path": "Documentation/IEA-15-240-RWT_tabular.xlsx",
+          "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484",
+          "sha256": "9ed6ee219a97c443d0b900498e3ef4fefa12d855d9a7c9e4c5b9bc0702b9078a"
+        },
+        {
+          "path": "LICENSE",
+          "commit": "28ae083f6e4d2e2e4ea35ac9100fcab104940484",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        },
+        {
+          "path": "OpenFAST/IEA-15-240-RWT/IEA-15-240-RWT_ElastoDyn_blade.dat",
+          "commit": "630f7cbc6a7092caf5b9c3d4401c8102a60728a4",
+          "tag": "v1.0",
+          "sha256": "8866041298a08bf92835e3377fe5a1daa7246f4feaf44d18246ab5973677a5b2"
+        }
       ]
     },
     "report": {
@@ -24,17 +41,68 @@
     }
   },
   "checks": [
-    {"id": "design_cp", "quantity": "power coefficient at the design point, rigid steady BEM", "reference": 0.489, "tolerance_pct": 1.0},
-    {"id": "design_ct", "quantity": "thrust coefficient at the design point, rigid steady BEM", "reference": 0.799, "tolerance_pct": 1.0},
-    {"id": "blade_mass", "quantity": "blade mass from the v1.0 distributed properties", "reference": 65250.0, "tolerance_pct": 1.0},
-    {"id": "first_flap", "quantity": "first flapwise natural frequency, clamped blade, v1.0 properties", "reference": 0.555, "tolerance_pct": 2.0},
-    {"id": "first_edge", "quantity": "first edgewise natural frequency, clamped blade, v1.0 properties", "reference": 0.642, "tolerance_pct": 2.0}
+    {
+      "id": "design_cp",
+      "quantity": "power coefficient at the design point, rigid steady BEM",
+      "reference": 0.489,
+      "tolerance_pct": 1.0
+    },
+    {
+      "id": "design_ct",
+      "quantity": "thrust coefficient at the design point, rigid steady BEM",
+      "reference": 0.799,
+      "tolerance_pct": 1.0
+    },
+    {
+      "id": "blade_mass",
+      "quantity": "blade mass from the v1.0 distributed properties",
+      "reference": 65250.0,
+      "tolerance_pct": 1.0
+    },
+    {
+      "id": "first_flap",
+      "quantity": "first flapwise natural frequency, clamped blade, v1.0 properties",
+      "reference": 0.555,
+      "tolerance_pct": 2.0
+    },
+    {
+      "id": "first_edge",
+      "quantity": "first edgewise natural frequency, clamped blade, v1.0 properties",
+      "reference": 0.642,
+      "tolerance_pct": 2.0
+    },
+    {
+      "id": "composite_mass",
+      "quantity": "blade mass from Nova's composite sections (windIO layup, current repository) against the repository's beam properties",
+      "reference": "beam model",
+      "tolerance_pct": 5.0
+    },
+    {
+      "id": "composite_flap",
+      "quantity": "first flapwise frequency of the blade built from Nova's composite sections, same beam solver as the reference properties",
+      "reference": "beam model",
+      "tolerance_pct": 5.0
+    },
+    {
+      "id": "composite_edge",
+      "quantity": "first edgewise frequency of the blade built from Nova's composite sections, same beam solver as the reference properties",
+      "reference": "beam model",
+      "tolerance_pct": 5.0
+    },
+    {
+      "id": "steady_aeroelastic",
+      "quantity": "power and thrust coefficients of Nova's steady aeroelastic rotor (flexible blade from the repository's beam properties, 4 deg precone, 6 deg tilt, 4 m prebend) in region 2 (7.4 and 8.4 m/s) against the repository's OpenFAST steady-state performance",
+      "reference": "Rotor Performance sheet",
+      "tolerance_pct": 3.0
+    }
   ],
   "known_differences": [
     "Nova's blade is straight: the 4 deg precone is applied as a projection of the span (r cos beta) and the 4 m prebend is ignored.",
     "Polars are blended linearly in radius between the windIO airfoil stations; windIO interpolates in relative thickness (checked: < 0.1 % on CP).",
-    "The tabulated steady-state rotor performance of the repository comes from OpenFAST with ROSCO (flexible blades, 6 deg tilt, 4 deg precone); a rigid BEM is about 5.7 % higher in power and 2.2 % in thrust in region 2, of which tilt and precone explain about 2.5 % and 1 %. It is reported, not used as a pass/fail reference.",
-    "The report's blade mass and frequencies belong to release v1.0; the blade properties were revised afterwards (67.9 t), so they are compared with the v1.0 files."
+    "The report's blade mass and frequencies belong to release v1.0; the blade properties were revised afterwards (67.9 t), so they are compared with the v1.0 files.",
+    "Section by section, Nova's thin-wall composite model (smeared membrane properties per wall, walls inside the outer surface at their stiffness centroid, multi-cell Bredt–Batho torsion) differs from the repository's PreComp/VABS-type beam properties by: mass and EA within about ±11 %; flapwise EI +1 to +10 % except +17 % in the root transition (r/L 0.04–0.075); edgewise EI within ±15 % to r/L 0.8 but −15 to −43 % on the outer 20 %; GJ −21 to +15 %. At the root cylinder all quantities agree within 0.1 %.",
+    "Webs are vertical in Nova (at the mean chordwise position of their two attachments); windIO webs may be slanted.",
+    "The tabulated steady-state rotor performance comes from OpenFAST with ROSCO (flexible blades, 6 deg tilt, 4 deg precone, prebend). Nova's rigid BEM with tilt and precone is about 3.5 % higher in power and 1.3 % in thrust in region 2; the steady aeroelastic model (flexible blade, prebend) brings it to +0.9 to +1.9 % in power and −1.0 to −0.2 % in thrust there, +0.1 % / −1.0 % at 11.7 m/s, and +3 to +7 % at high pitch (17–25 m/s) and +4 % at 5 m/s (blade torsion and in-plane deflection are not modelled)."
   ],
   "tolerances_declared": "before the comparison, from the expected discretisation and model-form differences"
 }

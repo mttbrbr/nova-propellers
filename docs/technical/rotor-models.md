@@ -92,6 +92,12 @@ output: inflow angle $\varphi$ and station loads
 {numref}`algorithm-bemt` summarises the procedure; **[TO COMPLETE]** add the bracketing details
 and tolerances read from `backend/nova/physics/axial.py`.
 
+**Precone and shaft tilt** (wind turbines, `geometry.precone_deg`, `geometry.shaft_tilt_deg`), azimuth-averaged as
+in CCBlade without yaw: every element sees $V\cos\gamma\cos\beta$ normal to its plane of rotation; radii are those
+of the rotor plane, so an element spans $dr/\cos\beta$, its torque is $F_t\,r\,dr/\cos\beta$ and its thrust
+$F_n\,dr$. Coefficients refer to the free-stream speed and the projected disc. Imported polars that already cover
+±180° are used as given; shorter tables are extended with Viterna's method.
+
 ```{note}
 Check invariant: a drag-free Glauert rotor without tip loss at $\lambda = 7$ reaches
 $C_p \approx 0.55$–$0.57$ with $a \approx 1/3$ along the span (theoretical value 0.570).

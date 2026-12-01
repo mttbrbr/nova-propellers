@@ -1,6 +1,6 @@
 """Thin-walled cross-section properties of a blade (2-D, isotropic layers smeared through the thickness).
 
-A section is the airfoil outline (NACA four-digit shape, or a circle at the root, blended in between) scaled
+A section is the airfoil outline (NACA four-digit shape or a coordinate table, or a circle at the root, blended in between) scaled
 by the chord, with a shell of uniform thickness, spar caps on the upper and lower surface and vertical shear
 webs. Each wall segment carries its own E, G, density and thickness. The properties follow classical
 thin-wall theory:
@@ -13,7 +13,9 @@ thin-wall theory:
 * mass per length, centre of mass and mass moments of inertia per length about the centre of mass.
 
 Coordinates: y chordwise from the leading edge towards the trailing edge, z normal to the chord (suction
-side positive). Wall bending about its own mid-surface, warping and laminate coupling terms are neglected.
+side positive). The outline is the outer (aerodynamic) surface: each shell wall lies inside it, its axial stiffness
+acting at the stiffness-weighted depth of its ply stack and its mass at the mass-weighted depth (half the thickness
+for a uniform wall). Wall bending about its own mid-surface, warping and laminate coupling terms are neglected.
 """
 import math
 
@@ -46,6 +48,45 @@ def naca_outline(code, points=80):
     return upper, lower
 
 
+def coordinate_outline(coordinates, points=80):
+    """Upper and lower surfaces from an airfoil coordinate table ({'x': [...], 'y': [...]} or [[x, y], ...], any closed or
+    open loop through the leading edge, as in Selig or windIO files): split at the leading edge (smallest x), normalised to
+    unit chord and resampled at cosine-spaced chord positions. The surface with the larger mean y is the upper one."""
+    if isinstance(coordinates, dict):
+        x, y = np.asarray(coordinates.get('x'), float), np.asarray(coordinates.get('y'), float)
+    else:
+        pts = np.asarray(coordinates, float)
+        if pts.ndim != 2 or pts.shape[1] != 2:
+            raise SectionError('Airfoil coordinates must be [[x, y], ...] or {"x": [...], "y": [...]}')
+        x, y = pts[:, 0], pts[:, 1]
+    if x.size < 10 or x.size != y.size or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
+        raise SectionError('Airfoil coordinates need at least 10 finite points')
+    le = int(np.argmin(x))
+    chord = float(x.max() - x[le])
+    if chord <= 0:
+        raise SectionError('Airfoil coordinates have no chord')
+    x, y = (x - x[le]) / chord, (y - y[le]) / chord
+    first, second = (x[:le + 1][::-1], y[:le + 1][::-1]), (x[le:], y[le:])
+    grid = (1 - np.cos(np.linspace(0, math.pi, points))) / 2
+    sides = []
+    for sx, sy in (first, second):
+        order = np.argsort(sx, kind='stable')
+        sx, sy = sx[order], sy[order]
+        keep = np.concatenate([[True], np.diff(sx) > 1e-12])
+        if np.count_nonzero(keep) < 3:
+            raise SectionError('Each airfoil surface needs at least three distinct points')
+        sides.append(np.column_stack([grid, np.interp(grid, sx[keep], sy[keep])]))
+    upper, lower = sorted(sides, key=lambda side: -float(side[:, 1].mean()))
+    return upper, lower
+
+
+def airfoil_outline(code, points=80):
+    """A NACA four-digit code or a coordinate table."""
+    if isinstance(code, (dict, list, tuple)):
+        return coordinate_outline(code, points)
+    return naca_outline(code, points)
+
+
 def circle_outline(points=80, centre=0.5):
     """Circle of unit diameter whose leftmost point is at y = 0 (upper and lower halves)."""
     beta = np.linspace(0, math.pi, points)
@@ -56,8 +97,8 @@ def circle_outline(points=80, centre=0.5):
 def outline(code, blend=1.0, points=80):
     """Airfoil (blend = 1) or circle (blend = 0) or a linear blend of the two."""
     if blend >= 1:
-        return naca_outline(code, points)
-    au, al = naca_outline(code, points) if blend > 0 else (None, None)
+        return airfoil_outline(code, points)
+    au, al = airfoil_outline(code, points) if blend > 0 else (None, None)
     cu, cl = circle_outline(points)
     if au is None:
         return cu, cl
@@ -94,10 +135,14 @@ def properties(chord, code='4418', *, shell=None, spar_cap=None, webs=(), blend=
 
     def layered(y, _):
         if spar_cap and abs(y - spar_cap['centre']) <= spar_cap['width'] / 2:
-            t = shell['thickness_m'] + spar_cap['thickness_m']
-            return {'t': t, 'E': (shell['E_pa'] * shell['thickness_m'] + spar_cap['E_pa'] * spar_cap['thickness_m']) / t,
-                    'G': (shell['G_pa'] * shell['thickness_m'] + spar_cap['G_pa'] * spar_cap['thickness_m']) / t,
-                    'rho': (shell['density_kg_m3'] * shell['thickness_m'] + spar_cap['density_kg_m3'] * spar_cap['thickness_m']) / t}
+            ts, tc = shell['thickness_m'], spar_cap['thickness_m']
+            t = ts + tc
+            # the cap lies under the shell: centroids of its stiffness and mass through the thickness
+            depth = lambda ks, kc: (ks * ts * ts / 2 + kc * tc * (ts + tc / 2)) / (ks * ts + kc * tc)  # noqa: E731
+            return {'t': t, 'E': (shell['E_pa'] * ts + spar_cap['E_pa'] * tc) / t,
+                    'G': (shell['G_pa'] * ts + spar_cap['G_pa'] * tc) / t,
+                    'rho': (shell['density_kg_m3'] * ts + spar_cap['density_kg_m3'] * tc) / t,
+                    'depth': depth(shell['E_pa'], spar_cap['E_pa']), 'mass_depth': depth(shell['density_kg_m3'], spar_cap['density_kg_m3'])}
         return {'t': shell['thickness_m'], 'E': shell['E_pa'], 'G': shell['G_pa'], 'rho': shell['density_kg_m3']}
     if region is None:
         region = layered
@@ -124,7 +169,29 @@ def properties(chord, code='4418', *, shell=None, spar_cap=None, webs=(), blend=
                           {'t': w['thickness_m'], 'E': w['E_pa'], 'G': w['G_pa'], 'rho': w['density_kg_m3'], 'materials': w.get('materials')},
                           f'web{len(web_lines)}'))
         web_lines.append((y * chord, top, bottom, w))
-    mid = np.array([w[0] for w in walls])
+    # the outline is the outer surface: every shell wall lies inside it, its axial stiffness on the line at the
+    # stiffness-weighted depth of its stack (lengths measured on that line) and its mass at the mass-weighted depth
+    mid = np.array([w[0] for w in walls], dtype=float)
+    mass_mid = mid.copy()
+    lengths = np.array([w[1] for w in walls], dtype=float)
+    for tag, sign in (('upper', 1.0), ('lower', -1.0)):
+        index = [i for i, w in enumerate(walls) if w[4] == tag]
+        if not index:
+            continue
+        ang_ = np.array([walls[i][2] for i in index])
+        inward = sign * np.column_stack([np.sin(ang_), -np.cos(ang_)])
+        depth = np.array([walls[i][3].get('depth', walls[i][3]['t'] / 2) for i in index])
+        mass_depth = np.array([walls[i][3].get('mass_depth', walls[i][3]['t'] / 2) for i in index])
+        half = (lengths[index] / 2)[:, None] * np.column_stack([np.cos(ang_), np.sin(ang_)])
+        nodes = np.vstack([mid[index] - half, (mid[index][-1] + half[-1])[None, :]])
+        node_normal = np.vstack([inward[:1], inward[:-1] + inward[1:], inward[-1:]])
+        node_normal /= np.linalg.norm(node_normal, axis=1)[:, None]
+        node_depth = np.concatenate([depth[:1], (depth[:-1] + depth[1:]) / 2, depth[-1:]])
+        moved = nodes + node_normal * node_depth[:, None]
+        lengths[index] = np.hypot(*np.diff(moved, axis=0).T)
+        mid[index] = (moved[1:] + moved[:-1]) / 2
+        mass_mid[index] = mid[index] + inward * (mass_depth - depth)[:, None]
+    walls = [(mid[i], float(lengths[i]), w[2], w[3], w[4]) for i, w in enumerate(walls)]
     ds = np.array([w[1] for w in walls])
     ang = np.array([w[2] for w in walls])
     t = np.array([w[3]['t'] for w in walls])
@@ -143,14 +210,21 @@ def properties(chord, code='4418', *, shell=None, spar_cap=None, webs=(), blend=
     EIzz = float(np.sum(E * t * ds * z**2 + own_zz))   # bending with displacement normal to the chord (flapwise)
     EIyy = float(np.sum(E * t * ds * y**2 + own_yy))   # bending with displacement along the chord (edgewise)
     EIyz = float(np.sum(E * t * ds * y * z + own_yz))
-    principal = 0.5 * math.atan2(-2 * EIyz, EIyy - EIzz)
     mean, half = (EIyy + EIzz) / 2, math.hypot((EIyy - EIzz) / 2, EIyz)
+    # an axisymmetric section (the root cylinder) has no principal direction: report 0 rather than round-off
+    principal = 0.5 * math.atan2(-2 * EIyz, EIyy - EIzz) if half > 1e-4 * mean else 0.0
+    if principal <= -math.pi / 2 + 1e-9:  # ±90° are the same axis: report it in (−90°, 90°]
+        principal += math.pi
     EI_flap, EI_edge = mean - half, mean + half
     mass = float(np.sum(rho * t * ds))
-    ym, zm = np.sum((rho * t * ds)[:, None] * mid, axis=0) / mass
-    i_flap = float(np.sum(rho * t * ds * (mid[:, 1] - zm) ** 2))
-    i_edge = float(np.sum(rho * t * ds * (mid[:, 0] - ym) ** 2))
-    GJ, cells = _torsion(upper * chord, lower * chord, web_lines, walls)
+    ym, zm = np.sum((rho * t * ds)[:, None] * mass_mid, axis=0) / mass
+    i_flap = float(np.sum(rho * t * ds * (mass_mid[:, 1] - zm) ** 2))
+    i_edge = float(np.sum(rho * t * ds * (mass_mid[:, 0] - ym) ** 2))
+    # Bredt–Batho cells on the mid-line of the walls (the outline moved inwards by half the local thickness)
+    midline = {tag: np.array([point + np.array([math.sin(angle_), -math.cos(angle_)]) * (1 if tag == 'upper' else -1)
+                              * (props_['t'] / 2 - props_.get('depth', props_['t'] / 2))
+                              for point, _, angle_, props_, tag_ in walls if tag_ == tag]) for tag in ('upper', 'lower')}
+    GJ, cells = _torsion(midline['upper'], midline['lower'], web_lines, walls)
     by_material = {}
     for w in walls:
         for name, per_area in (w[3].get('materials') or {}).items():

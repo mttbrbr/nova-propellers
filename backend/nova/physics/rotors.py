@@ -294,7 +294,10 @@ def analyze(spec):
             result = azimuthal.solve_azimuthal(rotor, mode=mode, velocity_m_s=V, rpm=rpm, fluid=fluid, corrections=corrections,
                                                inflow=inflow, wake_config=spec.get('upstream_wake'))
         else:
-            result = solve_axial(rotor, mode=mode, velocity_m_s=V, rpm=rpm, fluid=fluid, corrections=corrections)
+            geometry = spec['geometry']
+            angles = {'precone_deg': float(geometry.get('precone_deg', 0.0) or 0.0), 'tilt_deg': float(geometry.get('shaft_tilt_deg', 0.0) or 0.0)} \
+                if kind == 'hawt' else {}
+            result = solve_axial(rotor, mode=mode, velocity_m_s=V, rpm=rpm, fluid=fluid, corrections=corrections, **angles)
             if corrections.dynamic_stall != 'none':
                 result['warnings'].append('Dynamic stall needs a changing incidence: enable resolved inflow (yaw, shear, tower or a partial wake); '
                                           'in uniform axial flow the steady solution is unchanged')

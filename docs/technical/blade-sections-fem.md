@@ -24,6 +24,11 @@ the two over a transition length (`root_cylinder_fraction`, `transition_fraction
 
 ### Thin-wall properties
 
+The outline (NACA four-digit or any airfoil coordinate table, circle at the root) is the **outer**
+surface: each wall lies inside it, its axial stiffness on the line at the stiffness-weighted depth of its ply
+stack (half the thickness for a uniform wall), its mass at the mass-weighted depth, and its length and the
+torsion cells are measured on that line.
+
 The wall is split into straight segments of length $ds$, thickness $t$ and smeared isotropic
 properties $E, G, \rho$ (the spar cap region is the shell plus the cap, with thickness-weighted
 moduli and density). Then
@@ -50,7 +55,7 @@ angle, no correction factor). Mass, centre of mass and mass moments of inertia p
 $\rho t\,ds$. Laminate couplings, warping and the wall's through-thickness bending are neglected.
 
 Checks (`backend/tests/test_layup_calculix.py`): a thin circular tube reproduces
-$EI = \pi r^3 t E$, $GJ = 2\pi r^3 t G$ and $m = 2\pi r t\rho$ to 10⁻⁴, and a web on the diameter of a
+$EI = \pi r^3 t E$, $GJ = 2\pi r^3 t G$ and $m = 2\pi r t\rho$ to 10⁻⁴ with $r$ the mid-surface radius, and a web on the diameter of a
 tube carries no shear flow (two-cell $GJ$ equal to the single cell's).
 
 ### Composite layup

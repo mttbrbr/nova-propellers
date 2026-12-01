@@ -252,6 +252,8 @@ class Extrapolation(unittest.TestCase):
         self.assertGreater(level, max(r['thrust_max'] for r in rows))
         self.assertAlmostEqual(values['thrust_design_max'], 1.25 * level)
         self.assertIn('return level × 1.25', out['table']['design_sources']['thrust'])
+        self.assertEqual(values['thrust_extrapolation_reliable'], 0.0)  # 2 × 100 s per wind speed: far below the IEC hour
+        self.assertTrue(any(n.startswith('Extrapolation on too little data') for n in out['notes']))
         self.assertNotIn('thrust_design_min', values)
         self.assertTrue(all('thrust_peak_threshold' in r for r in rows))
         histories = out['table']['histories']

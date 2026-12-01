@@ -46,7 +46,7 @@ class BlockSettings(unittest.TestCase):
 
     def test_minimum_mass_spar_cap_for_a_frequency_target(self):
         layup = {**copy.deepcopy(engine.BLOCKS['blade_layup']['defaults']), 'construction': 'composite', 'stations': 7}
-        target = 11.0
+        target = 10.0  # the 1 mm starting plies give about 10.2 Hz
         nodes = [{'id': 'rotor', 'type': 'rotor_hawt', 'config': engine.BLOCKS['rotor_hawt']['defaults']},
                  {'id': 'opt', 'type': 'design_optimizer', 'config': {
                      'variables': [{'path': 'block:layup:components.2.plies.0.thickness_m', 'min': 0.0002, 'max': 0.002},

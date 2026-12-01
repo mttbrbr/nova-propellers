@@ -103,6 +103,7 @@ class Laminate:
         self.mass = 0.0
         self.by_material = {}
         self.layers = []  # (material, angle, thickness, Q in material axes, Q̄, component), outer surface first
+        self.densities = []
         self._allowable = None
 
     def add(self, Q, rho, thickness, angle, material, component=None):
@@ -114,6 +115,7 @@ class Laminate:
         self.mass += rho * thickness
         self.by_material[material] = self.by_material.get(material, 0.0) + rho * thickness
         self.layers.append((material, float(angle), thickness, Q, Qbar, component))
+        self.densities.append(rho)
 
     def merge(self, other):
         self.A = self.A + other.A
@@ -122,6 +124,7 @@ class Laminate:
         for k, v in other.by_material.items():
             self.by_material[k] = self.by_material.get(k, 0.0) + v
         self.layers += other.layers
+        self.densities += other.densities
 
     def bending_stiffness(self):
         """Reduced bending stiffness D* = D − B A⁻¹ B (N m) about the geometric mid-plane of the stack."""
@@ -163,7 +166,19 @@ class Laminate:
             return None
         a = np.linalg.inv(self.A)
         return {'t': self.t, 'E': 1.0 / (self.t * a[0, 0]), 'G': 1.0 / (self.t * a[2, 2]), 'rho': self.mass / self.t,
-                'materials': dict(self.by_material), 'laminate': self}
+                'materials': dict(self.by_material), 'laminate': self, **self.depths()}
+
+    def depths(self):
+        """Depth below the outer surface of the axial-stiffness centroid (Q̄₁₁-weighted) and of the mass centroid of the stack."""
+        z, stiff, mass, sk, sm = 0.0, 0.0, 0.0, 0.0, 0.0
+        for (_, _, thickness, _, Qbar, _), rho in zip(self.layers, self.densities):
+            middle = z + thickness / 2
+            stiff += Qbar[0, 0] * thickness * middle
+            sk += Qbar[0, 0] * thickness
+            mass += rho * thickness * middle
+            sm += rho * thickness
+            z += thickness
+        return {'depth': stiff / sk if sk > 0 else self.t / 2, 'mass_depth': mass / sm if sm > 0 else self.t / 2}
 
 
 def _tsai_wu_ratio(sigma, s):
