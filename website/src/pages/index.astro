@@ -4,242 +4,83 @@ import Base from '../layouts/Base.astro';
 import RotorHero from '../components/RotorHero.astro';
 import pkg from '../../../frontend/package.json';
 
-import sizing from '../../../docs/media/screenshot-sizing.jpg';
 import geometry from '../../../docs/media/screenshot-geometry.jpg';
 import results from '../../../docs/media/screenshot-results.jpg';
 import workflow from '../../../docs/media/screenshot-workflow.jpg';
 import structure from '../../../docs/media/screenshot-structure.jpg';
-import campbell from '../../../docs/media/screenshot-campbell.jpg';
-import farm from '../../../docs/media/screenshot-wind-farm.jpg';
 
 const version = `v${pkg.version}`;
 const repo = 'https://github.com/mttbrbr/nova';
-const doc = (f: string) => `${repo}/blob/main/docs/${f}`;
 
 const tour = [
-  { id: 'sizing', label: 'Sizing', img: sizing, text: 'Start from thrust, power, RPM, wind or ship conditions. Trade-off charts and an actuator-disk estimate give a first rotor size.' },
-  { id: 'geometry', label: 'Geometry', img: geometry, text: 'Drag chord and twist on Bézier or Laguerre curves, place different airfoils along the span, and watch the 3-D blade update as you edit.' },
-  { id: 'results', label: 'Results', img: results, text: 'A technical report with spanwise distributions, convergence history and every warning the solver raised.' },
-  { id: 'workflow', label: 'Workflow', img: workflow, text: 'An executable block graph: rotor, operating point, corrections, solver, checks, report. Run it in the background, cancel it, share it.' },
-  { id: 'structure', label: 'Structure', img: structure, text: 'Blade layup, hub, nacelle and tower on top of a chosen aerodynamic run, with modes, deflection and an animated turbine.' },
-  { id: 'campbell', label: 'Campbell', img: campbell, text: 'Rotor–tower coupled Campbell diagrams with collective, backward- and forward-whirl modes, crossings and mode participation.' },
-  { id: 'farm', label: 'Wind farm', img: farm, text: 'Farm layout, wind climate, wake losses and annual energy, with a native NOJ wake model or PyWake.' },
-];
-
-const families = [
-  { name: 'Air propellers', text: 'Sizing from thrust and power, BEMT and lifting-line analysis, chord and twist optimisation against a target thrust.' },
-  { name: 'Marine propellers', text: 'Ship operating conditions and the same blade-design and analysis tools, adapted to the marine design sheet.' },
-  { name: 'Horizontal-axis turbines', text: 'Cp–λ, operating strategies, structure, Campbell diagrams, aeroelastic time domain, annual energy and LCOE.' },
-  { name: 'Vertical-axis turbines', text: 'A dedicated design sheet for VAWT rotors inside the same project and workflow model.' },
+  { id: 'geometry', label: 'Geometry', img: geometry, text: 'Shape chord and twist, see the blade in 3-D.' },
+  { id: 'results', label: 'Results', img: results, text: 'Reports with spanwise loads, convergence and warnings.' },
+  { id: 'workflow', label: 'Workflow', img: workflow, text: 'Executable block graphs, from rotor to report.' },
+  { id: 'structure', label: 'Structure', img: structure, text: 'Layup, modes and Campbell diagrams.' },
 ];
 
 const features = [
-  { title: 'Blade geometry', items: ['Bézier and Laguerre chord/twist curves', 'Multiple airfoils along the span', 'UIUC/XFOIL .dat import and lofting', 'Interactive Three.js viewport, STL export'] },
-  { title: 'Aerodynamics', items: ['BEMT, lifting line, experimental VLM/BEM', 'Solver comparisons on frozen cases', 'One- and two-parameter sweeps, CSV export', 'Øye dynamic inflow, wind shear'] },
-  { title: 'Structure & dynamics', items: ['3-D Timoshenko beam, spectral elements', 'Blade, tower and coupled rotor–tower modes', 'Campbell diagrams with MBC3 whirl modes', 'Composite layup sized to its loads'] },
-  { title: 'Energy & optimisation', items: ['Performance maps and response surfaces', 'Annual energy, NREL cost model, LCOE', 'SQP, NSGA-II and multi-fidelity optimisers', 'Any computed quantity as objective'] },
-  { title: 'Control & farms', items: ['PID, kω², schedules, transfer functions', 'FMI 2.0 co-simulation FMUs', 'Native NOJ wakes or PyWake', 'Rotor–drivetrain plant models'] },
-  { title: 'Interoperability', items: ['OpenFAST cases: rigid or flexible ElastoDyn', 'OpenFAST linearisation, closed-loop ServoDyn', 'DUST mid-fidelity, CalculiX shell modes', 'External tools installed separately'] },
-];
-
-const methods = [
-  { m: 'Actuator disk', role: 'Sizing reference', mat: 'Ideal reference', use: 'Disk area and ideal induced power' },
-  { m: 'BEMT', role: 'Analysis and optimisation', mat: 'Preliminary', use: 'Propeller iteration with synthetic or imported polars' },
-  { m: 'Lifting line', role: 'Analysis and optimisation', mat: 'Preliminary', use: 'Low-order trend comparison' },
-  { m: 'VLM', role: 'Analysis and optimisation', mat: 'Experimental', use: 'Solver architecture experiments' },
-  { m: 'BEM', role: 'Analysis and optimisation', mat: 'Experimental', use: 'Solver architecture experiments' },
+  ['Rotors', 'air and marine propellers, HAWT, VAWT'],
+  ['Aerodynamics', 'BEMT, lifting line, sweeps and comparisons'],
+  ['Structure', 'beam modes, coupled Campbell diagrams, layups'],
+  ['Energy', 'Cp–λ, annual energy, LCOE, optimisers'],
+  ['Interop', 'OpenFAST, PyWake, DUST, CalculiX, FMU, STL'],
+  ['Local first', 'projects in SQLite on your machine, no account'],
 ];
 ---
 
 <Base>
   <RotorHero version={version} />
 
-  <!-- Product tour -->
   <section class="section wrap" id="tour">
-    <div class="section-head reveal">
-      <p class="eyebrow">From first estimate to report</p>
-      <h2>One project, every step of the rotor.</h2>
-      <p>
-        Sizing, geometry, analysis, structure and reports live in a single local project. Results stay
-        tied to the exact geometry and settings that produced them.
-      </p>
-    </div>
-
-    <div class="tour reveal">
-      <div class="tabs" role="tablist" aria-label="Nova workspaces">
-        {
-          tour.map((t, i) => (
-            <button role="tab" id={`tab-${t.id}`} aria-controls={`panel-${t.id}`} aria-selected={i === 0 ? 'true' : 'false'} data-tab={t.id}>
-              {t.label}
-            </button>
-          ))
-        }
-      </div>
+    <div class="tabs reveal" role="tablist" aria-label="Nova workspaces">
       {
         tour.map((t, i) => (
-          <figure class="panel" id={`panel-${t.id}`} role="tabpanel" aria-labelledby={`tab-${t.id}`} hidden={i !== 0}>
-            <a href={t.img.src} target="_blank" rel="noopener" class="shot">
-              <Image src={t.img} alt={`Nova ${t.label} workspace`} widths={[640, 1100, 1600]} sizes="(max-width: 1200px) 92vw, 1140px" loading={i === 0 ? 'eager' : 'lazy'} />
-            </a>
-            <figcaption>{t.text}</figcaption>
-          </figure>
+          <button role="tab" id={`tab-${t.id}`} aria-controls={`panel-${t.id}`} aria-selected={i === 0 ? 'true' : 'false'} data-tab={t.id}>
+            {t.label}
+          </button>
         ))
       }
     </div>
+    {
+      tour.map((t, i) => (
+        <figure class="panel reveal" id={`panel-${t.id}`} role="tabpanel" aria-labelledby={`tab-${t.id}`} hidden={i !== 0}>
+          <a href={t.img.src} target="_blank" rel="noopener" class="shot">
+            <Image src={t.img} alt={`Nova ${t.label} workspace`} widths={[640, 1100, 1600]} sizes="(max-width: 1200px) 92vw, 1140px" loading={i === 0 ? 'eager' : 'lazy'} />
+          </a>
+          <figcaption class="muted">{t.text}</figcaption>
+        </figure>
+      ))
+    }
   </section>
 
-  <!-- Rotor families -->
-  <section class="section wrap">
-    <div class="section-head reveal">
-      <p class="eyebrow">Four rotor families</p>
-      <h2>Choose the rotor at project start. The design sheet adapts.</h2>
-    </div>
-    <div class="grid4">
-      {
-        families.map((f, i) => (
-          <article class="card reveal" style={`transition-delay:${i * 60}ms`}>
-            <span class="idx">0{i + 1}</span>
-            <h3>{f.name}</h3>
-            <p>{f.text}</p>
-          </article>
-        ))
-      }
-    </div>
-  </section>
-
-  <!-- Features -->
   <section class="section wrap" id="features">
-    <div class="section-head reveal">
-      <p class="eyebrow">Features</p>
-      <h2>Low-order where it is fast, linked to the tools you trust where it is not.</h2>
-      <p>
-        Nova runs its own aerodynamic, structural and control models, and prepares, runs and reads
-        OpenFAST, PyWake, DUST and CalculiX cases when you need a second opinion.
-      </p>
-    </div>
-    <div class="grid3 reveal">
+    <dl class="features reveal">
       {
-        features.map((f, i) => (
-          <article class="feature">
-            <h3>{f.title}</h3>
-            <ul>
-              {f.items.map((it) => (
-                <li>{it}</li>
-              ))}
-            </ul>
-          </article>
+        features.map(([k, v]) => (
+          <div>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
         ))
       }
-    </div>
-    <div class="split reveal">
-      <div>
-        <h3>Reproducible by design</h3>
-        <p>
-          Named simulation configurations share versioned geometry, locked once a run uses it. Runs are
-          immutable, history is kept, and a whole project travels as a portable <code>.nova</code> archive.
-        </p>
-      </div>
-      <div>
-        <h3>Engineering stays visible</h3>
-        <p>
-          Units, solver maturity, convergence information and warnings are shown with every result, not
-          hidden behind a polished screen.
-        </p>
-      </div>
-    </div>
+    </dl>
+    <p class="note reveal">
+      Alpha software for learning and research. Methods are low-order, polars are synthetic, and
+      results need independent validation. <a href={`${repo}/blob/main/docs/VALIDATION.md`}>Validation →</a>
+    </p>
   </section>
 
-  <!-- Methods & honesty -->
-  <section class="section wrap" id="methods">
-    <div class="section-head reveal">
-      <p class="eyebrow">Methods &amp; maturity</p>
-      <h2>Every solver says how far you can trust it.</h2>
-      <p>
-        Methods carry a maturity label. Only a solver that passes declared reference thresholds can move
-        from <em>preliminary</em> to <em>qualified</em>. Structural dynamics are checked against OpenFAST
-        linearisation, and the NREL 5-MW turbine is used for code-to-code verification.
-      </p>
-    </div>
-    <div class="table reveal">
-      <table>
-        <thead>
-          <tr><th>Method</th><th>Role</th><th>Maturity</th><th>Intended use</th></tr>
-        </thead>
-        <tbody>
-          {
-            methods.map((r) => (
-              <tr>
-                <td>{r.m}</td>
-                <td>{r.role}</td>
-                <td><span class:list={['mat', r.mat.split(' ')[0].toLowerCase()]}>{r.mat}</span></td>
-                <td>{r.use}</td>
-              </tr>
-            ))
-          }
-        </tbody>
-      </table>
-    </div>
-    <aside class="warn reveal">
-      <strong>Alpha software.</strong> Nova is for learning, experimentation and research. It is not a
-      certified engineering tool: the built-in polars are synthetic, and every result must be
-      independently validated before manufacturing or flight. See the{' '}
-      <a href={doc('VALIDATION.md')}>validation protocol</a> and the{' '}
-      <a href={doc('ALGORITHMS.md')}>algorithm notes</a>.
-    </aside>
-  </section>
-
-  <!-- Install -->
   <section class="section wrap" id="install">
-    <div class="section-head reveal">
-      <p class="eyebrow">Get Nova</p>
-      <h2>Runs on your machine. Your projects stay there.</h2>
-      <p>Projects, airfoils and polar sets are stored locally in SQLite. No account, no cloud.</p>
-    </div>
-    <div class="install">
-      <article class="reveal">
-        <h3>Docker <span class="muted">· any OS</span></h3>
-        <p>Pulls the pre-built images from GitHub Container Registry.</p>
-        <pre><code>git clone {repo}.git
-cd nova
-docker compose pull
-docker compose up --detach --no-build</code></pre>
-        <p class="muted small">Then open <code>http://localhost:5173</code>.</p>
-      </article>
-      <article class="reveal" style="transition-delay:60ms">
-        <h3>Linux desktop <span class="muted">· Tauri</span></h3>
-        <p>
-          A native app with a bundled Python backend: no Docker, no Python setup. Arch and Ubuntu
-          24.04/Debian packages are built from the repository.
-        </p>
-        <pre><code># Arch Linux, from a checkout
-./tools/package_arch.sh</code></pre>
-        <p class="muted small">
-          Packages for tagged versions are attached to{' '}
-          <a href={`${repo}/releases`}>GitHub Releases</a>. Full instructions in the{' '}
-          <a href={doc('DESKTOP_LINUX.md')}>Linux desktop guide</a>.
-        </p>
-      </article>
-    </div>
-  </section>
-
-  <!-- Open source -->
-  <section class="section wrap">
-    <div class="oss reveal">
-      <img src="/favicon.svg" alt="" width="72" height="72" />
-      <div>
-        <h2>Open source, Apache-2.0.</h2>
-        <p>
-          Source, media and dependency provenance are recorded in the repository. Issues and focused pull
-          requests are welcome.
-          Questions or feedback? Write to <a class="mail" href="mailto:nova@mttbrbr.com">nova@mttbrbr.com</a>.
-        </p>
-        <div class="cta">
-          <a class="btn primary" href={repo}>Star on GitHub ↗</a>
-          <a class="btn" href={`${repo}/blob/main/CONTRIBUTING.md`}>Contributing</a>
-          <a class="btn" href={`${repo}/blob/main/ROADMAP.md`}>Roadmap</a>
-        </div>
-      </div>
-    </div>
+    <h2 class="reveal">Install</h2>
+    <pre class="reveal"><code>git clone {repo}.git && cd nova
+docker compose pull && docker compose up -d --no-build
+# open http://localhost:5173</code></pre>
+    <p class="muted reveal">
+      Linux desktop app (Arch, Debian/Ubuntu):{' '}
+      <a href={`${repo}/blob/main/docs/DESKTOP_LINUX.md`}>build guide</a> ·{' '}
+      <a href={`${repo}/releases`}>releases</a>
+    </p>
   </section>
 </Base>
 
@@ -250,7 +91,9 @@ docker compose up --detach --no-build</code></pre>
       const on = b === btn;
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
-      document.getElementById(`panel-${b.dataset.tab}`)!.hidden = !on;
+      const panel = document.getElementById(`panel-${b.dataset.tab}`)!;
+      panel.hidden = !on;
+      if (on) panel.classList.add('in');
     });
   };
   tabs.forEach((b, i) => {
@@ -267,16 +110,6 @@ docker compose up --detach --no-build</code></pre>
 </script>
 
 <style>
-  h3 {
-    font-size: 1rem;
-    letter-spacing: -0.01em;
-  }
-  p,
-  li {
-    font-family: var(--sans);
-  }
-
-  /* tour */
   .tabs {
     display: flex;
     gap: 0.4rem;
@@ -306,224 +139,55 @@ docker compose up --detach --no-build</code></pre>
     border-radius: 10px;
     overflow: hidden;
     border: 1px solid var(--border);
-    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 133, 51, 0.05);
+    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8);
   }
-  .panel figcaption {
-    margin-top: 1rem;
-    max-width: 46rem;
+  figcaption {
+    margin-top: 0.8rem;
     font-family: var(--sans);
-    color: var(--fg-muted);
-  }
-  .panel:not([hidden]) {
-    animation: fade 0.45s var(--ease);
-  }
-  @keyframes fade {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
+    font-size: 0.95rem;
   }
 
-  /* cards */
-  .grid4 {
+  .features {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1.4rem 3rem;
   }
-  .card {
-    padding: 1.4rem;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--bg-2);
-    transition: border-color 0.25s;
+  .features div {
+    border-top: 1px solid var(--border);
+    padding-top: 0.8rem;
   }
-  .card:hover {
-    border-color: rgba(255, 133, 51, 0.5);
-  }
-  .idx {
-    font-size: 0.72rem;
+  dt {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
     color: var(--accent);
   }
-  .card h3 {
-    margin: 0.5rem 0 0.5rem;
-  }
-  .card p {
-    font-size: 0.92rem;
-    color: var(--fg-muted);
-  }
-
-  .grid3 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 1px;
-    background: var(--border);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    overflow: hidden;
-  }
-  .feature {
-    background: var(--bg);
-    padding: 1.6rem;
-  }
-  .feature ul {
-    list-style: none;
-    margin-top: 0.8rem;
-  }
-  .feature li {
-    font-size: 0.92rem;
-    color: #c4c7cb;
-    padding-left: 1.1rem;
-    position: relative;
-  }
-  .feature li + li {
-    margin-top: 0.35rem;
-  }
-  .feature li::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0.62em;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    border: 1.5px solid var(--accent);
-  }
-
-  .split {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 2.5rem;
-    margin-top: 3rem;
-  }
-  .split p {
-    margin-top: 0.6rem;
-    color: var(--fg-muted);
-  }
-
-  /* methods */
-  .table {
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.85rem;
-  }
-  th,
-  td {
-    text-align: left;
-    padding: 0.8rem 1rem;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-  tr:last-child td {
-    border-bottom: none;
-  }
-  th {
-    background: var(--bg-2);
-    color: var(--fg-muted);
-    font-weight: 500;
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-  }
-  td:last-child {
+  dd {
+    margin-top: 0.2rem;
     font-family: var(--sans);
-    color: var(--fg-muted);
-  }
-  .mat {
-    font-size: 0.75rem;
-    padding: 0.12rem 0.55rem;
-    border-radius: 999px;
-    border: 1px solid currentColor;
-  }
-  .ideal {
-    color: #8fd3a8;
-  }
-  .preliminary {
-    color: var(--accent-2);
-  }
-  .experimental {
-    color: #e88a8a;
-  }
-  .warn {
-    margin-top: 1.4rem;
-    padding: 1rem 1.2rem;
-    border-left: 2px solid var(--accent);
-    background: var(--bg-2);
-    border-radius: 0 8px 8px 0;
-    font-family: var(--sans);
-    font-size: 0.95rem;
     color: #c4c7cb;
   }
-  .warn a,
-  .install a {
+  .note {
+    margin-top: 2.5rem;
+    font-family: var(--sans);
+    font-size: 0.9rem;
+    color: var(--fg-muted);
+  }
+
+  h2 {
+    font-size: 1.3rem;
+    letter-spacing: -0.01em;
+    margin-bottom: 1rem;
+  }
+  #install p {
+    margin-top: 0.9rem;
+    font-family: var(--sans);
+    font-size: 0.92rem;
+  }
+  .note a,
+  #install a {
     color: var(--fg);
     text-decoration-color: var(--accent);
     text-underline-offset: 3px;
-  }
-
-  /* install */
-  .install {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 1rem;
-  }
-  .install article {
-    padding: 1.6rem;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 0.9rem;
-  }
-  .install p {
-    color: #c4c7cb;
-    font-size: 0.95rem;
-  }
-  .small {
-    font-size: 0.85rem !important;
-  }
-
-  /* oss */
-  .oss {
-    display: flex;
-    gap: 2rem;
-    align-items: flex-start;
-    padding: 2.4rem;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: radial-gradient(ellipse 50% 90% at 0% 0%, rgba(255, 133, 51, 0.1), transparent 70%), var(--bg-2);
-  }
-  .oss img {
-    border-radius: 16px;
-    flex-shrink: 0;
-  }
-  .oss h2 {
-    font-size: clamp(1.4rem, 3vw, 1.9rem);
-    letter-spacing: -0.02em;
-  }
-  .oss p {
-    margin-top: 0.6rem;
-    color: var(--fg-muted);
-  }
-  .oss .mail {
-    color: var(--fg);
-    text-decoration-color: var(--accent);
-    text-underline-offset: 3px;
-  }
-  .oss .cta {
-    margin-top: 1.4rem;
-    display: flex;
-    gap: 0.7rem;
-    flex-wrap: wrap;
-  }
-  @media (max-width: 620px) {
-    .oss {
-      flex-direction: column;
-      padding: 1.6rem;
-    }
   }
 </style>

@@ -15,7 +15,6 @@ const fullTitle = title ? `${title} | ${site}` : `${site}: open-source rotor des
 const repo = 'https://github.com/mttbrbr/nova';
 const nav = [
   { href: '/#features', label: 'Features' },
-  { href: '/#methods', label: 'Methods' },
   { href: '/#install', label: 'Install' },
 ];
 ---
@@ -60,9 +59,6 @@ const nav = [
         <span>Nova · Apache-2.0 · built by <a href="https://www.mttbrbr.com">Matteo Barbieri</a></span>
         <span class="links">
           <a href={repo}>Source</a>
-          <a href={`${repo}/blob/main/CHANGELOG.md`}>Changelog</a>
-          <a href={`${repo}/blob/main/ROADMAP.md`}>Roadmap</a>
-          <a href={`${repo}/issues`}>Issues</a>
           <a href="/privacy/">Privacy</a>
           <a href="mailto:nova@mttbrbr.com">nova@mttbrbr.com</a>
         </span>
@@ -137,7 +133,7 @@ const nav = [
       }
       .site-footer {
         border-top: 1px solid var(--border);
-        margin-top: 7rem;
+        margin-top: 5rem;
         padding: 2rem 0;
         font-size: 0.8rem;
         color: var(--fg-muted);

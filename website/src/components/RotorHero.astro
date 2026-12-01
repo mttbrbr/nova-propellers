@@ -17,22 +17,17 @@ const repo = 'https://github.com/mttbrbr/nova';
 <section class="hero">
   <canvas id="rotor" aria-hidden="true"></canvas>
   <div class="hero-content wrap">
-    <p class="eyebrow">Open source · Local first · {version}</p>
+    <p class="eyebrow">Open source rotor design · {version}</p>
     <h1 class="title">
       Design rotors,<br /><span class="accent">see the physics.</span>
     </h1>
-    <p class="lead">
-      Nova is a workbench for propellers, marine propellers and wind turbines. Size the rotor, shape
-      the blade, run low-order aerodynamics and structural dynamics, and keep every unit, warning and
-      convergence history in view.
-    </p>
+    <p class="lead">Propellers and wind turbines, from sizing to report. Local, open, transparent.</p>
     <div class="cta">
-      <a class="btn primary" href="#install">Get Nova</a>
-      <a class="btn" href={repo}>View source ↗</a>
+      <a class="btn primary" href="#install">Install</a>
+      <a class="btn" href={repo}>GitHub ↗</a>
     </div>
   </div>
-  <p class="caption">tip-vortex helices · three-bladed rotor · move the pointer</p>
-</section>
+  </section>
 
 <script>
   const canvas = document.getElementById('rotor') as HTMLCanvasElement | null;
@@ -193,7 +188,7 @@ const repo = 'https://github.com/mttbrbr/nova';
 <style>
   .hero {
     position: relative;
-    min-height: min(92vh, 860px);
+    min-height: min(84vh, 780px);
     display: flex;
     align-items: center;
     overflow: hidden;
@@ -240,23 +235,13 @@ const repo = 'https://github.com/mttbrbr/nova';
     flex-wrap: wrap;
     animation: rise 0.9s 0.24s var(--ease) both;
   }
-  .caption {
-    position: absolute;
-    right: 4%;
-    bottom: 1.2rem;
-    font-size: 0.7rem;
-    color: var(--fg-muted);
-    opacity: 0.6;
-  }
   @media (max-width: 860px) {
     .hero {
       align-items: flex-end;
-      padding: 52vh 0 4rem;
+      padding: min(52vh, 440px) 0 4rem;
+      min-height: 0;
     }
-    .caption {
-      display: none;
     }
-  }
   @keyframes rise {
     from {
       opacity: 0;
