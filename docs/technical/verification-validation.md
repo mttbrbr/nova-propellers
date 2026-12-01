@@ -136,6 +136,27 @@ The aerodynamics are compared with OpenFAST's steady-state aero map of the same 
 high pitch and λ) the coefficients are 1–5 % smaller in magnitude.
 
 Blade and tower masses agree within 0.7 % and 0.0001 %. Nova's drivetrain is rigid, so FAST's drivetrain-torsion mode
-(0.6205 Hz) has no counterpart. The tower of the IEA 15-MW turbine is not compared: its 0.17 Hz first mode includes
-the soil springs of the embedded monopile, and Nova clamps the tower at its base (foundation flexibility is not
-modelled).
+(0.6205 Hz) has no counterpart.
+
+### Code-to-code checks: IEA 15-MW tower and monopile
+
+The report gives one first tower–monopile frequency, 0.170 Hz (Section 4, WISDEM), for the v1.0 tower and monopile
+on soil springs of a dense sand or gravel ($G_s$ = 140 MPa, $\nu_s$ = 0.4, Table 4-1; spring formulas of Appendix
+B.2 after Arya, O'Neill and Pincus 1979). Nova builds the structure from the v1.0 tabular file (monopile from its toe
+at −75 m, 45 m embedded, tower to 144.6 m, 7 % outfitting mass, 100 t transition piece at 15 m) with the parked
+rotor–nacelle assembly as a rigid body (1016.6 t at its centre of mass, the rotor's rotary inertia), and places the
+report's springs at ten depths along the embedded pile as WISDEM's monopile model does (`wisdem/fixed_bottomse`,
+Apache-2.0, read but not copied).
+
+:::{table} IEA 15-MW first tower–monopile mode (Hz)
+:name: tab-iea15-tower
+
+| Base | Fore-aft | Side-to-side | Report |
+|---|---|---|---|
+| Soil springs (report) | 0.1692 (−0.5 %) | 0.1676 (−1.4 %) | 0.170 |
+| Clamped at the mud line | 0.1766 (+3.9 %) | 0.1748 (+2.8 %) | — |
+:::
+
+Structure mass 2177 t against 2177.5 t (tower 859.8 t plus monopile and transition piece 1317.7 t). The tolerance (3 %)
+was set after a first exploratory run, for the hub and nacelle rotary inertias and the hydrodynamic added mass that
+Nova leaves out. The v1.0 OpenFAST model clamps the monopile at the mud line, which the second row reproduces.

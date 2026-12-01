@@ -59,11 +59,25 @@ class SteadyAeroelastic(unittest.TestCase):
 
 class Provenance(unittest.TestCase):
     def test_manifest_matches_the_pinned_files(self):
-        pinned = {f['path']: f['sha256'] for f in CASE['sources']['definition']['files']}
-        self.assertEqual({k: v for k, v in pinned.items() if k in iea15.FILES}, iea15.FILES)
-        self.assertEqual({k: v for k, v in pinned.items() if k in iea15.REPORT_FILES}, iea15.REPORT_FILES)
+        files = CASE['sources']['definition']['files']
+        for pinned_files, commit in ((iea15.FILES, iea15.COMMIT), (iea15.REPORT_FILES, iea15.REPORT_COMMIT)):
+            listed = {f['path']: f['sha256'] for f in files if f['commit'] == commit}
+            self.assertEqual(listed, pinned_files)
         self.assertEqual(CASE['sources']['definition']['license'], iea15.LICENCE)
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TowerMonopile(unittest.TestCase):
+    def test_first_tower_monopile_mode_with_the_report_soil(self):
+        data = _data()
+        if not iea15.report_release_available():
+            self.skipTest('IEA-15MW v1.0 files not available')
+        out = iea15.support_structure_modes(data)
+        self.assertLess(abs(out['fore_aft_error_pct']), TOLERANCE['tower_monopile'], out)
+        self.assertLess(abs(out['side_side_error_pct']), TOLERANCE['tower_monopile'], out)
+        clamped = iea15.support_structure_modes(data, base='mudline')
+        self.assertGreater(clamped['fore_aft_hz'], out['fore_aft_hz'])  # the soil softens the support
+        self.assertAlmostEqual(out['structure_mass_kg'] / 2177.5e3, 1.0, delta=0.005)  # tower 859.8 t + monopile 1317.7 t

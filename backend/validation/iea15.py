@@ -37,11 +37,15 @@ FILES = {
 REPORT_COMMIT = '630f7cbc6a7092caf5b9c3d4401c8102a60728a4'  # tag v1.0
 REPORT_FILES = {
     'OpenFAST/IEA-15-240-RWT/IEA-15-240-RWT_ElastoDyn_blade.dat': '8866041298a08bf92835e3377fe5a1daa7246f4feaf44d18246ab5973677a5b2',
+    'Documentation/IEA-15-240-RWT_tabular.xlsx': '419c72a7a7993adcebf7541bee4a9d369efdac73ec0e464a5c8d6a1bc4de91d0',
 }
 # Values printed in the report (Table ES-2 and Section 3.2): design point from CCBlade (rigid, steady BEM), blade mass and
 # first natural frequencies from the v1.0 structural model.
 REPORT = {'design_tsr': 9.0, 'design_pitch_deg': 0.0, 'design_cp': 0.489, 'design_ct': 0.799, 'blade_mass_kg': 65250.0,
-          'first_flap_hz': 0.555, 'first_edge_hz': 0.642, 'blade_length_m': 117.0}
+          'first_flap_hz': 0.555, 'first_edge_hz': 0.642, 'blade_length_m': 117.0,
+          # Section 4 and Table 4-1: first tower–monopile mode with the soil springs of Appendix B.2 (dense sand or gravel)
+          'tower_monopile_hz': 0.170, 'soil_shear_modulus_pa': 140e6, 'soil_poisson': 0.4, 'outfitting_factor': 1.07,
+          'transition_piece_kg': 100e3}
 LICENCE = 'Apache-2.0'
 CITATION = ('Gaertner E. et al., Definition of the IEA 15-Megawatt Offshore Reference Wind Turbine, NREL/TP-5000-75698, '
             'International Energy Agency, 2020. Data: IEAWindTask37/IEA-15-240-RWT, Apache-2.0.')
@@ -279,14 +283,6 @@ def blade_modes_report(data: dict, directory: Path = DIRECTORY / 'v1.0') -> dict
             'edge_error_pct': (edge / REPORT['first_edge_hz'] - 1) * 100}
 
 
-if __name__ == '__main__':  # python -m validation.iea15: fetch the pinned reference files and print the checks
-    acquire()
-    acquire_report_release()
-    reference = load()
-    print('design point', design_point(reference))
-    print('blade (v1.0)', blade_modes_report(reference))
-
-
 # ------------------------------------------------------------------ composite blade sections
 
 def _grid(item, x, default=None):
@@ -507,3 +503,96 @@ def steady_aeroelastic(data: dict, winds=None) -> list[dict]:
                      'cp_error_pct': (out['CP'] / ref['cp_aero'] - 1) * 100, 'ct_error_pct': (out['CT'] / ref['ct'] - 1) * 100,
                      'tip_flap_m': out['tip_flap_m'], 'converged': out['converged']})
     return rows
+
+
+# ------------------------------------------------------------------ tower and monopile
+
+SOIL_POINTS = 10  # spring sets along the embedded pile, as in WISDEM's monopile model
+
+
+def embedded_springs(depth, diameter, shear_modulus, poisson):
+    """Spring constants of an embedded circular foundation at embedment `depth` (Arya, O'Neill & Pincus 1979, as written
+    in Appendix B.2 of the report and in WISDEM's TowerSoil): lateral N/m, rocking N·m/rad, vertical N/m, torsional N·m/rad."""
+    G, nu, r0 = shear_modulus, poisson, diameter / 2
+    h = depth / r0
+    vertical = 4 * G * r0 * (1 + 0.6 * (1 - nu) * h) / (1 - nu)
+    lateral = 32 * (1 - nu) * G * r0 * (1 + 0.55 * (2 - nu) * h) / (7 - 8 * nu)
+    rocking = 8 * G * r0**3 * (1 + 1.2 * (1 - nu) * h + 0.2 * (2 - nu) * h**3) / (3 * (1 - nu))
+    torsional = 16 * G * r0**3 / 3
+    return lateral, rocking, vertical, torsional
+
+
+def _support_stations(directory: Path):
+    sheet = read_xlsx(directory / 'IEA-15-240-RWT_tabular.xlsx')['Tower Properties']
+    rows = [r for r in sheet[1:] if r and isinstance(r[1], (int, float))]
+    return {name: np.array([float(r[i]) for r in rows]) for i, name in
+            ((1, 'z'), (2, 'od'), (4, 'mass'), (5, 'inertia'), (7, 'ei'), (9, 'gj'), (10, 'ea'))}
+
+
+def support_structure_modes(data: dict, directory: Path = DIRECTORY / 'v1.0', base: str = 'soil') -> dict:
+    """First fore-aft and side-to-side modes of the v1.0 tower and monopile with the parked rotor–nacelle assembly.
+
+    `base`: 'soil' — the monopile from its toe with the report's soil springs at SOIL_POINTS depths along the embedded
+    length (WISDEM's arrangement); 'mudline' — clamped at the mud line. Tabulated mass and rotary inertia are of the
+    bare steel tube, so they are multiplied by the report's 7 % outfitting factor; the 100 t transition piece sits at
+    the tower base. The rotor–nacelle assembly is a rigid body at its centre of mass (tabular overview) whose rotary
+    inertia is the rotor's (v1.0 blades, about the shaft and half of it about the two other axes); hub and nacelle
+    rotary inertias are left out. No hydrodynamic added mass."""
+    from nova.adapters import openfast_structure as st
+    from nova.physics import modal
+    s = _support_stations(directory)
+    overview = {str(r[0]): r[1] for r in read_xlsx(directory / 'IEA-15-240-RWT_tabular.xlsx')['Overview'] if r and len(r) > 1}
+    rna_mass = float(overview['RNA mass [t]']) * 1e3
+    cm = [float(v) for v in str(overview['RNA center of mass from tower top [m]']).strip('[]').split(',')]
+    embedment = float(overview['Monopile embedment depth [m]'])
+    toe = float(s['z'][0])
+    mudline = toe + embedment
+    start = toe if base == 'soil' else mudline
+    keep = s['z'] >= start - 1e-9
+    z = s['z'][keep]
+    height = float(z[-1] - z[0])
+    out = REPORT['outfitting_factor']
+    stations = [{'height_fraction': float((zi - z[0]) / height), 'mass_per_length_kg_m': out * m, 'fore_aft_stiffness_nm2': ei,
+                 'side_side_stiffness_nm2': ei, 'axial_stiffness_n': ea, 'torsional_stiffness_nm2': gj,
+                 'fore_aft_inertia_kg_m': out * i, 'side_side_inertia_kg_m': out * i, 'torsional_inertia_kg_m': 2 * out * i}
+                for zi, m, ei, ea, gj, i in zip(z, s['mass'][keep], s['ei'][keep], s['ea'][keep], s['gj'][keep], s['inertia'][keep])]
+    config = {'shape': 'table', 'height_m': height, 'stations': stations}
+    springs = []
+    if base == 'soil':
+        diameter = float(s['od'][0])
+        args = (diameter, REPORT['soil_shear_modulus_pa'], REPORT['soil_poisson'])
+        lateral, rocking, vertical, torsional = embedded_springs(embedment, *args)
+        config['foundation'] = {'model': 'springs', 'lateral_stiffness_n_m': lateral, 'rocking_stiffness_nm_rad': rocking,
+                                'vertical_stiffness_n_m': vertical, 'torsional_stiffness_nm_rad': torsional}
+        for depth in np.linspace(embedment, 0.0, SOIL_POINTS)[1:]:
+            lateral, rocking, vertical, torsional = embedded_springs(depth, *args)
+            springs.append(((embedment - depth) / height, (vertical, lateral, lateral, torsional, rocking, rocking)))
+    tower = st.tower_record(config)
+    blade = elastodyn_blade(directory / 'IEA-15-240-RWT_ElastoDyn_blade.dat')
+    span = np.array([b['fraction'] for b in blade]) * REPORT['blade_length_m']
+    radius = rotor_spec(data)['geometry']['hub_radius_m'] + span
+    polar = 3 * float(np.trapezoid(np.array([b['mass_kg_m'] for b in blade]) * radius**2, span))
+    # tower frame: x up, y lateral, z downwind; the tabulated centre of mass is (downwind, lateral, up)
+    beam = modal.tower_beam(tower, [(rna_mass, (cm[2], cm[1], cm[0]), np.diag([polar / 2, polar / 2, polar]))])
+    beam.add_body((REPORT_TRANSITION_Z - z[0]) / height, mass=REPORT['transition_piece_kg'])
+    for position, stiffness in springs:
+        beam.add_spring(position, stiffness)
+    found = modal.pick(modal.solve(beam, component='tower'), {'fa': 1, 'ss': 1})
+    fa, ss = found['fa'][0]['natural_hz'], found['ss'][0]['natural_hz']
+    reference = REPORT['tower_monopile_hz']
+    return {'base': base, 'fore_aft_hz': fa, 'side_side_hz': ss, 'reference_hz': reference,
+            'fore_aft_error_pct': (fa / reference - 1) * 100, 'side_side_error_pct': (ss / reference - 1) * 100,
+            'structure_mass_kg': beam.mass_kg - rna_mass, 'rna_mass_kg': rna_mass, 'rotor_polar_inertia_kg_m2': polar}
+
+
+REPORT_TRANSITION_Z = 15.0  # transition piece height, m (tabular overview)
+
+
+if __name__ == '__main__':  # python -m validation.iea15: fetch the pinned reference files and print the checks
+    acquire()
+    acquire_report_release()
+    reference = load()
+    print('design point', design_point(reference))
+    print('blade (v1.0)', blade_modes_report(reference))
+    for base in ('soil', 'mudline'):
+        print(f'tower and monopile, {base}', support_structure_modes(reference, base=base))

@@ -240,11 +240,12 @@ Git): IEA Wind 15-MW (Apache-2.0, NREL/TP-5000-75698) and NREL 5-MW (OpenFAST/r-
 - Done: BEM design point (−0.2 % CP), NREL 5-MW aero map against OpenFAST (ΔCP ≤ 0.0074 in the operating envelope),
   steady aeroelastic rotor against OpenFAST in region 2 (≤ 2 %), blade mass and frequencies (≤ 0.6 %), NREL 5-MW
   full-system frequencies (≤ 2.5 %), composite sections from the windIO layup (blade mass and first frequencies
-  ≤ 2.5 %).
+  ≤ 2.5 %), IEA 15-MW tower and monopile on the report's soil springs (first mode −0.5 / −1.4 % against 0.170 Hz).
 - Model corrections it led to: walls inside the outer surface, airfoil coordinates, full-range polars as given,
   precone and tilt in the BEM, prebend and tilt in the steady aeroelastic rotor; layup sizing to loads; warnings on
-  extrapolations from too little data.
-- Open: foundation flexibility (soil springs) for monopile towers; drivetrain torsion; blade torsion and in-plane
+  extrapolations from too little data; foundation flexibility (base springs or an embedded pile on a Winkler soil);
+  element edges merged at stepped station tables.
+- Open: drivetrain torsion; blade torsion and in-plane
   deflection in the steady aeroelastic rotor (high-pitch differences of 3–7 %); outboard edgewise stiffness of the
   thin-wall section model (−15 to −43 % on the outer 20 % of the IEA blade); time-domain comparison with OpenFAST
   (needs turbulent wind files and the controller); validation against measurements (wind turbine field or tunnel data

@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "case_id": "iea-15-240-rwt-code-to-code",
   "purpose": "code_to_code_verification",
-  "claim": "Agreement with the published definition of a reference turbine computed by other codes (CCBlade, BModes); not a validation against measurements.",
+  "claim": "Agreement with the published definition of a reference turbine computed by other codes (CCBlade, BModes, OpenFAST, WISDEM); not a validation against measurements.",
   "turbine": "IEA Wind 15-MW offshore reference wind turbine (IEA-15-240-RWT)",
   "sources": {
     "definition": {
@@ -31,13 +31,36 @@
           "commit": "630f7cbc6a7092caf5b9c3d4401c8102a60728a4",
           "tag": "v1.0",
           "sha256": "8866041298a08bf92835e3377fe5a1daa7246f4feaf44d18246ab5973677a5b2"
+        },
+        {
+          "path": "Documentation/IEA-15-240-RWT_tabular.xlsx",
+          "commit": "630f7cbc6a7092caf5b9c3d4401c8102a60728a4",
+          "tag": "v1.0",
+          "sha256": "419c72a7a7993adcebf7541bee4a9d369efdac73ec0e464a5c8d6a1bc4de91d0"
         }
       ]
     },
     "report": {
       "citation": "E. Gaertner, J. Rinker, L. Sethuraman, F. Zahle, B. Anderson, G. Barter, N. Abbas, F. Meng, P. Bortolotti, W. Skrzypinski, G. Scott, R. Feil, H. Bredmose, K. Dykes, M. Shields, C. Allen, A. Viselli. Definition of the IEA 15-Megawatt Offshore Reference Wind Turbine. NREL/TP-5000-75698, International Energy Agency, 2020.",
       "url": "https://www.nrel.gov/docs/fy20osti/75698.pdf",
-      "values_used": "Table ES-2 (design CP 0.489, design CT 0.799 at TSR 9.0 and 0 deg pitch from CCBlade; blade mass 65,250 kg; first flapwise 0.555 Hz and edgewise 0.642 Hz natural frequencies). Only these numbers are quoted; no text, figures or tables are reproduced."
+      "values_used": "Table ES-2 (design CP 0.489, design CT 0.799 at TSR 9.0 and 0 deg pitch from CCBlade; blade mass 65,250 kg; first flapwise 0.555 Hz and edgewise 0.642 Hz natural frequencies). Only these numbers are quoted; no text, figures or tables are reproduced. Section 4 and Table 4-1: first tower–monopile natural frequency 0.170 Hz, soil shear modulus 140 MPa and Poisson ratio 0.4, 7 % outfitting mass and the 100 t transition piece; the soil spring formulas of Appendix B.2 (from Arya, O'Neill and Pincus, Design of Structures and Foundations for Vibrating Machines, Gulf Publishing, 1979) are implemented from their published form.",
+      "url_mirror": "https://www.osti.gov/servlets/purl/1603478"
+    },
+    "soil_springs_arrangement": {
+      "owner": "NREL",
+      "repository": "https://github.com/WISDEM/WISDEM",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "path": "wisdem/commonse/environment.py (TowerSoil)",
+          "commit": "13a39df9e34ce54650a011714ec61925445aa85d"
+        },
+        {
+          "path": "wisdem/fixed_bottomse/monopile.py (soil springs at 10 points along the embedded pile)",
+          "commit": "e864fe6f9b6e0a4a0dd84960393a01dbdc4ada0b"
+        }
+      ],
+      "use": "read to reproduce how the report's springs are placed along the pile; no code copied"
     }
   },
   "checks": [
@@ -94,15 +117,22 @@
       "quantity": "power and thrust coefficients of Nova's steady aeroelastic rotor (flexible blade from the repository's beam properties, 4 deg precone, 6 deg tilt, 4 m prebend) in region 2 (7.4 and 8.4 m/s) against the repository's OpenFAST steady-state performance",
       "reference": "Rotor Performance sheet",
       "tolerance_pct": 3.0
+    },
+    {
+      "id": "tower_monopile",
+      "quantity": "first fore-aft and side-to-side natural frequencies of the v1.0 tower and monopile with the parked rotor–nacelle assembly, soil springs of Appendix B.2 at 10 depths along the 45 m embedded pile",
+      "reference": 0.17,
+      "tolerance_pct": 3.0
     }
   ],
   "known_differences": [
-    "Nova's blade is straight: the 4 deg precone is applied as a projection of the span (r cos beta) and the 4 m prebend is ignored.",
+    "Polar blending, precone, tilt and prebend: see the steady aeroelastic item; Nova's blade beam itself is straight (prebend enters the aerodynamics only).",
     "Polars are blended linearly in radius between the windIO airfoil stations; windIO interpolates in relative thickness (checked: < 0.1 % on CP).",
     "The report's blade mass and frequencies belong to release v1.0; the blade properties were revised afterwards (67.9 t), so they are compared with the v1.0 files.",
     "Section by section, Nova's thin-wall composite model (smeared membrane properties per wall, walls inside the outer surface at their stiffness centroid, multi-cell Bredt–Batho torsion) differs from the repository's PreComp/VABS-type beam properties by: mass and EA within about ±11 %; flapwise EI +1 to +10 % except +17 % in the root transition (r/L 0.04–0.075); edgewise EI within ±15 % to r/L 0.8 but −15 to −43 % on the outer 20 %; GJ −21 to +15 %. At the root cylinder all quantities agree within 0.1 %.",
     "Webs are vertical in Nova (at the mean chordwise position of their two attachments); windIO webs may be slanted.",
-    "The tabulated steady-state rotor performance comes from OpenFAST with ROSCO (flexible blades, 6 deg tilt, 4 deg precone, prebend). Nova's rigid BEM with tilt and precone is about 3.5 % higher in power and 1.3 % in thrust in region 2; the steady aeroelastic model (flexible blade, prebend) brings it to +0.9 to +1.9 % in power and −1.0 to −0.2 % in thrust there, +0.1 % / −1.0 % at 11.7 m/s, and +3 to +7 % at high pitch (17–25 m/s) and +4 % at 5 m/s (blade torsion and in-plane deflection are not modelled)."
+    "The tabulated steady-state rotor performance comes from OpenFAST with ROSCO (flexible blades, 6 deg tilt, 4 deg precone, prebend). Nova's rigid BEM with tilt and precone is about 3.5 % higher in power and 1.3 % in thrust in region 2; the steady aeroelastic model (flexible blade, prebend) brings it to +0.9 to +1.9 % in power and −1.0 to −0.2 % in thrust there, +0.1 % / −1.0 % at 11.7 m/s, and +3 to +7 % at high pitch (17–25 m/s) and +4 % at 5 m/s (blade torsion and in-plane deflection are not modelled).",
+    "Tower and monopile: the report gives one first-mode frequency (WISDEM). Nova places the report's soil springs as WISDEM's current monopile model does (10 sets along the embedded length), models the rotor–nacelle assembly as one rigid body with the rotor's rotary inertia only (no hub or nacelle inertia) and has no hydrodynamic added mass: fore-aft 0.1692 Hz (−0.5 %), side-to-side 0.1676 Hz (−1.4 %). Clamped at the mud line (as the v1.0 OpenFAST SubDyn model is) the same structure gives 0.1766 / 0.1748 Hz (+3.9 / +2.8 %)."
   ],
-  "tolerances_declared": "before the comparison, from the expected discretisation and model-form differences"
+  "tolerances_declared": "before the comparison, from the expected discretisation and model-form differences (tower_monopile: declared after a first exploratory run, at 3 % for the unknown hub and nacelle rotary inertia and added mass)"
 }
