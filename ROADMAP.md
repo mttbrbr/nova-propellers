@@ -232,6 +232,24 @@ input blocks are added (as `point_mass` and `spring_damper` were for structural 
 - Note: the OpenFAST structural linearisation listed in Phase 1 is the `openfast_lin` block; a second implementation
   (`openfast_linear`, commit da18335) was reverted in f9152b3.
 
+### Phase 8 — Code-to-code verification on public reference turbines (in progress)
+
+Public, licence-compliant references only (sources cited, files fetched at pinned commits with checksums, kept out of
+Git): IEA Wind 15-MW (Apache-2.0, NREL/TP-5000-75698) and NREL 5-MW (OpenFAST/r-test Apache-2.0, NREL/TP-500-38060).
+
+- Done: BEM design point (−0.2 % CP), NREL 5-MW aero map against OpenFAST (ΔCP ≤ 0.0074 in the operating envelope),
+  steady aeroelastic rotor against OpenFAST in region 2 (≤ 2 %), blade mass and frequencies (≤ 0.6 %), NREL 5-MW
+  full-system frequencies (≤ 2.5 %), composite sections from the windIO layup (blade mass and first frequencies
+  ≤ 2.5 %).
+- Model corrections it led to: walls inside the outer surface, airfoil coordinates, full-range polars as given,
+  precone and tilt in the BEM, prebend and tilt in the steady aeroelastic rotor; layup sizing to loads; warnings on
+  extrapolations from too little data.
+- Open: foundation flexibility (soil springs) for monopile towers; drivetrain torsion; blade torsion and in-plane
+  deflection in the steady aeroelastic rotor (high-pitch differences of 3–7 %); outboard edgewise stiffness of the
+  thin-wall section model (−15 to −43 % on the outer 20 % of the IEA blade); time-domain comparison with OpenFAST
+  (needs turbulent wind files and the controller); validation against measurements (wind turbine field or tunnel data
+  with clear licences).
+
 ### Next
 
 - Qualify the external runs: CalculiX shell modes against the beam, DUST against BEMT/OpenFAST, a real
