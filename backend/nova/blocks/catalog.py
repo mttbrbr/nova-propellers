@@ -161,13 +161,26 @@ BLOCKS = {
         family='specific', category='Marine', label='Self-propulsion',
         description='Propeller–hull matching over a ship resistance curve: at every speed the propeller speed that delivers '
                     'R/(1 − t) at the advance speed, J, K_T, K_Q, η₀, delivered and brake power, propulsive efficiency and the '
-                    'cavitation checks; with an engine (maximum power and speed) the top speed and the margin at the design speed.',
+                    'cavitation checks; with an engine (maximum power and speed) the top speed and the margin at the design speed. '
+                    'propeller_model: bemt (the blade-element model) or bseries (Wageningen polynomials of the same geometry).',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'resistance': [{'speed_m_s': 4.0, 'resistance_n': 90e3}, {'speed_m_s': 5.0, 'resistance_n': 140e3},
                                  {'speed_m_s': 6.0, 'resistance_n': 210e3}, {'speed_m_s': 7.0, 'resistance_n': 310e3},
                                  {'speed_m_s': 8.0, 'resistance_n': 450e3}],
-                  'speeds_m_s': [4.0, 5.0, 6.0, 7.0, 8.0], 'design_speed_m_s': 6.0,
+                  'speeds_m_s': [4.0, 5.0, 6.0, 7.0, 8.0], 'design_speed_m_s': 6.0, 'propeller_model': 'bemt',
                   'engine': {'max_power_w': 3.0e6, 'max_rpm': 160.0, 'shaft_efficiency': 0.98}}),
+    'bseries_propeller': dict(
+        family='specific', category='Marine', label='B-series open water',
+        description='Wageningen B-series open-water diagram (Oosterveld and van Oossanen 1975 polynomials) for the blade number, area '
+                    'and pitch ratio and diameter of the rotor block, beside the BEMT of the same propeller; both at the operating point.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')], defaults={'points': 21}),
+    'bseries_optimum': dict(
+        family='specific', category='Marine', label='B-series optimum pitch',
+        description='Pitch ratio and rotor speed of the highest open-water efficiency for a thrust, advance speed and diameter '
+                    '(classical B-series selection at fixed K_T/J²), with the Keller area check. Empty diameter or speed: those of the '
+                    'rotor block and the operating point.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('values', 'record')],
+        defaults={'thrust_n': 247e3, 'advance_speed_m_s': None, 'diameter_m': None}),
     'wake_field_analysis': dict(
         family='specific', category='Marine', label='Wake field analysis',
         description='The propeller in a non-uniform ship wake: blade and shaft thrust and torque around the revolution, their '

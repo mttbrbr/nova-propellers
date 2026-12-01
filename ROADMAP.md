@@ -277,7 +277,10 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Done: self-propulsion over a resistance curve (speed–power curve, engine top speed and margin, cavitation checks
   with speed); the propeller in a ship wake field (resolved-inflow BEMT with a tabulated or parametric field scaled to
   the advance speed, blade-rate harmonics of thrust and torque, local cavitation number over the disk); templates.
-- Next: a Marine project type with its sections (mockup first); propeller–engine operating map (load curves);
+- Done: Wageningen B-series polynomials (Oosterveld and van Oossanen 1975), checked against Helma (2020) Table A3;
+  open-water comparison with the BEMT, optimum pitch, B-series model in self-propulsion.
+- Pending a source: Holtrop–Mennen resistance (the TU Delft repository copy refuses automated download).
+- Next: the six common sections for every project type, with the Marine one (mockup approved); propeller–engine operating map (load curves);
   unsteady lift lag in the wake field; validation against public open-water data (B-series charts) with clear sources.
 
 ### Next

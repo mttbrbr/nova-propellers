@@ -570,6 +570,27 @@ TEMPLATES['marine_wake_field'] = {
 }
 
 
+TEMPLATES['marine_bseries_selection'] = {
+    'name': 'Marine propeller: B-series selection and model comparison',
+    'description': 'Open-water diagram of the B-series propeller from the Wageningen polynomials beside the BEMT of the same '
+                   'geometry, and the pitch ratio of the highest efficiency for the required thrust at the advance speed.',
+    'nodes': [
+        _node('rotor', 'rotor_marine', {}, 0, 0),
+        _node('operating', 'operating_point', {'fluid': {'preset': 'sea_water'}, 'operating': {'rpm': 120.0, 'advance_ratio': 0.6}}, 280, 0),
+        _node('hull', 'marine_conditions', {'shaft_depth_m': 5.0, 'wake_fraction': 0.2, 'thrust_deduction': 0.15}, 560, 0),
+        _node('open_water', 'bseries_propeller', {}, 840, -80),
+        _node('optimum', 'bseries_optimum', {'thrust_n': 247e3}, 840, 120),
+        _node('both', 'merge', {}, 1120, 0),
+        _node('report', 'report', {'title': 'B-series selection'}, 1400, 0),
+    ],
+    'edges': [
+        _edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'hull', 'spec'), _edge('hull', 'spec', 'open_water', 'spec'),
+        _edge('hull', 'spec', 'optimum', 'spec'), _edge('open_water', 'values', 'both', 'a'), _edge('optimum', 'values', 'both', 'b'),
+        _edge('both', 'values', 'report', 'a'), _edge('open_water', 'table', 'report', 'b'),
+    ],
+}
+
+
 def templates():
     return [{'id': key, 'name': t['name'], 'description': t['description']} for key, t in TEMPLATES.items()]
 

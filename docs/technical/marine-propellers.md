@@ -39,6 +39,26 @@ immersion, wake fraction, thrust deduction) and the limits in a *Design checks* 
 above Keller's minimum), `burrill` (τ_c below the value read from the chart at the computed σ₀.₇R) and
 `local_cavitation` (lowest local σ at top dead centre). Template: *Marine propeller cavitation check*.
 
+### Wageningen B-series polynomials
+
+Besides the blade-element model, Nova has the Wageningen B-series open-water polynomials (Oosterveld and van Oossanen,
+*Further computer-analyzed data of the Wageningen B-screw series*, International Shipbuilding Progress 22(251), 1975,
+Table 5): $K_T$ (39 terms) and $K_Q$ (47 terms) in $J$, $P/D$, $A_E/A_0$ and $Z$, for a Reynolds number of $2\cdot10^6$
+and the series' standard blade thickness (the Reynolds-number correction of the paper's Table 6 is not applied). The
+regression covers Z 2–7, A_E/A_0 0.30–1.05 and P/D 0.5–1.4; Nova refuses values outside it.
+
+The 86 coefficients (`backend/nova/physics/bseries.py`) were checked one by one against a scan of the paper's Table 5
+and an independent transcription (the MIT-licensed package *wageningen-bseries*). The evaluation reproduces the exact
+solution of Kuiper's Example 1 printed by S. Helma, *Surprising behaviour of the Wageningen B-screw series
+polynomials*, J. Mar. Sci. Eng. 8(3), 211, 2020 (CC BY 4.0), Table A3 — B4-55, $K_T/J^2 = 0.371310$: P/D 1.004,
+J 0.7007, K_T 0.1823, K_Q 0.03124, η₀ 0.6509 — to every printed digit.
+
+Blocks: *B-series open water* (the diagram for the geometry of the rotor block beside the BEMT of the same propeller,
+and both at the operating point) and *B-series optimum pitch* (the pitch ratio of the highest η₀ for a thrust, advance
+speed and diameter, with the Keller check). The *Self-propulsion* block takes either model (`propeller_model`).
+Template: *Marine propeller: B-series selection and model comparison*. On the default B4-55 the BEMT with the synthetic
+section polar is about 2–7 % above the series in η₀ — the series is the reference for a B-series propeller.
+
 ### Self-propulsion and speed–power curve
 
 The *Self-propulsion* block matches the propeller to the hull over a resistance curve $R(V_s)$ (a table from model
@@ -78,6 +98,7 @@ propeller in the ship wake field*.
 
 ### Checks
 
-`backend/tests/test_marine_operation.py`: the thrust balances the resistance at every speed; η_D = η₀ η_H η_R; the
+`backend/tests/test_marine_operation.py`: the B-series against Helma's Table A3 (evaluation and optimum pitch), its
+range checks and the self-propulsion with the series; the thrust balances the resistance at every speed; η_D = η₀ η_H η_R; the
 engine limit sets the top speed; a uniform field reproduces the axisymmetric propeller with no blade-rate loads; a
 deeper wake peak raises the blade-rate loads; the lowest cavitation number is near the top of the disk, at the tip.

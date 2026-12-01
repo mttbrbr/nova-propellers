@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from nova.physics import marine, rotors
+from nova.physics import bseries, marine, rotors
 
 SPEC = rotors.merged({'kind': 'marine'})
 RESISTANCE = [{'speed_m_s': v, 'resistance_n': R} for v, R in ((4.0, 90e3), (5.0, 140e3), (6.0, 210e3), (7.0, 310e3), (8.0, 450e3))]
@@ -85,3 +85,51 @@ def test_marine_templates_run():
         out = engine.execute(templates.template(key))
         assert all(b['status'] == 'succeeded' for b in out['blocks'].values()), (key, out['blocks'])
     assert math.isfinite(out['blocks']['wake']['outputs']['values']['blade_rate_hz'])
+
+
+# ------------------------------------------------------------------ Wageningen B-series
+
+
+B4_55 = dict(area_ratio=0.55, blades=4)
+
+
+def test_bseries_reproduces_the_published_exact_solution():
+    """Kuiper's Example 1 (B4-55, K_T/J² = 0.371310), exact solution from the 1975 polynomials as printed by Helma (2020),
+    J. Mar. Sci. Eng. 8(3) 211, Table A3: P/D 1.004, J 0.7007, K_T 0.1823, K_Q 0.03124, η₀ 0.6509."""
+    J = bseries.j_for_loading(0.371310, 1.004, **B4_55)
+    p = bseries.point(J, 1.004, **B4_55)
+    assert J == pytest.approx(0.7007, abs=0.5e-4)
+    assert p['KT'] == pytest.approx(0.1823, abs=0.5e-4)
+    assert p['KQ'] == pytest.approx(0.03124, abs=0.5e-5)
+    assert p['open_water_efficiency'] == pytest.approx(0.6509, abs=0.5e-4)
+
+
+def test_bseries_optimum_pitch_is_the_published_one():
+    rho, D, VA = 1025.0, 4.0, 5.0
+    best = bseries.optimum_pitch(0.371310 * rho * D**2 * VA**2, VA, D, B4_55['area_ratio'], B4_55['blades'], rho, steps=4501)
+    assert best['pitch_ratio'] == pytest.approx(1.004, abs=0.6e-3)  # the optimum is flat
+    assert best['open_water_efficiency'] == pytest.approx(0.6509, abs=0.5e-4)
+
+
+def test_bseries_range_and_diagram():
+    curve = bseries.open_water(1.0, 0.55, 4)
+    assert curve[0]['J'] == 0 and curve[-1]['KT'] == pytest.approx(0.0, abs=1e-9)
+    assert max(r['open_water_efficiency'] for r in curve) < 0.8
+    with pytest.raises(bseries.BSeriesError, match='pitch ratio'):
+        bseries.open_water(1.6, 0.55, 4)
+    with pytest.raises(bseries.BSeriesError, match='blades'):
+        bseries.point(0.5, 1.0, 0.55, 9)
+
+
+def test_self_propulsion_with_the_bseries_model():
+    out = marine.self_propulsion(SPEC, RESISTANCE, [5.0, 6.0], model='bseries')
+    for row in out['rows']:
+        J = row['J']
+        g = SPEC['geometry']
+        kt = bseries.kt(J, g['pitch_ratio'], g['area_ratio'], g['blades'])
+        n = row['rpm'] / 60
+        rho = 1025.0
+        assert kt * rho * n**2 * g['diameter_m']**4 == pytest.approx(row['thrust_n'], rel=2e-3)  # sea-water density
+    assert out['summary']['propeller_model'] == 'bseries'
+    with pytest.raises(ValueError, match='bemt or bseries'):
+        marine.self_propulsion(SPEC, RESISTANCE, model='lifting_line')

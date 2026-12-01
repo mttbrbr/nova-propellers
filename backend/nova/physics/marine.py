@@ -106,10 +106,39 @@ def _resistance(table):
     return np.array(rows)
 
 
-def self_propulsion(spec, resistance, speeds=None, engine=None):
+def _bseries_point(spec, fluid, VA, required):
+    """Operating point from the Wageningen B-series polynomials: J from K_T/J² = T/(ρ D² V_A²), then the open-water
+    quantities and the cavitation numbers of the marine assessment (no local section σ: the polynomials have no
+    sections)."""
+    from . import bseries
+    g = spec['geometry']
+    D, Z, ear, pd = float(g['diameter_m']), int(g['blades']), float(g['area_ratio']), float(g['pitch_ratio'])
+    bseries.check(pd, ear, Z)
+    rho = fluid.density_kg_m3
+    J = bseries.j_for_loading(required / (rho * D**2 * VA**2), pd, ear, Z)
+    p = bseries.point(J, pd, ear, Z)
+    n = VA / (J * D)
+    m = spec.get('marine') or {}
+    depth = float(m.get('shaft_depth_m', 5.0))
+    static = fluid.ambient_pressure_pa + rho * GRAVITY * depth - fluid.vapour_pressure_pa
+    v07_sq = VA**2 + (0.7 * math.pi * n * D) ** 2
+    projected = ear * math.pi * D**2 / 4 * (1.067 - 0.229 * pd)
+    keller = (1.3 + 0.3 * Z) * required / (static * D**2) + float(m.get('keller_k', 0.2))
+    return {'rpm': n * 60, 'torque_nm': p['KQ'] * rho * n**2 * D**5,
+            'marine': {'advance_ratio_J': J, 'KT': p['KT'], 'KQ': p['KQ'], '10KQ': p['10KQ'],
+                       'open_water_efficiency': p['open_water_efficiency'], 'cavitation_number_07R': static / (0.5 * rho * v07_sq),
+                       'thrust_loading_tau_c': required / (projected * 0.5 * rho * v07_sq), 'keller_margin': ear - keller,
+                       'minimum_local_cavitation_number': None}}
+
+
+def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt'):
     """Propeller–hull matching: at every ship speed the propeller speed that delivers the resistance divided by
     (1 − t) at the advance speed V_s (1 − w), with the open-water quantities, the delivered and brake power and the
-    cavitation checks. `engine` {max_power_w, max_rpm, shaft_efficiency} adds the engine margin and the top speed."""
+    cavitation checks. `engine` {max_power_w, max_rpm, shaft_efficiency} adds the engine margin and the top speed.
+    `model`: 'bemt' (the propeller's blade-element model) or 'bseries' (the Wageningen B-series polynomials of the
+    same diameter, blade number, area and pitch ratio)."""
+    if model not in ('bemt', 'bseries'):
+        raise ValueError('The propeller model must be bemt or bseries')
     from . import rotors
     spec = rotors.merged(spec)
     if spec['kind'] != 'marine':
@@ -125,11 +154,21 @@ def self_propulsion(spec, resistance, speeds=None, engine=None):
     speeds = sorted(speeds) if speeds else np.linspace(curve[0, 0], curve[-1, 0], 8).tolist()
     if speeds[0] < curve[0, 0] - 1e-9 or speeds[-1] > curve[-1, 0] + 1e-9:
         raise ValueError('Speeds must lie within the resistance curve')
-    rows, rpm = [], float(spec['operating'].get('rpm') or 100.0)
+    rows, rpm, built_fluid = [], float(spec['operating'].get('rpm') or 100.0), []
     for Vs in speeds:
         R = float(np.interp(Vs, curve[:, 0], curve[:, 1]))
         required = R / (1 - t)
         VA = Vs * (1 - w)
+        if model == 'bseries':
+            if not built_fluid:
+                built_fluid.append(rotors.build(spec)[2])
+            found = _bseries_point(spec, built_fluid[0], VA, required)
+            rpm = found['rpm']
+            marine = found['marine']
+            n = rpm / 60
+            delivered = 2 * math.pi * n * found['torque_nm'] / eta_r
+            rows.append(_row(Vs, R, required, VA, rpm, marine, delivered, shaft))
+            continue
         result, previous = None, None
         for _ in range(20):  # secant step in log–log: thrust ≈ c n^p with p estimated from the last two points
             case = {**spec, 'operating': {'rpm': rpm, 'velocity_m_s': VA}}
@@ -147,19 +186,11 @@ def self_propulsion(spec, resistance, speeds=None, engine=None):
             rpm *= (required / thrust) ** (1 / power)
         else:
             raise ValueError(f'No propeller speed gives {required:.4g} N at {Vs:g} m/s')
-        marine = result['marine']
         n = rpm / 60
         delivered = 2 * math.pi * n * result['performance']['torque_nm'] / eta_r
-        effective = R * Vs
-        rows.append({'ship_speed_m_s': Vs, 'resistance_n': R, 'thrust_n': required, 'advance_speed_m_s': VA, 'rpm': rpm,
-                     'J': marine['advance_ratio_J'], 'KT': marine['KT'], '10KQ': marine['10KQ'],
-                     'open_water_efficiency': marine['open_water_efficiency'], 'effective_power_w': effective,
-                     'delivered_power_w': delivered, 'brake_power_w': delivered / shaft,
-                     'propulsive_efficiency': effective / delivered if delivered > 0 else None,
-                     'cavitation_number_07R': marine['cavitation_number_07R'], 'thrust_loading_tau_c': marine['thrust_loading_tau_c'],
-                     'keller_margin': marine['keller_margin'], 'minimum_local_cavitation_number': marine['minimum_local_cavitation_number']})
+        rows.append(_row(Vs, R, required, VA, rpm, result['marine'], delivered, shaft))
     summary = {'wake_fraction': w, 'thrust_deduction': t, 'relative_rotative_efficiency': eta_r, 'hull_efficiency': (1 - t) / (1 - w),
-               'shaft_efficiency': shaft}
+               'shaft_efficiency': shaft, 'propeller_model': model}
     notes = []
     if engine.get('max_power_w'):
         limit, top_rpm = float(engine['max_power_w']), float(engine.get('max_rpm') or math.inf)
@@ -183,6 +214,17 @@ def self_propulsion(spec, resistance, speeds=None, engine=None):
             notes.append(f'{r["ship_speed_m_s"]:g} m/s: expanded area ratio below the Keller minimum')
             break
     return {'rows': rows, 'summary': summary, 'notes': notes}
+
+
+def _row(Vs, R, required, VA, rpm, marine, delivered, shaft):
+    effective = R * Vs
+    return {'ship_speed_m_s': Vs, 'resistance_n': R, 'thrust_n': required, 'advance_speed_m_s': VA, 'rpm': rpm,
+            'J': marine['advance_ratio_J'], 'KT': marine['KT'], '10KQ': marine['10KQ'],
+            'open_water_efficiency': marine['open_water_efficiency'], 'effective_power_w': effective,
+            'delivered_power_w': delivered, 'brake_power_w': delivered / shaft,
+            'propulsive_efficiency': effective / delivered if delivered > 0 else None,
+            'cavitation_number_07R': marine['cavitation_number_07R'], 'thrust_loading_tau_c': marine['thrust_loading_tau_c'],
+            'keller_margin': marine['keller_margin'], 'minimum_local_cavitation_number': marine['minimum_local_cavitation_number']}
 
 
 # ------------------------------------------------------------------ wake field

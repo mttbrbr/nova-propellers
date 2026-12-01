@@ -721,6 +721,7 @@ HANDLERS = {
     'drone_motor': drone.motor, 'drone_battery': drone.battery, 'multirotor': drone.multirotor,
     'flight_controller': drone.flight_controller, 'multirotor_dynamics': drone.multirotor_dynamics,
     'self_propulsion': marine.self_propulsion, 'wake_field_analysis': marine.wake_field_analysis,
+    'bseries_propeller': marine.bseries_propeller, 'bseries_optimum': marine.bseries_optimum,
 }
 LONG = {'sweep': _sweep, 'optimizer': _optimizer, 'openfast_run': _openfast_run, 'openfast_linearization': _openfast_linearization,
         'performance_map': performance.performance_map, 'cp_flexible': performance.cp_flexible,
