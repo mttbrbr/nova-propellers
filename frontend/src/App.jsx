@@ -635,7 +635,7 @@ function App() {
       ['geometry', 'Geometry', rotorFamily === 'vawt' ? `R ${short(g.radius_m)} · H ${short(g.height_m)} · c ${short(g.chord_m)} m · ${g.blades} blades`
         : rotorFamily === 'marine' ? `Ø ${short(g.diameter_m)} m · Z ${g.blades} · AE/A0 ${short(g.area_ratio)} · P/D ${short(g.pitch_ratio)}`
           : `R ${short(g.radius_m)} m · ${g.blades} blades · ${rotorSpec.section?.name || ''}`, 'ok'],
-      ['analysis', 'Analysis', `${rotorFamily === 'vawt' ? (rotorCatalog?.vawt_methods.find((m) => m.id === rotorSpec.method)?.label.split(' (')[0] || rotorSpec.method) : 'BEMT'} · ${activeCorrections} corrections · ${turbineFamily ? `${short(op.velocity_m_s)} m/s · λ ${short(op.tip_speed_ratio)}` : `${short(op.rpm)} rpm · J ${short(op.advance_ratio)}`}`, 'ok'],
+      ['analysis', 'Analysis', `${rotorFamily === 'vawt' ? (rotorCatalog?.vawt_methods.find((m) => m.id === rotorSpec.method)?.label.split(' (')[0] || rotorSpec.method) : rotorSpec.method === 'lifting_line' ? 'Lifting line' : 'BEMT'} · ${activeCorrections} corrections · ${turbineFamily ? `${short(op.velocity_m_s)} m/s · λ ${short(op.tip_speed_ratio)}` : `${short(op.rpm)} rpm · J ${short(op.advance_ratio)}`}`, 'ok'],
       ['results', 'Results', rotorRun ? `Run ${timeOf(rotorRun)} · ${rotorBest ? `${rotorBest.quantity === 'CP' ? 'Cp' : 'η'} max ${short(rotorBest.value)}` : rotorRun.state}${rotorStale ? ' · out of date' : ''}` : 'Not run yet', rotorRun ? (rotorStale ? 'warn' : 'ok') : 'muted'],
     ];
   } else {

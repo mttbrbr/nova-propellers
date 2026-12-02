@@ -25,7 +25,18 @@ B_SERIES_R = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
 B_SERIES_CHORD = np.array([1.662, 1.882, 2.050, 2.152, 2.187, 2.144, 1.970, 1.582, 0.0])
 
 
-def b_series_rotor(section, *, diameter_m, blades, area_ratio, pitch_ratio, hub_ratio=0.2, stations=25, pitch_deg=0.0):
+def pitch_ratios(distribution, x):
+    """P/D at the stations x from a radial pitch distribution [{'r_over_R', 'pitch_ratio'}, ...] (e.g. a lifting-line
+    design); constant beyond its ends."""
+    rows = sorted((float(p['r_over_R']), float(p['pitch_ratio'])) for p in distribution)
+    if len(rows) < 2 or len({r for r, _ in rows}) != len(rows) or any(not 0.2 <= v <= 2.5 for _, v in rows):
+        raise ValueError('A pitch distribution needs at least two distinct radii with P/D in 0.2–2.5')
+    r, v = np.array(rows).T
+    return np.interp(x, r, v)
+
+
+def b_series_rotor(section, *, diameter_m, blades, area_ratio, pitch_ratio, hub_ratio=0.2, stations=25, pitch_deg=0.0,
+                   pitch_distribution=None):
     if not 2 <= blades <= 7:
         raise ValueError('B-series outline is defined for 2–7 blades')
     if not 0.3 <= area_ratio <= 1.05:
@@ -37,7 +48,8 @@ def b_series_rotor(section, *, diameter_m, blades, area_ratio, pitch_ratio, hub_
     chord = np.interp(x, B_SERIES_R, B_SERIES_CHORD) * diameter_m * area_ratio / blades
     # Keep a small finite tip chord so the tip station carries the loss factor.
     chord[-1] = max(chord[-1], 0.02 * diameter_m * area_ratio / blades)
-    twist = np.degrees(np.arctan(pitch_ratio / (math.pi * x)))
+    pd = pitch_ratios(pitch_distribution, x) if pitch_distribution else pitch_ratio
+    twist = np.degrees(np.arctan(pd / (math.pi * x)))
     return AxialRotor(blades, R, hub_ratio * R, x * R, chord, twist, section, pitch_deg)
 
 
@@ -99,6 +111,8 @@ def marine_assessment(result, rotor, fluid, *, shaft_depth_m, area_ratio, pitch_
 
 # ------------------------------------------------------------------ self-propulsion
 
+PROPELLER_MODELS = ('bseries', 'bemt', 'lifting_line')
+
 def _resistance(table):
     rows = sorted((float(r['speed_m_s']), float(r['resistance_n'])) for r in table or [])
     if len(rows) < 2 or any(v <= 0 or R <= 0 for v, R in rows) or len({v for v, _ in rows}) != len(rows):
@@ -131,14 +145,14 @@ def _bseries_point(spec, fluid, VA, required):
                        'minimum_local_cavitation_number': None}}
 
 
-def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt'):
+def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt', start_rpm=None):
     """Propeller–hull matching: at every ship speed the propeller speed that delivers the resistance divided by
     (1 − t) at the advance speed V_s (1 − w), with the open-water quantities, the delivered and brake power and the
     cavitation checks. `engine` {max_power_w, max_rpm, shaft_efficiency} adds the engine margin and the top speed.
-    `model`: 'bemt' (the propeller's blade-element model) or 'bseries' (the Wageningen B-series polynomials of the
-    same diameter, blade number, area and pitch ratio)."""
-    if model not in ('bemt', 'bseries'):
-        raise ValueError('The propeller model must be bemt or bseries')
+    `model`: 'bseries' (the Wageningen B-series polynomials of the same diameter, blade number, area and pitch ratio),
+    'bemt' (the propeller's blade-element model) or 'lifting_line' (the vortex-lattice lifting line of the same blade)."""
+    if model not in PROPELLER_MODELS:
+        raise ValueError(f'The propeller model must be one of: {", ".join(PROPELLER_MODELS)}')
     from . import rotors
     spec = rotors.merged(spec)
     if spec['kind'] != 'marine':
@@ -151,11 +165,19 @@ def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt'):
     shaft = float(engine.get('shaft_efficiency', 0.98))
     if not 0.5 < shaft <= 1:
         raise ValueError('Shaft efficiency must be in 0.5–1')
+    # Service allowances: the sea margin raises the calm-water (trial) power for wind, waves and fouling; the engine runs
+    # continuously at a fraction of its maximum continuous rating (CSR/MCR).
+    sea_margin = float(engine.get('sea_margin_pct', 15.0))
+    service_rating = float(engine.get('service_rating_pct', 90.0))
+    if not 0 <= sea_margin <= 50 or not 50 <= service_rating <= 100:
+        raise ValueError('Sea margin must be in 0–50 % and the service rating in 50–100 % of the maximum power')
     speeds = sorted(speeds) if speeds else np.linspace(curve[0, 0], curve[-1, 0], 8).tolist()
     if speeds[0] < curve[0, 0] - 1e-9 or speeds[-1] > curve[-1, 0] + 1e-9:
         raise ValueError('Speeds must lie within the resistance curve')
     rows, rpm, built_fluid = [], float(spec['operating'].get('rpm') or 100.0), []
-    for Vs in speeds:
+    for index, Vs in enumerate(speeds):
+        if start_rpm is not None:  # a first guess per speed (e.g. the trial curve when the service curve is computed)
+            rpm = float(start_rpm[index])
         R = float(np.interp(Vs, curve[:, 0], curve[:, 1]))
         required = R / (1 - t)
         VA = Vs * (1 - w)
@@ -171,9 +193,12 @@ def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt'):
             continue
         result, previous = None, None
         for _ in range(20):  # secant step in log–log: thrust ≈ c n^p with p estimated from the last two points
-            case = {**spec, 'operating': {'rpm': rpm, 'velocity_m_s': VA}}
+            case = {**spec, 'method': model, 'operating': {'rpm': rpm, 'velocity_m_s': VA}}
             result = rotors.analyze(case)
             thrust = result['performance']['thrust_n']
+            if not result['converged'] and model == 'lifting_line':
+                previous, rpm = None, rpm * 0.85  # beyond the attached range of the blade: come back from lighter loading
+                continue
             if thrust <= 0:
                 previous, rpm = None, rpm * 1.5
                 continue
@@ -189,8 +214,10 @@ def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt'):
         n = rpm / 60
         delivered = 2 * math.pi * n * result['performance']['torque_nm'] / eta_r
         rows.append(_row(Vs, R, required, VA, rpm, result['marine'], delivered, shaft))
+    for r in rows:
+        r['service_brake_power_w'] = r['brake_power_w'] * (1 + sea_margin / 100)
     summary = {'wake_fraction': w, 'thrust_deduction': t, 'relative_rotative_efficiency': eta_r, 'hull_efficiency': (1 - t) / (1 - w),
-               'shaft_efficiency': shaft, 'propeller_model': model}
+               'shaft_efficiency': shaft, 'propeller_model': model, 'sea_margin_pct': sea_margin, 'service_rating_pct': service_rating}
     notes = []
     if engine.get('max_power_w'):
         limit, top_rpm = float(engine['max_power_w']), float(engine.get('max_rpm') or math.inf)
@@ -209,11 +236,79 @@ def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt'):
         else:
             summary['top_speed_m_s'] = None
             notes.append('The engine cannot reach the lowest speed of the curve')
+        # service speed: the speed at which the power with the sea margin reaches the service rating of the engine
+        service = limit * service_rating / 100
+        powers = [r['service_brake_power_w'] for r in rows]
+        if powers[0] > service:
+            summary['service_speed_m_s'] = None
+            notes.append('With the sea margin the engine cannot reach the lowest speed of the curve at its service rating')
+        elif powers[-1] <= service:
+            summary['service_speed_m_s'] = rows[-1]['ship_speed_m_s']
+            notes.append('At its service rating the engine still has margin at the highest speed: extend the resistance curve')
+        else:
+            summary['service_speed_m_s'] = float(np.interp(service, powers, [r['ship_speed_m_s'] for r in rows]))
     for r in rows:
         if r['keller_margin'] < 0:
             notes.append(f'{r["ship_speed_m_s"]:g} m/s: expanded area ratio below the Keller minimum')
             break
     return {'rows': rows, 'summary': summary, 'notes': notes}
+
+
+def engine_matching(spec, resistance, speeds=None, engine=None, model='bemt', service_resistance_pct=15.0, required_lrm_pct=5.0,
+                    trial=None):
+    """Propeller–engine matching. The propeller curve (brake power against shaft speed) is computed for the trial
+    condition (the resistance curve as given) and for the service condition (resistance raised by
+    `service_resistance_pct` for fouling, wind and waves: the heavy-running curve). The light running margin is how
+    much faster the trial propeller turns than the heavy one at the same power — taken at the engine's service power —
+    and should reach the required value so that the engine is not overloaded in torque as the hull fouls. The engine
+    envelope is simplified to its maximum torque (MCR torque, P = P_MCR n / n_MCR) up to the rated speed."""
+    engine = engine or {}
+    if not engine.get('max_power_w') or not engine.get('max_rpm'):
+        raise ValueError('The engine diagram needs the maximum power and the rated speed of the engine')
+    if not 0 <= service_resistance_pct <= 100 or not 0 <= required_lrm_pct <= 20:
+        raise ValueError('Service resistance increase must be in 0–100 % and the required light running margin in 0–20 %')
+    trial = trial or self_propulsion(spec, resistance, speeds, engine, model)  # a trial curve already computed can be passed
+    heavy_resistance = [{**r, 'resistance_n': float(r['resistance_n']) * (1 + service_resistance_pct / 100)} for r in resistance]
+    speeds_used = [r['ship_speed_m_s'] for r in trial['rows']]
+    heavy = self_propulsion(spec, heavy_resistance, speeds_used, engine, model,
+                            start_rpm=[r['rpm'] * (1 + service_resistance_pct / 300) for r in trial['rows']])
+    P_mcr, n_mcr = float(engine['max_power_w']), float(engine['max_rpm'])
+    service_power = P_mcr * float(engine.get('service_rating_pct', 90.0)) / 100
+    light = [(r['rpm'], r['brake_power_w']) for r in trial['rows']]
+    loaded = [(r['rpm'], r['brake_power_w']) for r in heavy['rows']]
+
+    def rpm_at(curve, power):
+        n, P = np.array(curve).T
+        if not P[0] <= power <= P[-1]:
+            return None
+        return float(np.exp(np.interp(math.log(power), np.log(P), np.log(n))))  # P ≈ c n³: linear in log–log
+    n_light, n_heavy = rpm_at(light, service_power), rpm_at(loaded, service_power)
+    lrm = (n_light / n_heavy - 1) * 100 if n_light and n_heavy else None
+    # the engine's torque at the service point of the heavy-running propeller against its maximum torque
+    torque_margin = 1 - service_power / (P_mcr * min(n_heavy / n_mcr, 1.0)) if n_heavy else None
+    rows = [{'ship_speed_m_s': a['ship_speed_m_s'], 'trial_rpm': a['rpm'], 'trial_brake_power_w': a['brake_power_w'],
+             'service_rpm': b['rpm'], 'service_brake_power_w': b['brake_power_w'],
+             'engine_torque_limit_trial_w': P_mcr * min(a['rpm'] / n_mcr, 1.0),
+             'engine_torque_limit_service_w': P_mcr * min(b['rpm'] / n_mcr, 1.0)} for a, b in zip(trial['rows'], heavy['rows'])]
+    summary = {'light_running_margin_pct': lrm, 'required_light_running_margin_pct': required_lrm_pct,
+               'light_running_margin_excess_pct': lrm - required_lrm_pct if lrm is not None else None,
+               'service_power_w': service_power, 'trial_rpm_at_service_power': n_light, 'service_rpm_at_service_power': n_heavy,
+               'service_resistance_pct': service_resistance_pct, 'max_power_w': P_mcr, 'rated_rpm': n_mcr,
+               'service_torque_margin_pct': torque_margin * 100 if torque_margin is not None else None,
+               'propeller_model': model}
+    notes = [*trial['notes'], 'The heavy-running curve covers the added resistance of the hull only: propeller roughness and engine '
+             'wear, which design practice also covers with the light running margin, are not modelled']
+    if lrm is None:
+        notes.append('The service power of the engine lies outside the computed propeller curves: extend the speeds')
+    elif lrm < required_lrm_pct:
+        notes.append(f'Light running margin {lrm:.1f} % below the required {required_lrm_pct:g} %: a lower pitch makes the propeller lighter')
+    if n_heavy and n_heavy > n_mcr:
+        notes.append('The heavy-running propeller needs more than the rated engine speed at the service power')
+    if torque_margin is not None and torque_margin < 0:
+        notes.append(f'In service the propeller absorbs the service power at {n_heavy:.4g} rpm, where the engine torque limit allows only '
+                     f'{P_mcr * min(n_heavy / n_mcr, 1.0) / 1e6:.3g} MW: the propeller is too heavy for the engine (less pitch or diameter, '
+                     'or an engine rated at a lower speed)')
+    return {'rows': rows, 'summary': summary, 'notes': notes, 'trial': trial['rows'], 'service': heavy['rows']}
 
 
 def _row(Vs, R, required, VA, rpm, marine, delivered, shaft):
@@ -243,9 +338,45 @@ def parametric_wake(peak_deficit=0.4, peak_width_deg=35.0, radial_decay=1.0, r_o
     return {'r_over_R': r.tolist(), 'angle_deg': angles.tolist(), 'velocity_ratio': ratio.tolist()}
 
 
-def wake_field_analysis(spec, field, azimuth_steps=72, harmonics=3):
+def sears(k):
+    """Sears function for a sinusoidal transverse gust convected past a thin aerofoil (W. R. Sears, J. Aeronaut. Sci. 8,
+    1941): S(k) = [J₀(k) − i J₁(k)] C(k) + i J₁(k) with Theodorsen's C(k) = H₁⁽²⁾(k) / (H₁⁽²⁾(k) + i H₀⁽²⁾(k)), k = ωb/U the
+    reduced frequency on the half chord b; S(0) = 1 and |S| falls as 1/√(2πk)."""
+    from scipy.special import hankel2, j0, j1
+    k = np.asarray(k, float)
+    safe = np.where(k > 0, k, 1.0)
+    C = hankel2(1, safe) / (hankel2(1, safe) + 1j * hankel2(0, safe))
+    value = (j0(safe) - 1j * j1(safe)) * C + 1j * j1(safe)
+    return np.where(k > 0, value, 1.0 + 0j)
+
+
+def _sears_loads(disk, omega, blades):
+    """Blade loads around the revolution with the unsteady lift lag: at each radius every shaft-rate harmonic m of the
+    quasi-steady load per metre is multiplied by S(m Ω c / 2 V*) (the mean load is unchanged); then the span integral and
+    the sum of the blades."""
+    dT, dQ = np.asarray(disk['d_thrust_n_m']), np.asarray(disk['d_torque_nm_m'])
+    chord, W = np.asarray(disk['chord_m']), np.asarray(disk['relative_velocity_m_s']).mean(axis=1)
+    r, m = np.asarray(disk['radius_m']), dT.shape[1]
+    order = np.arange(m // 2 + 1)
+    factor = sears(order[None, :] * omega * chord[:, None] / (2 * W[:, None]))
+    lagged = [np.fft.irfft(np.fft.rfft(f, axis=1) * factor, n=m, axis=1) for f in (dT, dQ)]
+    nodes = np.concatenate([[disk['hub_radius_m']], r, [disk['tip_radius_m']]])  # loads vanish at both ends, as in the solver
+    pad = np.zeros((1, m))
+    blade = [np.trapezoid(np.vstack([pad, f, pad]), nodes, axis=0) for f in lagged]
+    psi = np.radians(disk['azimuth_deg'])
+    total = [sum(np.interp((psi + 2 * math.pi * j / blades) % (2 * math.pi), psi, f, period=2 * math.pi) for j in range(blades))
+             for f in blade]
+    reduced = order[1] * omega * chord / (2 * W) if m > 2 else np.zeros_like(chord)
+    return blade, total, reduced
+
+
+def wake_field_analysis(spec, field, azimuth_steps=72, harmonics=3, unsteady='quasi_steady'):
     """The propeller in a wake field: blade and shaft loads around the revolution, their harmonics at the blade rate,
-    and the local cavitation number over the disk (immersion varies with the blade position)."""
+    and the local cavitation number over the disk (immersion varies with the blade position). `unsteady`: 'quasi_steady'
+    (each blade position solved as steady) or 'sears' (the fluctuating loads lagged and attenuated by the Sears function
+    of each section's reduced frequency)."""
+    if unsteady not in ('quasi_steady', 'sears'):
+        raise ValueError('The unsteady model must be quasi_steady or sears')
     from . import rotors
     spec = rotors.merged(spec)
     if spec['kind'] != 'marine':
@@ -258,6 +389,14 @@ def wake_field_analysis(spec, field, azimuth_steps=72, harmonics=3):
     thrust = np.array([row['rotor_thrust_n'] for row in rotation])
     torque = np.array([row['rotor_torque_nm'] for row in rotation])
     blade = np.array([row['blade_thrust_n'] for row in rotation])
+    reduced = None
+    if unsteady == 'sears':
+        disk = {**result['disk'], 'tip_radius_m': rotor.tip_radius_m}
+        (blade_T, blade_Q), (thrust, torque), reduced = _sears_loads(disk, result['operating']['omega_rad_s'], Z)
+        blade = blade_T
+        rotation = [{**row, 'quasi_steady_blade_thrust_n': row['blade_thrust_n'], 'quasi_steady_rotor_thrust_n': row['rotor_thrust_n'],
+                     'blade_thrust_n': float(blade_T[k]), 'blade_torque_nm': float(blade_Q[k]), 'rotor_thrust_n': float(thrust[k]),
+                     'rotor_torque_nm': float(torque[k])} for k, row in enumerate(rotation)]
     m = thrust.size
     spectrum = lambda f: np.abs(np.fft.rfft(f)) * 2 / m  # noqa: E731  amplitude per harmonic of the shaft rate
     T_s, Q_s, B_s = spectrum(thrust), spectrum(torque), spectrum(blade)
@@ -275,13 +414,19 @@ def wake_field_analysis(spec, field, azimuth_steps=72, harmonics=3):
     i, k = np.unravel_index(np.argmin(sigma), sigma.shape)
     rps = result['operating']['rpm'] / 60
     summary = {'thrust_n': result['performance']['thrust_n'], 'torque_nm': result['performance']['torque_nm'],
-               'blade_thrust_variation': result['performance']['blade_thrust_variation'],
+               'blade_thrust_variation': float((blade.max() - blade.min()) / abs(blade.mean())) if abs(blade.mean()) > 1e-12 else None,
                'blade_rate_hz': Z * rps, 'blade_rate_thrust_amplitude_pct': rows[0]['thrust_amplitude_pct'] if rows else None,
                'blade_rate_torque_amplitude_pct': rows[0]['torque_amplitude_pct'] if rows else None,
                'single_blade_first_harmonic_pct': float(B_s[1] / abs(blade.mean()) * 100),
                'minimum_local_cavitation_number': float(sigma[i, k]), 'minimum_sigma_r_over_R': float(disk['r_over_R'][i]),
                'minimum_sigma_angle_deg': float(disk['azimuth_deg'][k]),
-               'inflow_ratio_min': result['inflow']['speed_ratio_min'], 'inflow_ratio_max': result['inflow']['speed_ratio_max']}
+               'inflow_ratio_min': result['inflow']['speed_ratio_min'], 'inflow_ratio_max': result['inflow']['speed_ratio_max'],
+               'unsteady_model': unsteady}
+    if reduced is not None:
+        probe = int(np.argmin(np.abs(np.asarray(disk['r_over_R']) - 0.7)))
+        summary['reduced_frequency_shaft_rate_07R'] = float(reduced[probe])
+        summary['reduced_frequency_blade_rate_07R'] = float(reduced[probe] * Z)
+        summary['sears_attenuation_blade_rate_07R'] = float(abs(sears(reduced[probe] * Z)))
     return {'summary': summary, 'harmonics': rows, 'rotation': rotation,
             'sigma': {'r_over_R': disk['r_over_R'], 'azimuth_deg': disk['azimuth_deg'], 'values': sigma.tolist()},
             'warnings': result['warnings']}

@@ -269,8 +269,14 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   with performance and closed-loop flight from the version's drone record; browser journey.
 - Done: LQR for the multirotor (20-state hover model with motor lag and integral action, Bryson weights, loop margins per
   input) and the side-by-side comparison with the PID cascade in the Control section.
+- Done: mission block (climb, cruise with headwind, hover, descent, payload drop; charge, state of charge, reserve) and
+  template; waypoint scenario with a second-order reference model and speed feed-forward for the cascade and the LQR.
+- Done: rotor failures — available control authority index (Du et al. 2015) per stopped rotor in the performance, the
+  PPNNPN hexacopter layout, motor failure injection in the flight simulation with recovery metrics.
+- Done: export of the vehicle to Gazebo (gz-sim SDF world with the MulticopterMotorModel systems, rotor constants fitted
+  to the propeller model).
 - Next: fixed-wing VTOL; arm and frame modes; tonal
-  noise; validation against public propeller measurements; Gazebo export.
+  noise; validation against public propeller measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation
 
@@ -284,8 +290,14 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   Marine sections (hull, propulsion and engine with the model comparison, wake and cavitation), notes with ready-made
   workflows where a type has no page yet; Optimise opens any drone or marine section as a workflow with an optimiser,
   and the optimiser can vary blocks on independent branches.
-- Next: propeller–engine operating map (load curves);
-  unsteady lift lag in the wake field; validation against public open-water data (B-series charts) with clear sources.
+- Done: lifting line for propellers (Wrench induction factors, Lerbs wake pitch, hub images): analysis in the rotor
+  solver and the self-propulsion, optimum circulation (Coney) with the designed pitch distribution; verified against
+  Biot–Savart, Betz, the actuator disk and DTMB 4119 (Jessup 1989).
+- Done: sea margin and service rating (service speed, engine load in service); Sears lag of the wake-field loads.
+- Done: propeller–engine diagram (trial and heavy-running curves, engine torque limit, light running margin, torque
+  margin in service) as a block, a template and in the Power section.
+- Next: lifting surface / panel model for wide blades and cavitation buckets; effective wake; Holtrop–Mennen once its
+  source is available; further validation against public open-water data with clear sources.
 
 ### Next
 

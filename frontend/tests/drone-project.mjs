@@ -43,6 +43,10 @@ try {
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
   await page.getByText('Hover endurance', { exact: true }).waitFor({ timeout: 90000 });
   await page.getByText('Control authority at hover', { exact: true }).waitFor();
+  await page.getByText('Rotor failure tolerance', { exact: true }).waitFor();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export to Gazebo (SDF)', exact: true }).click();
+  assert.equal((await download).suggestedFilename(), 'nova_drone.sdf');
   await shot('drone-vehicle');
 
   await rail.getByRole('button', { name: 'Power', exact: true }).click();
@@ -63,6 +67,15 @@ try {
   await page.getByText(/^Same scenario, both architectures/).waitFor({ timeout: 120000 });
   await page.getByText('Roll input phase margin', { exact: true }).waitFor();
   await shot('drone-control');
+  // waypoint scenario: the default square, flown through the reference model with speed feed-forward
+  await page.getByRole('group', { name: 'Scenario', exact: true }).getByRole('button', { name: 'Waypoints', exact: true }).click();
+  await page.getByLabel('t s 5', { exact: true }).waitFor();
+  await page.getByLabel('Duration', { exact: true }).fill('18');
+  await page.getByLabel('Duration', { exact: true }).blur();
+  await page.getByRole('button', { name: 'Simulate', exact: true }).click();
+  await page.getByText('Tracking error (RMS)', { exact: true }).first().waitFor({ timeout: 180000 });
+  await page.getByText(/^Ground track \(north against east\)/).first().waitFor();
+  await shot('drone-waypoints');
   assert.deepEqual(errors, []);
   console.log('drone project journey passed');
 } finally {

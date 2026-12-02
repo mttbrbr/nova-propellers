@@ -55,6 +55,7 @@ def performance(config, args):
     return {'table': {'kind': 'drone_flight', 'rows': out['flight']}, 'values': out['summary'],
             'allocation': {'kind': 'allocation', 'rows': [dict(zip(('thrust', 'roll', 'pitch', 'yaw'), col))
                                                           for col in zip(*out['allocation'])]},
+            'failures': {'kind': 'rotor_failures', 'rows': out['failures']},
             'notes': notes}
 
 
@@ -87,7 +88,7 @@ def _guard_dynamics(build):
 @_guard_dynamics
 def multirotor_dynamics(config, args):
     element = {'element': 'multirotor_plant', 'model': _model(args['vehicle'], args['spec']),
-               **{k: config[k] for k in ('initial_altitude_m', 'initial_yaw_deg', 'motor_time_constant_s', 'substeps') if k in config}}
+               **{k: config[k] for k in ('initial_altitude_m', 'initial_yaw_deg', 'motor_time_constant_s', 'substeps', 'failure') if k in config}}
     drone_dynamics.MultirotorPlant(element)  # validates
     return {'dynamics': _chain(args, element),
             'notes': ['6-DOF rigid body (quaternion attitude), first-order motor speed lag, hover propeller map T(n), Q(n), body drag '
@@ -141,3 +142,12 @@ def flight_controller(config, args):
                     f'the bandwidths and the inertia; margins with a {tau * 1000:g} ms motor lag and one {step * 1000:g} ms control step; '
                     'references read from signals north_ref, east_ref, altitude_ref, yaw_ref (or roll_ref, pitch_ref in attitude mode)')
     return {'dynamics': _chain(args, element), 'values': values, 'notes': notes}
+
+
+@_guard
+def mission(config, args):
+    out = drone.mission(args['vehicle'], args['spec'], config.get('segments'), float(config.get('reserve_pct', 20.0)))
+    notes = ['Mission: every segment at its trimmed operating point (climb with its vertical drag and the axial inflow through '
+             'the disks, cruise at its airspeed with the headwind lowering the ground speed, hover; descent at the hover power); '
+             'charge from the battery current, constant open-circuit voltage (no discharge curve or temperature).', *out['notes']]
+    return {'table': {'kind': 'drone_mission', 'rows': out['rows']}, 'values': out['summary'], 'notes': notes}

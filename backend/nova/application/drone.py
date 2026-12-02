@@ -6,18 +6,28 @@ canonical geometry, sent by the interface) or a parametric propeller kept in the
 fast and depend on the geometry the interface sends.
 """
 import copy
+import math
 
 import numpy as np
 
 from nova.blocks import drone as drone_blocks
 from nova.blocks.catalog import BLOCKS
-from nova.physics import control, drone, drone_dynamics, rotors
+from nova.physics import control, drone, drone_dynamics, gazebo, rotors
 from nova.physics.sections import SYNTHETIC_SECTIONS
 
-SCENARIO = {'duration_s': 12.0, 'dt_s': 0.004, 'north_step_m': 5.0, 'north_step_time_s': 1.0, 'altitude_m': 10.0,
-            'gust_east_m_s': 5.0, 'gust_time_s': 5.0, 'heading_step_deg': 45.0, 'heading_step_time_s': 8.0}
+SCENARIO = {'kind': 'steps', 'duration_s': 12.0, 'dt_s': 0.004, 'north_step_m': 5.0, 'north_step_time_s': 1.0, 'altitude_m': 10.0,
+            'gust_east_m_s': 5.0, 'gust_time_s': 5.0, 'heading_step_deg': 45.0, 'heading_step_time_s': 8.0,
+            # waypoint scenario (kind 'waypoints'): a 10 m square with a climb, flown through a reference model
+            'waypoints': [{'time_s': 0.0, 'north_m': 0.0, 'east_m': 0.0, 'altitude_m': 10.0, 'yaw_deg': 0.0},
+                          {'time_s': 4.0, 'north_m': 10.0, 'east_m': 0.0, 'altitude_m': 12.0, 'yaw_deg': 0.0},
+                          {'time_s': 8.0, 'north_m': 10.0, 'east_m': 10.0, 'altitude_m': 12.0, 'yaw_deg': 90.0},
+                          {'time_s': 12.0, 'north_m': 0.0, 'east_m': 10.0, 'altitude_m': 12.0, 'yaw_deg': 180.0},
+                          {'time_s': 16.0, 'north_m': 0.0, 'east_m': 0.0, 'altitude_m': 10.0, 'yaw_deg': 180.0}],
+            'reference_filter_hz': 0.25, 'feedforward': True,
+            # motor failure (0: none): from failure_time_s the rotor keeps failure_effectiveness of its thrust and torque
+            'failure_motor': 0, 'failure_time_s': 6.0, 'failure_effectiveness': 0.0}
 RECORDED = ('north', 'east', 'altitude', 'roll', 'pitch', 'yaw', 'roll_rate', 'pitch_rate', 'yaw_rate', 'thrust', 'mixer_saturated',
-            'north_ref', 'altitude_ref', 'yaw_ref', 'wind_east')
+            'north_ref', 'east_ref', 'altitude_ref', 'yaw_ref', 'wind_east')
 MAX_POINTS = 1200
 
 
@@ -84,19 +94,101 @@ def performance(config, canonical=None, airfoil=None):
         out = drone.performance(vehicle, spec, config.get('speeds_m_s'))
     except (drone.DroneError, ValueError, KeyError) as exc:
         raise DroneServiceError(str(exc)) from exc
-    return {'summary': out['summary'], 'flight': out['flight'], 'allocation': out['allocation'], 'notes': notes + out['notes'],
+    return {'summary': out['summary'], 'flight': out['flight'], 'allocation': out['allocation'], 'failures': out['failures'],
+            'notes': notes + out['notes'],
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}
+
+
+WAYPOINT_KEYS = ('north_m', 'east_m', 'altitude_m', 'yaw_deg')
+
+
+def _waypoints(s):
+    """Reference tables through the waypoints (linear between them, held after the last); the flight starts at the first
+    point's position, or at the origin and the scenario altitude when the first time is above zero."""
+    points = s.get('waypoints') or []
+    if not 1 <= len(points) <= 50:
+        raise DroneServiceError('A waypoint scenario needs 1–50 waypoints')
+    rows = []
+    for i, p in enumerate(points):
+        try:
+            row = {'time_s': float(p['time_s']), **{k: float(p.get(k, 0.0 if k != 'altitude_m' else s['altitude_m'])) for k in WAYPOINT_KEYS}}
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DroneServiceError(f'Waypoint {i + 1}: time_s and numeric north, east, altitude and yaw are needed') from exc
+        rows.append(row)
+    if rows[0]['time_s'] > 0:
+        rows.insert(0, {'time_s': 0.0, 'north_m': 0.0, 'east_m': 0.0, 'altitude_m': s['altitude_m'], 'yaw_deg': 0.0})
+    times = [r['time_s'] for r in rows]
+    if any(b <= a for a, b in zip(times, times[1:])) or times[0] < 0:
+        raise DroneServiceError('Waypoint times must start at 0 or later and increase')
+    if times[-1] > s['duration_s']:
+        raise DroneServiceError('The last waypoint lies after the end of the simulation')
+    end = s['duration_s'] + 1.0
+    # Reference model: the straight legs through the waypoints pass a critically damped second-order filter, so position,
+    # speed and acceleration of the reference are continuous (a corner of the path asks for a bounded acceleration,
+    # about 0.37 ω Δv, instead of an instantaneous change of speed); its derivative is the velocity feed-forward.
+    omega = 2 * math.pi * float(s.get('reference_filter_hz', 0.25))
+    if not 0.02 <= omega / (2 * math.pi) <= 5:
+        raise DroneServiceError('reference_filter_hz must be in 0.02–5 Hz')
+    grid = np.arange(0.0, s['duration_s'] + 0.02, 0.02)
+    sources = [{'element': 'source', 'output': 'yaw_ref', 'kind': 'table', 'times': times + [end],
+                'values': [r['yaw_deg'] for r in rows] + [rows[-1]['yaw_deg']]}]
+    for name, rate, key in (('north_ref', 'velocity_north_ref', 'north_m'), ('east_ref', 'velocity_east_ref', 'east_m'),
+                            ('altitude_ref', 'climb_rate_ref', 'altitude_m')):
+        path = np.interp(grid, times, [r[key] for r in rows])
+        x, v = path[0], 0.0
+        position, velocity = [x], [v]
+        h = grid[1] - grid[0]
+        for k in range(1, grid.size):  # exact discretisation of x'' = ω²(p − x) − 2ωx' for a piecewise-constant input
+            target = path[k - 1]
+            e, decay = x - target, math.exp(-omega * h)
+            x_new = target + (e + (v + omega * e) * h) * decay
+            v = (v - (v + omega * e) * omega * h) * decay
+            x = x_new
+            position.append(x)
+            velocity.append(v)
+        sources.append({'element': 'source', 'output': name, 'kind': 'table', 'times': grid.tolist() + [end + 1.0],
+                        'values': position + [position[-1]]})
+        if s.get('feedforward', True):
+            sources.append({'element': 'source', 'output': rate, 'kind': 'table', 'times': grid.tolist() + [end + 1.0],
+                            'values': velocity + [0.0]})
+    return rows, sources
 
 
 def _sources(scenario):
     s = {**SCENARIO, **(scenario or {})}
     step = lambda name, base, amplitude, time: {'element': 'source', 'output': name, 'kind': 'step', 'value': base,  # noqa: E731
                                                'amplitude': amplitude, 'time': time}
+    wind = step('wind_east', 0.0, s['gust_east_m_s'], s['gust_time_s'])
+    if s.get('kind', 'steps') == 'waypoints':
+        rows, tables = _waypoints(s)
+        s['altitude_m'] = rows[0]['altitude_m']
+        s['initial'] = rows[0]
+        return s, tables + [wind]
+    if s.get('kind', 'steps') != 'steps':
+        raise DroneServiceError('Scenario kind must be steps or waypoints')
     return s, [step('north_ref', 0.0, s['north_step_m'], s['north_step_time_s']),
                {'element': 'source', 'output': 'altitude_ref', 'kind': 'constant', 'value': s['altitude_m']},
-               step('wind_east', 0.0, s['gust_east_m_s'], s['gust_time_s']),
-               step('yaw_ref', 0.0, s['heading_step_deg'], s['heading_step_time_s'])]
+               wind, step('yaw_ref', 0.0, s['heading_step_deg'], s['heading_step_time_s'])]
+
+
+def _failure_metrics(scenario, times, signals):
+    """After a motor failure: the largest altitude loss, tilt and yaw rate, and whether the vehicle is back near its
+    references (altitude within 1 m, tilt below 15°) at the end."""
+    if not scenario.get('failure_motor'):
+        return {}
+    after = times >= float(scenario.get('failure_time_s', 0.0))
+    if not after.any():
+        return {'failure_altitude_loss_m': None, 'failure_max_tilt_deg': None, 'failure_max_yaw_rate_deg_s': None, 'failure_recovered': None}
+    error = signals['altitude_ref'][after] - signals['altitude'][after]
+    tilt = np.hypot(signals['roll'], signals['pitch'])[after]
+    final_yaw_rate = float(abs(signals['yaw_rate'][-1]))
+    # recovered: altitude and attitude held and the heading no longer spinning (a vehicle that hovers while it spins has
+    # lost its yaw control — the uncontrollable case of the control authority index)
+    recovered = abs(error[-1]) < 1.0 and tilt[-1] < 15.0 and signals['altitude'][-1] > 0.05 and final_yaw_rate < 30.0
+    return {'failure_altitude_loss_m': float(max(error.max(), 0.0)), 'failure_max_tilt_deg': float(tilt.max()),
+            'failure_max_yaw_rate_deg_s': float(np.abs(signals['yaw_rate'][after]).max()), 'failure_final_yaw_rate_deg_s': final_yaw_rate,
+            'failure_recovered': float(recovered)}
 
 
 def _peak(values, mask):
@@ -129,6 +221,10 @@ def _flight(config, canonical=None, airfoil=None, cancelled=None):
         if not 0 < scenario['dt_s'] <= 0.02 or not 0 < scenario['duration_s'] <= 120:
             raise DroneServiceError('Scenario: time step 0–0.02 s and duration up to 120 s')
         plant = drone_blocks.multirotor_dynamics({'config': {'initial_altitude_m': scenario['altitude_m'],
+                                                             'initial_yaw_deg': (scenario.get('initial') or {}).get('yaw_deg', 0.0),
+                                                             'failure': {'motor': int(scenario.get('failure_motor') or 0),
+                                                                         'time_s': float(scenario.get('failure_time_s', 0.0)),
+                                                                         'effectiveness': float(scenario.get('failure_effectiveness', 0.0))},
                                                              'motor_time_constant_s': controller.get('motor_time_constant_s', 0.03)}},
                                                  {'vehicle': vehicle, 'spec': spec})
         elements = sources + [built['dynamics'][-1], plant['dynamics'][-1]]
@@ -143,14 +239,25 @@ def _flight(config, canonical=None, airfoil=None, cancelled=None):
     series = {'time_s': times[::stride].tolist(), **{k: np.asarray(v)[::stride].tolist() for k, v in signals.items()}}
     motors = np.vstack([signals[f'motor_{i + 1}'] for i in range(n)])
     north = signals['north']
-    target = scenario['north_step_m']
-    after = times >= scenario['north_step_time_s']
-    reached = np.where(after & (np.abs(north - target) <= 0.1 * abs(target or 1)))[0]
-    metrics = {'north_overshoot_pct': max(0.0, float((north.max() - target) / abs(target) * 100)) if target else 0.0,
-               'north_settling_s': float(times[reached[0]] - scenario['north_step_time_s']) if reached.size else None,
-               'gust_drift_m': _peak(signals['east'], times >= scenario['gust_time_s']) if scenario['gust_east_m_s'] else 0.0,
+    if scenario.get('kind', 'steps') == 'waypoints':
+        error = np.sqrt((north - signals['north_ref']) ** 2 + (signals['east'] - signals.get('east_ref', 0.0)) ** 2
+                        + (signals['altitude'] - signals['altitude_ref']) ** 2)
+        tracking = {'tracking_error_rms_m': float(np.sqrt(np.mean(error**2))), 'tracking_error_max_m': float(error.max()),
+                    'final_position_error_m': float(error[-1])}
+        step_metrics = {'north_overshoot_pct': None, 'north_settling_s': None}
+    else:
+        target = scenario['north_step_m']
+        after = times >= scenario['north_step_time_s']
+        reached = np.where(after & (np.abs(north - target) <= 0.1 * abs(target or 1)))[0]
+        step_metrics = {'north_overshoot_pct': max(0.0, float((north.max() - target) / abs(target) * 100)) if target else 0.0,
+                        'north_settling_s': float(times[reached[0]] - scenario['north_step_time_s']) if reached.size else None}
+        tracking = {}
+    metrics = {**step_metrics, **tracking,
+               # drift from the east reference after the gust (the reference is 0 in the step scenario)
+               'gust_drift_m': _peak(signals['east'] - signals.get('east_ref', 0.0), times >= scenario['gust_time_s']) if scenario['gust_east_m_s'] else 0.0,
                'max_tilt_deg': float(np.max(np.hypot(signals['roll'], signals['pitch']))),
-               'heading_final_deg': float(signals['yaw'][-1]), 'altitude_error_max_m': float(np.abs(signals['altitude'] - scenario['altitude_m']).max()),
+               'heading_final_deg': float(signals['yaw'][-1]), 'altitude_error_max_m': float(np.abs(signals['altitude'] - signals['altitude_ref']).max()),
+               **_failure_metrics(scenario, times, signals),
                'saturation_pct': float(np.mean(signals['mixer_saturated']) * 100),
                'motor_at_limit_pct': float(np.mean((motors >= 0.999) | (motors <= 0.001)) * 100)}
     return {'series': series, 'metrics': metrics, 'margins': built['values'], 'notes': notes + built['notes'] + plant['notes'],
@@ -194,3 +301,20 @@ def workflow(config, canonical=None, airfoil=None):
              edge('vehicle', 'vehicle', 'performance', 'vehicle'), edge('performance', 'values', 'report', 'a'),
              edge('performance', 'table', 'report', 'b')]
     return {'schema_version': 2, 'kind': 'blocks', 'name': 'Drone optimisation', 'nodes': nodes, 'edges': edges, 'notes': notes}
+
+
+def gazebo_world(config, canonical=None, airfoil=None, name='nova_drone'):
+    """The vehicle as a Gazebo (gz-sim) world: SDF text and the rotor constants fitted to the propeller model."""
+    try:
+        spec, notes = propeller_spec(config, canonical, airfoil)
+        vehicle = _vehicle(config)
+        tau = float((config.get('control') or {}).get('motor_time_constant_s', 0.03))
+        text, constants = gazebo.multirotor_sdf(vehicle, drone.Rotor(spec), tau, name)
+    except (drone.DroneError, ValueError, KeyError) as exc:
+        raise DroneServiceError(str(exc)) from exc
+    notes = notes + [f'Rotor law fitted at hover: T = {constants["motor_constant"]:.4g} ω², Q = {constants["moment_constant"]:.4g} T '
+                     f'(ω in rad/s); hover at {constants["hover_rot_velocity"]:.0f} rad/s, maximum {constants["max_rot_velocity"]:.0f} rad/s.',
+                     f'Command the motors in rad/s on {constants["command_topic"]} (gz.msgs.Actuators); a flight controller such as '
+                     'PX4 or ArduPilot connects there. Not run in Gazebo by Nova: open the world with gz sim.']
+    return {'sdf': text, 'constants': constants, 'notes': notes, 'filename': f'{name}.sdf'}
+

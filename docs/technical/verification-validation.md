@@ -163,3 +163,21 @@ Apache-2.0, read but not copied).
 Structure mass 2177 t against 2177.5 t (tower 859.8 t plus monopile and transition piece 1317.7 t). The tolerance (3 %)
 was set after a first exploratory run, for the hub and nacelle rotary inertias and the hydrodynamic added mass that
 Nova leaves out. The v1.0 OpenFAST model clamps the monopile at the mud line, which the second row reproduces.
+
+### Reference data: DTMB 4119 propeller (lifting line)
+
+The propeller lifting line is compared with the open-water measurements of the DTMB 4119 propeller (S. D. Jessup,
+PhD thesis, Catholic University of America, 1989), using the geometry and data tabulated by S. Öztürk (MSc thesis,
+METU 2022, Tables 2.2–2.4). The sections are the a = 0.8 meanline in thin-aerofoil theory with an assumed drag
+coefficient of 0.0085; no parameter was tuned on the data.
+
+| Case | NOVA | Experiment | Note |
+|---|---|---|---|
+| Design, J 0.833, K_T 0.146 prescribed: K_Q / η | 0.0272 / 0.711 | 0.0280 / 0.692 | OpenProp 0.0275 / 0.704 |
+| Analysis, J 0.7: η | 0.618 | 0.632 | K_T 0.271 against 0.200 |
+| Analysis, J 0.833: η | 0.692 | 0.692 | K_T 0.204 against 0.146 |
+| Analysis, J 0.9: η | 0.720 | 0.725 | K_T 0.168 against 0.120 |
+
+The analysis bias in K_T and K_Q (+35–40 %) is the expected one of a lifting line fed with the geometric camber of a
+built blade (which includes the lifting-surface camber correction); it is declared, not corrected. Tests:
+`backend/tests/test_lifting_line.py`. Details in [Marine propellers](marine-propellers.md).

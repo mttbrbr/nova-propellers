@@ -18,16 +18,20 @@ import math
 
 import numpy as np
 
+from . import azimuthal, lifting_line
+from . import wake as upstream
 from .axial import AxialRotor, solve_axial
 from .corrections import corrections_from
 from .fluids import PRESETS, fluid_from
-from . import azimuthal
-from . import wake as upstream
 from .marine import b_series_rotor, hull_interaction, marine_assessment
 from .sections import SYNTHETIC_SECTIONS, SpanSection, section_from, span_from
 from .vawt import METHOD_LABELS, METHODS, VerticalRotor, solve_vertical
 
 KINDS = ('hawt', 'vawt', 'propeller', 'marine')
+# Propellers (air and marine) can be analysed by blade-element momentum or by the vortex-lattice lifting line.
+AXIAL_METHODS = ('bemt', 'lifting_line')
+AXIAL_METHOD_LABELS = {'bemt': 'Blade-element momentum (1-D residual)',
+                       'lifting_line': 'Lifting line (vortex lattice, helical wake after Lerbs/Wrench)'}
 
 # Corrections that are physically meaningful for each family. Others stay at
 # their neutral value ("none"/off) and are rejected if switched on:
@@ -98,6 +102,7 @@ def catalog():
     return {
         'kinds': list(KINDS), 'defaults': copy.deepcopy(DEFAULTS), 'sections': list(SYNTHETIC_SECTIONS),
         'vawt_methods': [{'id': m, 'label': METHOD_LABELS[m]} for m in METHODS],
+        'propeller_methods': [{'id': m, 'label': AXIAL_METHOD_LABELS[m]} for m in AXIAL_METHODS],
         'axial_corrections': {
             'tip_loss': ['none', 'prandtl', 'shen'], 'hub_loss': ['none', 'prandtl'],
             'high_induction': ['none', 'glauert', 'buhl', 'spera'], 'rotational_augmentation': ['none', 'snel', 'du_selig'],
@@ -240,7 +245,7 @@ def build(spec):
             rotor = b_series_rotor(section, diameter_m=float(geometry['diameter_m']), blades=int(geometry['blades']),
                                    area_ratio=float(geometry['area_ratio']), pitch_ratio=float(geometry['pitch_ratio']),
                                    hub_ratio=float(geometry.get('hub_ratio', 0.2)), stations=int(geometry.get('stations', 25)),
-                                   pitch_deg=float(geometry.get('pitch_deg', 0)))
+                                   pitch_deg=float(geometry.get('pitch_deg', 0)), pitch_distribution=geometry.get('pitch_distribution'))
         else:
             rotor = _propeller_rotor(geometry, section)
         if span:
@@ -287,10 +292,19 @@ def analyze(spec):
         result['blade'] = {'radius_m': rotor.radius_m, 'height_m': rotor.height_m, 'chord_m': rotor.chord_m,
                            'blades': rotor.blades}
     else:
-        if kind != 'hawt' and spec.get('method', 'bemt') != 'bemt':
-            raise ValueError('Axial rotors use the BEMT method')
+        method = spec.get('method', 'bemt')
+        if kind != 'hawt' and method not in AXIAL_METHODS:
+            raise ValueError(f'Propellers use one of: {", ".join(AXIAL_METHODS)}')
+        if method == 'lifting_line' and kind == 'hawt':
+            raise ValueError('The lifting line is implemented for propellers; wind turbines use the BEMT')
+        if method == 'lifting_line' and inflow:
+            raise ValueError('The lifting line analyses a propeller in axial inflow: switch off the resolved inflow')
         mode = 'turbine' if kind == 'hawt' else 'propeller'
-        if inflow:
+        if method == 'lifting_line':
+            options = spec.get('lifting_line') or {}
+            result = lifting_line.rotor_result(rotor, fluid, velocity_m_s=V, rpm=rpm, panels=int(options.get('panels', 20)),
+                                               wake_profile=options.get('wake_profile'))
+        elif inflow:
             result = azimuthal.solve_azimuthal(rotor, mode=mode, velocity_m_s=V, rpm=rpm, fluid=fluid, corrections=corrections,
                                                inflow=inflow, wake_config=spec.get('upstream_wake'))
         else:
@@ -301,7 +315,8 @@ def analyze(spec):
             if corrections.dynamic_stall != 'none':
                 result['warnings'].append('Dynamic stall needs a changing incidence: enable resolved inflow (yaw, shear, tower or a partial wake); '
                                           'in uniform axial flow the steady solution is unchanged')
-        result['method'], result['method_label'] = 'bemt', 'Blade-element momentum (1-D residual)'
+        result['method'], result['method_label'] = (method, AXIAL_METHOD_LABELS[method]) if kind != 'hawt' else \
+            ('bemt', AXIAL_METHOD_LABELS['bemt'])
         result['blade'] = {'r_over_R': (rotor.radius_m / rotor.tip_radius_m).tolist(), 'chord_m': rotor.chord_m.tolist(),
                            'twist_deg': rotor.twist_deg.tolist(), 'blades': rotor.blades,
                            'tip_radius_m': rotor.tip_radius_m, 'hub_radius_m': rotor.hub_radius_m}

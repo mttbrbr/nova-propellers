@@ -2,16 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
-import { Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { Group, Notes, NumberInput, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
+import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
 
-const CONFIGURATIONS = [['quad_x', 'Quad X'], ['quad_plus', 'Quad +'], ['hexa_x', 'Hexa X'], ['hexa_plus', 'Hexa +'], ['octo_x', 'Octo X'],
+const CONFIGURATIONS = [['quad_x', 'Quad X'], ['quad_plus', 'Quad +'], ['hexa_x', 'Hexa X'], ['hexa_x_ppnnpn', 'Hexa X (PPNNPN)'], ['hexa_plus', 'Hexa +'], ['octo_x', 'Octo X'],
   ['octo_plus', 'Octo +'], ['y6', 'Y6 (coaxial)'], ['x8', 'X8 (coaxial)'], ['coaxial', 'Coaxial pair'], ['single', 'Single rotor']];
 const LAYOUT = { single: [[0], [1], false], coaxial: [[0], [1], true], quad_x: [[45, 135, 225, 315], [1, -1, 1, -1], false],
   quad_plus: [[0, 90, 180, 270], [1, -1, 1, -1], false], hexa_x: [[30, 90, 150, 210, 270, 330], [1, -1, 1, -1, 1, -1], false],
+  hexa_x_ppnnpn: [[30, 90, 150, 210, 270, 330], [1, 1, -1, -1, 1, -1], false],
   hexa_plus: [[0, 60, 120, 180, 240, 300], [1, -1, 1, -1, 1, -1], false], octo_x: [[22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5], [1, -1, 1, -1, 1, -1, 1, -1], false],
   octo_plus: [[0, 45, 90, 135, 180, 225, 270, 315], [1, -1, 1, -1, 1, -1, 1, -1], false], y6: [[60, 180, 300], [1, 1, 1], true],
   x8: [[45, 135, 225, 315], [1, -1, 1, -1], true] };
@@ -61,10 +62,14 @@ function flightCharts(result) {
   const other = result.comparison;
   const ghost = (key, color, label) => (other ? [{ id: `${key}-other`, color, label, dashed: true, points: other.series.time_s.map((x, i) => ({ x, y: other.series[key][i] })) }] : []);
   const otherName = other ? (other.architecture === 'lqr' ? 'LQR' : 'PID') : '';
+  const track = result.scenario?.kind === 'waypoints' && s.east_ref;
+  const span = track ? Math.max(1, ...s.east.map(Math.abs), ...s.east_ref.map(Math.abs)) : 1;
+  const trackDomain = [-Math.ceil(span * 1.1), Math.ceil(span * 1.1)];
   const motors = Array.from({ length: result.rotors }, (_, i) => line(`motor_${i + 1}`, [ORANGE, CYAN, VIOLET, '#7BD88F', '#F2C14E', '#E86A92', '#9AA3AE', '#5FB0B7'][i % 8], `motor ${i + 1}`));
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Position" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
       series={[line('north', ORANGE, 'north'), line('north_ref', '#9AA3AE', 'north ref', true), line('east', CYAN, 'east'),
+        ...(s.east_ref && s.east_ref.some((x) => x) ? [line('east_ref', '#5FB0B7', 'east ref', true)] : []),
         ...ghost('north', ORANGE, `north ${otherName}`), ...ghost('east', CYAN, `east ${otherName}`)]} />
     <LineChart title="Attitude" unit="°" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
       series={[line('roll', ORANGE, 'roll'), line('pitch', CYAN, 'pitch'), line('yaw', VIOLET, 'yaw'), line('yaw_ref', '#9AA3AE', 'yaw ref', true),
@@ -72,13 +77,19 @@ function flightCharts(result) {
     <LineChart title="Altitude" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
       series={[line('altitude', ORANGE, 'altitude'), line('altitude_ref', ORANGE, 'reference', true)]} />
     <LineChart title="Motor throttles" unit="0–1" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend series={motors} />
+    {track && <LineChart title="Ground track (north against east)" unit="m north" xLabel="east m" xDomain={trackDomain} xTicks={[trackDomain[0], 0, trackDomain[1]]} legend
+      series={[{ id: 'track', color: ORANGE, label: 'flown', points: s.east.map((x, i) => ({ x, y: s.north[i] })) },
+        { id: 'track-ref', color: '#9AA3AE', label: 'reference', dashed: true, points: s.east_ref.map((x, i) => ({ x, y: s.north_ref[i] })) },
+        ...(other ? [{ id: 'track-other', color: CYAN, label: otherName, dashed: true, points: other.series.east.map((x, i) => ({ x, y: other.series.north[i] })) }] : [])]} />}
   </div>;
 }
 
 function Comparison({ flight }) {
   const name = (a) => (a === 'lqr' ? 'LQR' : 'PID cascade');
-  const rows = [['Step settling (±10 %)', 'north_settling_s', 's'], ['Overshoot', 'north_overshoot_pct', '%'], ['Gust drift', 'gust_drift_m', 'm'],
-    ['Largest tilt', 'max_tilt_deg', '°'], ['Altitude error', 'altitude_error_max_m', 'm'], ['Mixer saturated', 'saturation_pct', '%']];
+  const rows = [['Step settling (±10 %)', 'north_settling_s', 's'], ['Overshoot', 'north_overshoot_pct', '%'],
+    ['Tracking error (RMS)', 'tracking_error_rms_m', 'm'], ['Tracking error (max)', 'tracking_error_max_m', 'm'], ['Gust drift', 'gust_drift_m', 'm'],
+    ['Largest tilt', 'max_tilt_deg', '°'], ['Altitude error', 'altitude_error_max_m', 'm'], ['Mixer saturated', 'saturation_pct', '%']]
+    .filter(([, key]) => flight.metrics[key] != null || flight.comparison.metrics[key] != null);
   const value = (x) => (x == null ? '—' : formatValue(x, 3));
   return <table className="w-full border-collapse text-[12.5px]">
     <caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Same scenario, both architectures (dashed: {name(flight.comparison.architecture)})</caption>
@@ -99,6 +110,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [performance, setPerformance] = useState(null);
+  const [gazebo, setGazebo] = useState(null);
   const [flight, setFlight] = useState(null);
   const [compare, setCompare] = useState(false);
 
@@ -138,11 +150,23 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
 
+  const exportGazebo = async () => {
+    setBusy(true); setError('');
+    try {
+      const out = await request(`/v2/simulations/${simulation.id}/drone/gazebo`, body);
+      const url = URL.createObjectURL(new Blob([out.sdf], { type: 'application/xml' }));
+      const link = Object.assign(document.createElement('a'), { href: url, download: out.filename });
+      link.click();
+      URL.revokeObjectURL(url);
+      setGazebo(out);
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
   const optimise = async () => {
     setBusy(true); setError('');
     try { onOpenWorkflow?.(await request(`/v2/simulations/${simulation.id}/drone/workflow`, body)); } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   const v = config.vehicle, m = config.motor, b = config.battery, c = config.control, sc = config.scenario, p = config.propeller;
+  const waypoints = sc.kind === 'waypoints';
   const summary = performance?.summary;
   const masses = performance?.vehicle?.mass_breakdown_kg;
   const parametric = p.source === 'parametric';
@@ -235,13 +259,35 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Maximum speed" unit="m/s" value={c.max_speed_m_s} onChange={(x) => set('control', 'max_speed_m_s', x)} />
       <NumberInput label="Motor time constant" unit="ms" scale={1e-3} value={c.motor_time_constant_s} onChange={(x) => set('control', 'motor_time_constant_s', x)} />
     </Group>
-    <Group title="Scenario" summary={`step ${formatValue(sc.north_step_m, 2)} m · gust ${formatValue(sc.gust_east_m_s, 2)} m/s`}>
-      <NumberInput label="Step north" unit="m" value={sc.north_step_m} onChange={(x) => set('scenario', 'north_step_m', x)} />
-      <NumberInput label="Altitude" unit="m" value={sc.altitude_m} onChange={(x) => set('scenario', 'altitude_m', x)} />
+    <Group title="Scenario" summary={waypoints ? `${(sc.waypoints || []).length} waypoints · ${formatValue(sc.duration_s, 3)} s`
+      : `step ${formatValue(sc.north_step_m, 2)} m · gust ${formatValue(sc.gust_east_m_s, 2)} m/s`}>
+      <Segmented label="Scenario" value={sc.kind || 'steps'} onChange={(x) => set('scenario', 'kind', x)}
+        options={[['steps', 'Steps and gust'], ['waypoints', 'Waypoints']]} />
+      {waypoints ? <>
+        <PointTable rowLabel="waypoint" addLabel="Add a waypoint" rows={sc.waypoints || []} onChange={(rows) => set('scenario', 'waypoints', rows)}
+          columns={[{ key: 'time_s', label: 't s' }, { key: 'north_m', label: 'N m' }, { key: 'east_m', label: 'E m' },
+            { key: 'altitude_m', label: 'Alt m' }, { key: 'yaw_deg', label: 'Yaw °' }]}
+          newRow={(last) => ({ ...(last || {}), time_s: (last?.time_s ?? 0) + 4 })} />
+        <NumberInput label="Reference filter" unit="Hz" value={sc.reference_filter_hz ?? 0.25} onChange={(x) => set('scenario', 'reference_filter_hz', x)} />
+        <Segmented label="Speed feed-forward" value={sc.feedforward === false ? 'off' : 'on'} onChange={(x) => set('scenario', 'feedforward', x === 'on')}
+          options={[['on', 'On'], ['off', 'Off']]} />
+        <p className="m-0 text-xs text-nv-muted">Straight legs between the waypoints, smoothed by a critically damped reference model; its speed is fed
+          forward to the controller. The vehicle starts at the origin at the first altitude.</p>
+      </> : <>
+        <NumberInput label="Step north" unit="m" value={sc.north_step_m} onChange={(x) => set('scenario', 'north_step_m', x)} />
+        <NumberInput label="Altitude" unit="m" value={sc.altitude_m} onChange={(x) => set('scenario', 'altitude_m', x)} />
+        <NumberInput label="Heading change" unit="°" value={sc.heading_step_deg} onChange={(x) => set('scenario', 'heading_step_deg', x)} />
+      </>}
       <NumberInput label="Side gust" unit="m/s" value={sc.gust_east_m_s} onChange={(x) => set('scenario', 'gust_east_m_s', x)} />
       <NumberInput label="Gust at" unit="s" value={sc.gust_time_s} onChange={(x) => set('scenario', 'gust_time_s', x)} />
-      <NumberInput label="Heading change" unit="°" value={sc.heading_step_deg} onChange={(x) => set('scenario', 'heading_step_deg', x)} />
       <NumberInput label="Duration" unit="s" value={sc.duration_s} onChange={(x) => set('scenario', 'duration_s', x)} />
+    </Group>
+    <Group title="Motor failure" summary={sc.failure_motor ? `motor ${sc.failure_motor} at ${formatValue(sc.failure_time_s, 2)} s` : 'none'}>
+      <NumberInput label="Failed motor" unit="no." value={sc.failure_motor ?? 0} onChange={(x) => set('scenario', 'failure_motor', Math.max(0, Math.round(x ?? 0)))} />
+      <NumberInput label="Failure at" unit="s" value={sc.failure_time_s ?? 6} onChange={(x) => set('scenario', 'failure_time_s', x)} />
+      <NumberInput label="Thrust left" unit="%" scale={0.01} value={sc.failure_effectiveness ?? 0} onChange={(x) => set('scenario', 'failure_effectiveness', x)} />
+      <p className="m-0 text-xs text-nv-muted">Motor 0: no failure. From that instant the rotor gives only this share of its thrust and torque; the controller is not told.
+        Motors are numbered as in the top view. Whether hover can survive is decided by the control authority index (System).</p>
     </Group>
   </>;
 
@@ -252,9 +298,15 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label={flight.architecture === 'lqr' ? 'Roll input phase margin' : 'Roll rate phase margin'} value={formatValue(margins.roll_rate_phase_margin_deg, 3)} unit="°" sub={`at ${formatValue(margins.roll_rate_crossover_hz, 3)} Hz`} />
         <Metric label={flight.architecture === 'lqr' ? 'Yaw input phase margin' : 'Yaw rate phase margin'} value={formatValue(margins.yaw_rate_phase_margin_deg, 3)} unit="°" sub={`GM ${formatValue(margins.yaw_rate_gain_margin_db, 3)} dB`} />
-        <Metric label="Step settling (±10 %)" value={metrics.north_settling_s == null ? '—' : formatValue(metrics.north_settling_s, 3)} unit="s" sub={`overshoot ${formatValue(metrics.north_overshoot_pct, 3)} %`} />
+        {metrics.tracking_error_rms_m != null
+          ? <Metric label="Tracking error (RMS)" value={formatValue(metrics.tracking_error_rms_m, 3)} unit="m" sub={`max ${formatValue(metrics.tracking_error_max_m, 3)} m · end ${formatValue(metrics.final_position_error_m, 2)} m`} />
+          : <Metric label="Step settling (±10 %)" value={metrics.north_settling_s == null ? '—' : formatValue(metrics.north_settling_s, 3)} unit="s" sub={`overshoot ${formatValue(metrics.north_overshoot_pct, 3)} %`} />}
         <Metric label="Gust drift" value={metrics.gust_drift_m == null ? '—' : formatValue(metrics.gust_drift_m, 3)} unit={metrics.gust_drift_m == null ? 'gust after end' : 'm'} sub={`saturated ${formatValue(metrics.saturation_pct, 2)} %`} />
       </dl>
+      {metrics.failure_recovered != null && <Notice tone={metrics.failure_recovered ? 'ok' : 'err'}>
+        Motor {flight.scenario.failure_motor} failure at {formatValue(flight.scenario.failure_time_s, 2)} s: {metrics.failure_recovered ? 'recovered' : 'not recovered'} —
+        altitude loss {formatValue(metrics.failure_altitude_loss_m, 3)} m, largest tilt {formatValue(metrics.failure_max_tilt_deg, 3)}°,
+        yaw rate at the end {formatValue(metrics.failure_final_yaw_rate_deg_s, 3)} °/s.</Notice>}
       {flight.comparison && <Comparison flight={flight} />}
       {flightCharts(flight)}
     </> : <p className="m-0 text-[13px] text-nv-muted">Simulate the scenario to see the closed-loop response, the margins and the motor commands.</p>)
@@ -278,10 +330,23 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>
         <div className="grid place-items-center rounded-lg border border-nv-line bg-nv-chrome p-3"><TopView configuration={v.configuration} /></div>
+        {view === 'vehicle' && <div className="flex flex-col gap-1.5">
+          <Button disabled={busy} onClick={exportGazebo}>Export to Gazebo (SDF)</Button>
+          {gazebo && <span className="text-xs text-nv-muted">{gazebo.filename}: T = {formatValue(gazebo.constants.motor_constant, 3)} ω²,
+            Q = {formatValue(gazebo.constants.moment_constant, 3)} T; motors on {gazebo.constants.command_topic} (rad/s).</span>}
+        </div>}
         <p className="m-0 text-xs text-nv-muted">Nose up; orange rotors turn counter-clockwise seen from above, cyan clockwise; dashed: the lower rotor of a coaxial pair.</p>
         {masses && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Mass breakdown</span>
           {Object.entries(masses).map(([k, x]) => <span key={k} className="flex justify-between text-nv-muted">{k}<span className="font-mono text-nv-ink">{formatValue(x * 1000, 4)} g</span></span>)}
+        </div>}
+        {summary?.rotor_failures_controllable != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+          <span className="font-medium text-nv-ink-strong">Rotor failure tolerance</span>
+          <span className="text-nv-muted">{summary.rotor_failures_controllable} of {summary.rotors} single failures keep hover controllable</span>
+          <span className="flex flex-wrap gap-1.5">{(performance.failures || []).map((r) => <span key={r.failed_rotor}
+            className={`rounded px-1.5 py-0.5 font-mono text-xs ${r.controllable ? 'bg-nv-ok/15 text-nv-ok' : 'bg-nv-err/15 text-nv-err'}`}
+            title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
+          <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
         </div>}
         {summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Control authority at hover</span>

@@ -29,6 +29,7 @@ the momentum-theory interference factor κ_int = 1.281 on the pair's ideal induc
 Forward-flight trim: the thrust vector tilts forward until it balances weight and drag (body drag area plus the rotor
 H-forces); rotor–rotor and rotor–body interference in forward flight are left out.
 """
+import itertools
 import math
 
 import numpy as np
@@ -50,12 +51,15 @@ CONFIGURATIONS = {
     'quad_plus': ([0.0, 90.0, 180.0, 270.0], [1, -1, 1, -1], False),
     'hexa_x': ([30.0 + 60.0 * k for k in range(6)], [1, -1] * 3, False),
     'hexa_plus': ([60.0 * k for k in range(6)], [1, -1] * 3, False),
+    # PPNNPN: the spin order that keeps hover controllable after most single-rotor failures (see rotor_failure_authority)
+    'hexa_x_ppnnpn': ([30.0 + 60.0 * k for k in range(6)], [1, 1, -1, -1, 1, -1], False),
     'octo_x': ([22.5 + 45.0 * k for k in range(8)], [1, -1] * 4, False),
     'octo_plus': ([45.0 * k for k in range(8)], [1, -1] * 4, False),
     'y6': ([60.0, 180.0, 300.0], [1, 1, 1], True),
     'x8': ([45.0, 135.0, 225.0, 315.0], [1, -1, 1, -1], True),
 }
 LABELS = {'single': 'Single rotor', 'coaxial': 'Coaxial pair', 'quad_x': 'Quad X', 'quad_plus': 'Quad +', 'hexa_x': 'Hexa X',
+          'hexa_x_ppnnpn': 'Hexa X (PPNNPN)',
           'hexa_plus': 'Hexa +', 'octo_x': 'Octo X', 'octo_plus': 'Octo +', 'y6': 'Y6 (coaxial)', 'x8': 'X8 (coaxial)'}
 
 
@@ -101,6 +105,45 @@ def authority(A, hover_thrust_n, max_thrust_n):
         result = linprog(-A[row], A_eq=equality, b_eq=[weight, 0.0, 0.0], bounds=[(0.0, max_thrust_n)] * n, method='highs')
         out[name] = float(-result.fun) if result.status == 0 else 0.0
     return out
+
+
+def acai(A, u_min, u_max, point):
+    """Available control authority index (G.-X. Du, Q. Quan, B. Yang and K.-Y. Cai, Controllability analysis for
+    multirotor helicopter rotor degradation and failure, J. Guidance, Control, and Dynamics 38(5), 2015): the distance
+    from the point [weight, 0, 0, 0] to the boundary of the attainable set A·[u_min, u_max] of thrust and moments,
+    negative outside it. The set is a zonotope; in four dimensions each facet is normal to three of its generators, and
+    the distance to a facet of normal ν is its support h(ν) = ν·c + Σ|ν·g_j| minus ν·point. Positive: hover is held with
+    margin in every direction; zero or negative: some thrust/moment combination is lost (the units mix N and N·m, as
+    in the paper — the sign is what decides)."""
+    u_min, u_max = np.asarray(u_min, float), np.asarray(u_max, float)
+    active = u_max > u_min
+    generators = (A[:, active] * (u_max[active] - u_min[active]) / 2).T
+    centre = A @ ((u_min + u_max) / 2)
+    if generators.shape[0] < 4 or np.linalg.matrix_rank(generators.T) < 4:
+        return 0.0  # a flat attainable set: no neighbourhood of hover
+    best = math.inf
+    for combo in itertools.combinations(range(generators.shape[0]), 3):
+        face = generators[list(combo)]
+        if np.linalg.matrix_rank(face) < 3:
+            continue
+        normal = np.linalg.svd(face)[2][-1]
+        spread = float(np.sum(np.abs(generators @ normal)))
+        best = min(best, normal @ centre + spread - normal @ point, -(normal @ centre) + spread + normal @ point)
+    return float(0.0 if abs(best) < 1e-9 * max(1.0, abs(point[0])) else best)
+
+
+def rotor_failure_authority(A, weight_n, max_thrust_n):
+    """ACAI of the intact vehicle and with each rotor stopped in turn."""
+    n = A.shape[1]
+    point = np.array([weight_n, 0.0, 0.0, 0.0])
+    intact = acai(A, np.zeros(n), np.full(n, max_thrust_n), point)
+    rows = []
+    for i in range(n):
+        top = np.full(n, max_thrust_n)
+        top[i] = 0.0
+        value = acai(A, np.zeros(n), top, point)
+        rows.append({'failed_rotor': i + 1, 'acai': value, 'controllable': value > 0})
+    return intact, rows
 
 
 # ------------------------------------------------------------------ rotor in forward flight
@@ -334,19 +377,23 @@ def vehicle_record(config, motor, battery):
             'avionics_power_w': config.get('avionics_power_w', 0.0), 'esc_efficiency': esc, 'motor': motor, 'battery': battery}
 
 
-def _flight_point(vehicle, rotor, V, guess=None):
-    """Trimmed forward flight at speed V: tilt, per-rotor operating point, electrical chain."""
+def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
+    """Trimmed flight at airspeed V and climb rate `climb`: tilt, per-rotor operating point, electrical chain. The
+    thrust balances the weight, the body drag of both components and the rotor H-forces; the flow through the disks is
+    V sin(tilt) + climb cos(tilt)."""
     m, n = vehicle['mass_kg'], len(vehicle['rotors'])
     weight = m * G
     rho = rotor.rho
     body_drag = 0.5 * rho * V**2 * vehicle['drag_area_m2']
+    vertical = weight + 0.5 * rho * climb * abs(climb) * vehicle['drag_area_m2']
     coaxial = any(r['level'] == 'lower' for r in vehicle['rotors'])
     h = 0.0
     for _ in range(4):
         drag = body_drag + n * h
-        tilt = math.atan2(drag, weight)
-        thrust = math.hypot(weight, drag) / n
-        point = rotor.for_thrust(thrust, V * math.sin(tilt), V * math.cos(tilt), guess=guess)
+        tilt = math.atan2(drag, vertical)
+        thrust = math.hypot(vertical, drag) / n
+        point = rotor.for_thrust(thrust, V * math.sin(tilt) + climb * math.cos(tilt), V * math.cos(tilt) - climb * math.sin(tilt),
+                                 guess=guess)
         guess = point['rpm']
         if abs(point['h_force_n'] - h) < 1e-3 * thrust:
             break
@@ -398,6 +445,7 @@ def performance(vehicle, spec, speeds=None):
     kappa = hover_point['torque_nm'] / hover_point['thrust_n']
     A = allocation(vehicle['rotors'], kappa)
     reach = authority(A, hover['thrust_per_rotor_n'], top['thrust_n'])
+    intact_acai, failures = rotor_failure_authority(A, vehicle['mass_kg'] * G, top['thrust_n']) if n >= 4 else (None, [])
     Ixx, Iyy, Izz = vehicle['inertia_kg_m2']
     ideal = hover['thrust_per_rotor_n'] * math.sqrt(hover['thrust_per_rotor_n'] / (2 * rotor.rho * rotor.area))
     feasible = [r for r in rows if r['feasible']]
@@ -418,6 +466,9 @@ def performance(vehicle, spec, speeds=None):
         'best_range_speed_m_s': best_range['speed_m_s'] if best_range else None,
         'best_range_km': best_range['range_km'] if best_range else None,
         'battery_energy_wh': battery['energy_wh'], 'torque_per_thrust_m': kappa,
+        'control_authority_index': intact_acai,
+        'rotor_failures_controllable': sum(r['controllable'] for r in failures) if failures else None,
+        'rotor_failure_authority_min': min(r['acai'] for r in failures) if failures else None,
     }
     if hover['throttle'] > 0.75:
         notes.append(f'Hover throttle {hover["throttle"]:.0%}: little margin for control and gusts (aim for 40–60 %)')
@@ -429,4 +480,119 @@ def performance(vehicle, spec, speeds=None):
         notes.append('Inertia estimated: motors and propellers at the arm tips, the rest as a sphere of radius 0.3 × arm')
     if any(r['level'] == 'lower' for r in vehicle['rotors']):
         notes.append(f'Coaxial pairs: lower rotor with the momentum interference factor {COAXIAL_INTERFERENCE} on the induced power')
-    return {'summary': summary, 'flight': rows, 'allocation': A.tolist(), 'full_throttle': top, 'notes': notes}
+    if failures and not any(r['controllable'] for r in failures):
+        notes.append('No single rotor can fail with hover still controllable (available control authority index 0 for every '
+                     'failure): an octocopter or a hexacopter with the PPNNPN spin order tolerates failures')
+    return {'summary': summary, 'flight': rows, 'allocation': A.tolist(), 'full_throttle': top, 'failures': failures, 'notes': notes}
+
+
+# ------------------------------------------------------------------ mission
+
+SEGMENT_KINDS = ('climb', 'cruise', 'hover', 'descent', 'drop')
+
+
+def _segment(item, index):
+    kind = item.get('kind')
+    if kind not in SEGMENT_KINDS:
+        raise DroneError(f'Segment {index + 1}: kind must be one of {", ".join(SEGMENT_KINDS)}')
+
+    def number(key, default=None, positive=True):
+        value = item.get(key, default)
+        if value is None or not isinstance(value, (int, float)) or not math.isfinite(value) or (value <= 0 if positive else value < 0):
+            raise DroneError(f'Segment {index + 1} ({kind}): {key} must be a {"positive" if positive else "non-negative"} number')
+        return float(value)
+    if kind in ('climb', 'descent'):
+        return {'kind': kind, 'height_m': number('height_m'), 'rate_m_s': number('rate_m_s')}
+    if kind == 'hover':
+        return {'kind': kind, 'duration_s': number('duration_s')}
+    if kind == 'drop':
+        return {'kind': kind, 'mass_kg': number('mass_kg')}
+    segment = {'kind': kind, 'speed_m_s': number('speed_m_s'), 'headwind_m_s': float(item.get('headwind_m_s') or 0.0)}
+    if item.get('distance_m') is not None:
+        segment['distance_m'] = number('distance_m')
+    else:
+        segment['duration_s'] = number('duration_s')
+    return segment
+
+
+def mission(vehicle, spec, segments, reserve_pct=20.0):
+    """Energy over a mission: each segment flown at its trimmed operating point (climb at its rate, cruise at its
+    airspeed against a headwind, hover, descent, payload drop), the charge drawn from the battery, its state of charge
+    and the reserve left at landing. The open-circuit voltage is held constant (no discharge curve)."""
+    if not isinstance(segments, list) or not 1 <= len(segments) <= 40:
+        raise DroneError('A mission needs 1–40 segments')
+    if not 0 <= reserve_pct < 100:
+        raise DroneError('The reserve must be in 0–100 %')
+    plan = [_segment(item, i) for i, item in enumerate(segments)]
+    rotor = Rotor(spec)
+    battery = vehicle['battery']
+    capacity_ah = battery['capacity_mah'] / 1000
+    usable_ah = capacity_ah * battery['usable_fraction']
+    current_vehicle = dict(vehicle)
+    payload = vehicle['mass_breakdown_kg'].get('payload', 0.0)
+    hover = _flight_point(current_vehicle, rotor, 0.0)
+    v_hover = math.sqrt(hover['thrust_per_rotor_n'] / (2 * rotor.rho * rotor.area))
+    rows, notes, used_ah, energy_wh, clock, distance, altitude = [], [], 0.0, 0.0, 0.0, 0.0, 0.0
+    for i, seg in enumerate(plan):
+        if seg['kind'] == 'drop':
+            if seg['mass_kg'] > payload + 1e-9:
+                raise DroneError(f'Segment {i + 1}: dropping {seg["mass_kg"]:g} kg but only {payload:g} kg of payload is left')
+            payload -= seg['mass_kg']
+            current_vehicle = {**current_vehicle, 'mass_kg': current_vehicle['mass_kg'] - seg['mass_kg']}
+            rows.append({'segment': i + 1, 'kind': 'drop', 'duration_s': 0.0, 'distance_m': 0.0, 'altitude_m': altitude,
+                         'mass_kg': current_vehicle['mass_kg'], 'electrical_power_w': 0.0, 'battery_current_a': 0.0, 'throttle': None,
+                         'charge_used_ah': 0.0, 'state_of_charge_pct': (1 - used_ah / capacity_ah) * 100, 'feasible': True})
+            continue
+        if seg['kind'] == 'climb':
+            point = _flight_point(current_vehicle, rotor, 0.0, climb=seg['rate_m_s'])
+            duration, ground = seg['height_m'] / seg['rate_m_s'], 0.0
+            altitude += seg['height_m']
+        elif seg['kind'] == 'descent':
+            # Momentum theory has no solution in axial descent slower than about twice the induced velocity (vortex-ring
+            # and turbulent-wake states): the hover power is used, a conservative value.
+            point = _flight_point(current_vehicle, rotor, 0.0)
+            duration, ground = seg['height_m'] / seg['rate_m_s'], 0.0
+            altitude -= seg['height_m']
+            if seg['rate_m_s'] > 0.5 * v_hover:
+                notes.append(f'Segment {i + 1}: descent at {seg["rate_m_s"]:g} m/s is {seg["rate_m_s"] / v_hover:.2f} times the hover '
+                             'induced velocity — vortex-ring state risk above about 0.5; descend slower or with forward speed')
+        elif seg['kind'] == 'hover':
+            point = _flight_point(current_vehicle, rotor, 0.0)
+            duration, ground = seg['duration_s'], 0.0
+        else:
+            point = _flight_point(current_vehicle, rotor, seg['speed_m_s'])
+            ground_speed = seg['speed_m_s'] - seg['headwind_m_s']
+            if ground_speed <= 0:
+                raise DroneError(f'Segment {i + 1}: the headwind is not slower than the airspeed')
+            duration = seg['distance_m'] / ground_speed if 'distance_m' in seg else seg['duration_s']
+            ground = ground_speed * duration
+        charge = point['battery_current_a'] * duration / 3600
+        used_ah += charge
+        energy_wh += point['electrical_power_w'] * duration / 3600
+        clock += duration
+        distance += ground
+        rows.append({'segment': i + 1, 'kind': seg['kind'], 'duration_s': duration, 'distance_m': ground, 'altitude_m': altitude,
+                     'mass_kg': current_vehicle['mass_kg'], 'speed_m_s': seg.get('speed_m_s', 0.0),
+                     'electrical_power_w': point['electrical_power_w'], 'battery_current_a': point['battery_current_a'],
+                     'throttle': point['throttle'], 'motor_current_a': point['motor_current_a'], 'charge_used_ah': charge,
+                     'state_of_charge_pct': (1 - used_ah / capacity_ah) * 100, 'feasible': point['feasible']})
+    if abs(altitude) > 1e-6:
+        notes.append(f'The mission ends {altitude:+.3g} m from the take-off altitude')
+    remaining = (usable_ah - used_ah) / usable_ah * 100
+    flown = [r for r in rows if r['throttle'] is not None]
+    summary = {'mission_time_min': clock / 60, 'mission_distance_km': distance / 1000, 'energy_used_wh': energy_wh,
+               'charge_used_ah': used_ah, 'usable_capacity_used_pct': used_ah / usable_ah * 100,
+               'remaining_usable_pct': remaining, 'reserve_pct': reserve_pct, 'reserve_margin_pct': remaining - reserve_pct,
+               'final_state_of_charge_pct': (1 - used_ah / capacity_ah) * 100,
+               'max_throttle': max(r['throttle'] for r in flown) if flown else None,
+               'max_motor_current_a': max(r['motor_current_a'] for r in flown) if flown else None,
+               'hover_induced_velocity_m_s': v_hover,
+               'feasible': float(all(r['feasible'] for r in rows) and remaining >= reserve_pct)}
+    if remaining < 0:
+        notes.append(f'The mission needs {used_ah / usable_ah * 100:.0f} % of the usable capacity: the battery is empty before the end')
+    elif remaining < reserve_pct:
+        notes.append(f'Only {remaining:.0f} % of the usable capacity is left, below the {reserve_pct:g} % reserve')
+    if any(not r['feasible'] for r in rows):
+        notes.append('At least one segment exceeds full throttle or the motor current limit')
+    return {'rows': rows, 'summary': summary, 'notes': notes}
+

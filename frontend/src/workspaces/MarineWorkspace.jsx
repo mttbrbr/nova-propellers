@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Minus, Plus } from 'lucide-react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, Segmented } from '../ui/controls.jsx';
-import { Group, Notes, NumberInput, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
 
 // Marine project sections: System = hull (resistance, interaction), Power = propulsion and engine, Dynamics = wake field
 // and cavitation. The propeller is the marine rotor of the version (Rotor section).
@@ -18,28 +17,17 @@ function axis(values) {
   return { domain: [lo, hi], ticks: [lo, (lo + hi) / 2, hi] };
 }
 
-function ResistanceTable({ rows, onChange }) {
-  const set = (i, key, value) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
-  return <div className="flex flex-col gap-1.5">
-    <div className="grid grid-cols-[1fr_1fr_32px] gap-2 text-xs text-nv-muted"><span>Speed m/s</span><span>Resistance kN</span><span /></div>
-    {rows.map((r, i) => <div key={i} className="grid grid-cols-[1fr_1fr_32px] items-center gap-2">
-      <NumberInputBare label={`Speed ${i + 1}`} value={r.speed_m_s} onChange={(v) => set(i, 'speed_m_s', v)} />
-      <NumberInputBare label={`Resistance ${i + 1}`} value={r.resistance_n} scale={1e3} onChange={(v) => set(i, 'resistance_n', v)} />
-      <button type="button" aria-label={`Remove point ${i + 1}`} disabled={rows.length <= 2} onClick={() => onChange(rows.filter((_, j) => j !== i))}
-        className="grid h-8 w-8 place-items-center rounded-md text-nv-muted hover:bg-nv-hover disabled:opacity-30"><Minus size={14} aria-hidden="true" /></button>
-    </div>)}
-    <button type="button" onClick={() => { const last = rows[rows.length - 1]; onChange([...rows, { speed_m_s: last.speed_m_s + 1, resistance_n: last.resistance_n * 1.3 }]); }}
-      className="inline-flex h-8 items-center gap-1.5 self-start rounded-md px-2 text-[12.5px] text-nv-accent hover:bg-nv-hover"><Plus size={14} aria-hidden="true" /> Add a point</button>
-  </div>;
-}
-
-function NumberInputBare({ label, value, scale = 1, onChange }) {
-  const shown = value == null ? '' : String(Number((value / scale).toPrecision(6)));
-  const [text, setText] = useState(shown);
-  useEffect(() => { setText(shown); }, [shown]);
-  return <input aria-label={label} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)}
-    onBlur={() => { const n = Number(text); onChange(Number.isFinite(n) && text.trim() !== '' ? n * scale : value); }}
-    className="h-8 w-full min-w-0 rounded-md border border-nv-edge bg-nv-chrome px-2 font-mono text-[12.5px] text-nv-ink focus:border-nv-accent focus:outline-none" />;
+// An axis on round numbers (steps of 1, 2 or 5 × 10ⁿ) around the values.
+function roundAxis(values) {
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const raw = (hi - lo) / 4 || 1;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((k) => k * power).find((k) => k >= raw);
+  let start = Math.floor(lo / step) * step, end = Math.ceil(hi / step) * step;
+  if (Math.round((end - start) / step) % 2) {  // an even number of steps puts the middle tick on a round number
+    if (start - step >= 0 || lo < 0) start -= step; else end += step;
+  }
+  return { domain: [start, end], ticks: [start, (start + end) / 2, end] };
 }
 
 export default function MarineWorkspace({ context, view = 'system', onOpenWorkflow }) {
@@ -93,7 +81,9 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     <Group title="Resistance" summary={`${resistance.length} points · ${h.resistance_model === 'table' ? 'table' : h.resistance_model}`} defaultOpen>
       <Segmented label="Resistance model" value={h.resistance_model || 'table'} onChange={(x) => set('hull', 'resistance_model', x)}
         options={[['table', 'Table R(V)'], ['holtrop', 'Holtrop–Mennen', true, 'Planned: waiting for a verifiable public source'], ['cfd', 'Hull CFD', true, 'External, through integrations']]} />
-      <ResistanceTable rows={resistance} onChange={(rows) => set('hull', 'resistance', rows)} />
+      <PointTable columns={[{ key: 'speed_m_s', label: 'Speed m/s' }, { key: 'resistance_n', label: 'Resistance kN', scale: 1e3 }]} rows={resistance}
+        minRows={2} rowLabel="point" onChange={(rows) => set('hull', 'resistance', rows)}
+        newRow={(last) => ({ speed_m_s: last.speed_m_s + 1, resistance_n: last.resistance_n * 1.3 })} />
       <p className="m-0 text-xs text-nv-muted">From model tests, a regression or CFD. Holtrop–Mennen is planned; hull CFD runs through the integrations.</p>
     </Group>
     <Group title="Hull–propeller interaction" summary={`w ${formatValue(h.wake_fraction, 2)} · t ${formatValue(h.thrust_deduction, 2)}`} defaultOpen>
@@ -104,15 +94,24 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       <NumberInput label="Keller constant K" unit="" value={h.keller_k} onChange={(x) => set('hull', 'keller_k', x)} />
     </Group>
   </> : view === 'power' ? <>
-    <Group title="Propeller model" summary={p.propeller_model === 'bseries' ? 'Wageningen B-series' : 'BEMT'} defaultOpen>
+    <Group title="Propeller model" summary={{ bseries: 'Wageningen B-series', lifting_line: 'Lifting line' }[p.propeller_model] || 'BEMT'} defaultOpen>
       <Segmented label="Propeller model" value={p.propeller_model || 'bemt'} onChange={(x) => set('propulsion', 'propeller_model', x)}
-        options={[['bseries', 'B-series'], ['bemt', 'BEMT'], ['lifting_line', 'Lifting line', true, 'Planned'], ['cfd', 'CFD', true, 'External, through integrations']]} />
-      <p className="m-0 text-xs text-nv-muted">Ordered from the fastest to the most faithful. The open-water comparison on the right uses both.</p>
+        options={[['bseries', 'B-series'], ['bemt', 'BEMT'], ['lifting_line', 'Lifting line'], ['cfd', 'CFD', true, 'External, through integrations']]} />
+      <p className="m-0 text-xs text-nv-muted">Ordered from the fastest to the most faithful. The lifting line resolves the finite blades with a helical
+        vortex wake (a few seconds per curve). The open-water comparison on the right is B-series against BEMT.</p>
     </Group>
     <Group title="Engine" summary={`${formatValue((p.engine?.max_power_w || 0) / 1e6, 3)} MW · ${formatValue(p.engine?.max_rpm, 3)} rpm`} defaultOpen>
       <NumberInput label="Maximum power" unit="kW" scale={1e3} value={p.engine?.max_power_w} onChange={(x) => set('propulsion', 'engine', { ...p.engine, max_power_w: x })} />
       <NumberInput label="Maximum speed" unit="rpm" value={p.engine?.max_rpm} onChange={(x) => set('propulsion', 'engine', { ...p.engine, max_rpm: x })} />
       <NumberInput label="Shaft efficiency" unit="%" scale={0.01} value={p.engine?.shaft_efficiency} onChange={(x) => set('propulsion', 'engine', { ...p.engine, shaft_efficiency: x })} />
+      <NumberInput label="Sea margin" unit="%" value={p.engine?.sea_margin_pct ?? 15} onChange={(x) => set('propulsion', 'engine', { ...p.engine, sea_margin_pct: x })} />
+      <NumberInput label="Service rating" unit="% MCR" value={p.engine?.service_rating_pct ?? 90} onChange={(x) => set('propulsion', 'engine', { ...p.engine, service_rating_pct: x })} />
+      <NumberInput label="Heavy running" unit="% R" value={p.service_resistance_pct ?? 15} onChange={(x) => set('propulsion', 'service_resistance_pct', x)} />
+      <NumberInput label="Required light running" unit="%" value={p.required_light_running_margin_pct ?? 5} onChange={(x) => set('propulsion', 'required_light_running_margin_pct', x)} />
+      <p className="m-0 text-xs text-nv-muted">Sea margin: extra power for wind, waves and fouling over the calm-water curve. Service rating: the share of the
+        maximum power the engine runs at continuously; the service speed is where the two meet. Heavy running: the resistance
+        increase in service (fouling, weather) that loads the propeller; the light running margin is how much faster the clean
+        propeller turns at the service power.</p>
     </Group>
     <Group title="Speeds" summary={`design ${formatValue(p.design_speed_m_s, 3)} m/s`}>
       <NumberInput label="Design speed" unit="m/s" value={p.design_speed_m_s} onChange={(x) => set('propulsion', 'design_speed_m_s', x)} />
@@ -129,9 +128,11 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
         <p className="m-0 text-xs text-nv-muted">A shape for studies, not a measured wake. It is scaled to the mean advance speed.</p>
       </>}
     </Group>
-    <Group title="Model around the revolution" summary="quasi-steady BEMT">
-      <Segmented label="Unsteady model" value="bemt" onChange={() => {}}
-        options={[['bemt', 'Quasi-steady'], ['sears', 'Sears lag', true, 'Planned'], ['surface', 'Lifting surface', true, 'Planned']]} />
+    <Group title="Model around the revolution" summary={w.unsteady === 'sears' ? 'BEMT with the Sears lag' : 'quasi-steady BEMT'}>
+      <Segmented label="Unsteady model" value={w.unsteady || 'quasi_steady'} onChange={(x) => set('wake', 'unsteady', x)}
+        options={[['quasi_steady', 'Quasi-steady'], ['sears', 'Sears lag'], ['surface', 'Lifting surface', true, 'Planned']]} />
+      <p className="m-0 text-xs text-nv-muted">Sears: each harmonic of the load is attenuated and delayed according to the reduced frequency
+        ωc/2V of its section; at the blade rate the quasi-steady model overstates the fluctuation of wide blades.</p>
     </Group>
   </>;
 
@@ -139,6 +140,9 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   const v = propulsion?.values;
   const sp = (key, scale = 1) => rows.map((r) => ({ x: r.ship_speed_m_s, y: r[key] * scale }));
   const speedAxis = rows.length ? axis(rows.map((r) => r.ship_speed_m_s)) : null;
+  const diagram = propulsion?.engine_diagram;
+  const dv = diagram?.values;
+  const diagramAxis = diagram ? roundAxis([...diagram.rows.flatMap((r) => [r.trial_rpm, r.service_rpm]), dv.rated_rpm]) : null;
   const resistanceAxis = resistance.length > 1 ? axis(resistance.map((r) => r.speed_m_s)) : null;
   let centre;
   if (view === 'system') {
@@ -148,7 +152,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   } else if (view === 'power') {
     centre = v ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
-        <Metric label="Top speed" value={v.top_speed_m_s == null ? '—' : formatValue(v.top_speed_m_s, 3)} unit="m/s" sub={`engine ${formatValue(v.max_power_w / 1e6, 3)} MW`} />
+        <Metric label="Top speed (trial)" value={v.top_speed_m_s == null ? '—' : formatValue(v.top_speed_m_s, 3)} unit="m/s"
+          sub={`service ${v.service_speed_m_s == null ? '—' : formatValue(v.service_speed_m_s, 3)} m/s · engine ${formatValue(v.max_power_w / 1e6, 3)} MW`} />
         <Metric label="Brake power at design" value={v.design_brake_power_w == null ? '—' : formatValue(v.design_brake_power_w / 1e6, 3)} unit="MW"
           sub={v.design_engine_margin_pct == null ? '' : `margin ${formatValue(v.design_engine_margin_pct, 3)} %`} />
         <Metric label="Propulsive efficiency" value={formatValue(v.design_propulsive_efficiency, 3)} sub={`η₀ ${formatValue(v.design_open_water_efficiency, 3)} · η_H ${formatValue(v.hull_efficiency, 3)}`} />
@@ -156,9 +161,22 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       </dl>
       <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         <LineChart title="Brake power" unit="MW" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
-          series={[{ id: 'pb', color: ORANGE, points: sp('brake_power_w', 1e-6) }]} />
-        <LineChart title="Rotor speed" unit="rpm" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
-          series={[{ id: 'n', color: CYAN, points: sp('rpm') }]} />
+          legend series={[{ id: 'pb', label: 'calm water', color: ORANGE, points: sp('brake_power_w', 1e-6) },
+            ...(rows[0]?.service_brake_power_w != null ? [{ id: 'ps', label: 'with sea margin', color: ORANGE, dashed: true, points: sp('service_brake_power_w', 1e-6) }] : []),
+            ...(v.max_power_w ? [{ id: 'csr', label: 'service rating', color: '#9AA3AE', dashed: true,
+              points: speedAxis.domain.map((x) => ({ x, y: v.max_power_w * (v.service_rating_pct ?? 90) / 100 / 1e6 })) }] : [])]} />
+        {diagram ? <div className="flex flex-col gap-1.5">
+          <LineChart title="Propeller–engine diagram" unit="MW" xLabel="shaft speed rpm" xDomain={diagramAxis.domain} xTicks={diagramAxis.ticks} legend
+            series={[{ id: 'trial', label: 'trial', color: ORANGE, points: diagram.rows.map((r) => ({ x: r.trial_rpm, y: r.trial_brake_power_w / 1e6 })) },
+              { id: 'heavy', label: `+${formatValue(dv.service_resistance_pct, 2)} % resistance`, color: ORANGE, dashed: true,
+                points: diagram.rows.map((r) => ({ x: r.service_rpm, y: r.service_brake_power_w / 1e6 })) },
+              { id: 'torque', label: 'engine torque limit', color: '#9AA3AE', points: [{ x: diagramAxis.domain[0], y: dv.max_power_w * diagramAxis.domain[0] / dv.rated_rpm / 1e6 },
+                { x: dv.rated_rpm, y: dv.max_power_w / 1e6 }] },
+              { id: 'service', label: 'service power', color: CYAN, dashed: true, points: diagramAxis.domain.map((x) => ({ x, y: dv.service_power_w / 1e6 })) }]} />
+          <p className="m-0 text-xs text-nv-muted">Light running margin {dv.light_running_margin_pct == null ? '—' : `${formatValue(dv.light_running_margin_pct, 3)} %`} (required {formatValue(dv.required_light_running_margin_pct, 2)} %)
+            · engine torque margin in service {dv.service_torque_margin_pct == null ? '—' : `${formatValue(dv.service_torque_margin_pct, 3)} %`}</p>
+        </div> : <LineChart title="Rotor speed" unit="rpm" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
+          series={[{ id: 'n', color: CYAN, points: sp('rpm') }]} />}
         <LineChart title="Efficiencies" unit="" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks} legend
           series={[{ id: 'e0', label: 'η₀', color: VIOLET, points: sp('open_water_efficiency') }, { id: 'ed', label: 'η_D', color: ORANGE, points: sp('propulsive_efficiency') }]} />
         <LineChart title="Keller margin" unit="A_E/A_0" xLabel="speed m/s" xDomain={speedAxis.domain} xTicks={speedAxis.ticks}
@@ -176,7 +194,9 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     centre = wake ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Blade thrust over a revolution" value={`±${formatValue(wake.values.blade_thrust_variation * 50, 3)}`} unit="%" />
-        <Metric label="Blade-rate thrust" value={formatValue(wake.values.blade_rate_thrust_amplitude_pct, 3)} unit="%" sub={`at ${formatValue(wake.values.blade_rate_hz, 3)} Hz`} />
+        <Metric label="Blade-rate thrust" value={formatValue(wake.values.blade_rate_thrust_amplitude_pct, 3)} unit="%"
+          sub={wake.values.unsteady_model === 'sears' ? `at ${formatValue(wake.values.blade_rate_hz, 3)} Hz · k ${formatValue(wake.values.reduced_frequency_blade_rate_07R, 2)} · |S| ${formatValue(wake.values.sears_attenuation_blade_rate_07R, 2)}`
+            : `at ${formatValue(wake.values.blade_rate_hz, 3)} Hz`} />
         <Metric label="Lowest local σ" value={formatValue(wake.values.minimum_local_cavitation_number, 3)}
           sub={`r/R ${formatValue(wake.values.minimum_sigma_r_over_R, 2)} · ${formatValue(wake.values.minimum_sigma_angle_deg, 3)}°`} />
         <Metric label="Hull pressure pulses" value="—" sub="Holden: planned" />

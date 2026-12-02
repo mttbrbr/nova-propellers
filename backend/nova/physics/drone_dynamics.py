@@ -166,12 +166,23 @@ class MultirotorPlant:
         self.xs, self.ys = positions[:, 0], positions[:, 1]
         self.spins = np.asarray(self.m['spins'], float)
         self.drag = 0.5 * self.m['density_kg_m3'] * self.m['drag_area_m2']
+        # Fault injection: from `time_s` on, rotor `motor` (1-based) delivers only `effectiveness` of its thrust and torque
+        # (a damaged propeller or a motor losing power); the controller is not told.
+        self.effect = np.ones(self.n)
+        failure = item.get('failure') or {}
+        self.failure = None
+        if failure.get('motor'):
+            k = int(failure['motor'])
+            e = float(failure.get('effectiveness', 0.0))
+            if not 1 <= k <= self.n or not 0 <= e <= 1:
+                raise DynamicsError(f'Failure: motor 1–{self.n} and effectiveness 0–1')
+            self.failure = (k - 1, float(failure.get('time_s', 0.0)), e)
 
     # state vector: position (3, NED), velocity (3), quaternion (4), body rates (3), rotor speeds (n)
     def _derivative(self, x, steady, wind):
         n = x[13:]
-        T = np.interp(n, self.tables.rpm, self.tables.T)
-        Q = np.interp(n, self.tables.rpm, self.tables.Q)
+        T = np.interp(n, self.tables.rpm, self.tables.T) * self.effect
+        Q = np.interp(n, self.tables.rpm, self.tables.Q) * self.effect
         w0, w1, w2, w3 = x[6:10]
         total = T.sum()
         # body −z thrust in NED: −T × (third column of the rotation matrix)
@@ -197,6 +208,7 @@ class MultirotorPlant:
                   'pitch_rate': math.degrees(x[11]), 'yaw_rate': math.degrees(x[12]), 'thrust': float(self.tables.thrust(x[13:]).sum())}
         for key, value in values.items():
             signals[n[key]] = float(value)
+        signals['thrust'] = float((self.tables.thrust(x[13:]) * self.effect).sum())
         for i in range(self.n):
             signals[f'{n["motor_prefix"]}{i + 1}_rpm'] = float(x[13 + i])
         for key in ('wind_north', 'wind_east', 'wind_down'):
@@ -206,6 +218,8 @@ class MultirotorPlant:
 
     def step(self, t, signals, dt):
         n = self.names
+        if self.failure and t >= self.failure[1]:
+            self.effect[self.failure[0]] = self.failure[2]
         throttle = np.array([signals.get(f'{n["motor_prefix"]}{i + 1}', 0.0) for i in range(self.n)])
         steady = self.tables.steady(throttle)
         wind = np.array([signals.get(n['wind_north'], 0.0), signals.get(n['wind_east'], 0.0), signals.get(n['wind_down'], 0.0)])
@@ -268,8 +282,12 @@ def rate_margins(m, g, tau, dt, axis=0):
     return out
 
 
+# Velocity references are optional feed-forward signals (zero when nothing writes them): a moving target is tracked
+# without the lag of a pure position loop.
 REFERENCE_SIGNALS = {'mode': 'position', 'north_ref': 'north_ref', 'east_ref': 'east_ref', 'altitude_ref': 'altitude_ref',
-                     'yaw_ref': 'yaw_ref', 'roll_ref': 'roll_ref', 'pitch_ref': 'pitch_ref'}
+                     'yaw_ref': 'yaw_ref', 'roll_ref': 'roll_ref', 'pitch_ref': 'pitch_ref',
+                     'velocity_north_ref': 'velocity_north_ref', 'velocity_east_ref': 'velocity_east_ref',
+                     'climb_rate_ref': 'climb_rate_ref'}
 
 
 class MultirotorController:
@@ -328,7 +346,7 @@ class MultirotorController:
             pos = np.array([signals.get(n['north'], 0.0), signals.get(n['east'], 0.0)])
             vel = np.array([signals.get(n['velocity_north'], 0.0), signals.get(n['velocity_east'], 0.0)])
             ref = np.array([signals.get(n['north_ref'], 0.0), signals.get(n['east_ref'], 0.0)])
-            v_cmd = g['position_kp'] * (ref - pos)
+            v_cmd = g['position_kp'] * (ref - pos) + np.array([signals.get(n['velocity_north_ref'], 0.0), signals.get(n['velocity_east_ref'], 0.0)])
             speed = np.linalg.norm(v_cmd)
             if speed > self.max_speed:
                 v_cmd *= self.max_speed / speed
@@ -345,7 +363,7 @@ class MultirotorController:
         # altitude → collective thrust
         e_z = signals.get(n['altitude_ref'], altitude) - altitude
         self.i_alt = max(-5.0, min(5.0, self.i_alt + e_z * dt))
-        a_up = g['altitude_kp'] * e_z - g['altitude_kd'] * climb + g['altitude_ki'] * self.i_alt
+        a_up = g['altitude_kp'] * e_z + g['altitude_kd'] * (signals.get(n['climb_rate_ref'], 0.0) - climb) + g['altitude_ki'] * self.i_alt
         tilt = max(math.cos(roll) * math.cos(pitch), 0.5)
         collective = self.m['mass_kg'] * (G + a_up) / tilt
         collective = min(max(collective, 0.0), 0.95 * self.n * self.Tmax)
@@ -491,9 +509,11 @@ class MultirotorLQR(MultirotorController):
         e_e = east - signals.get(n['east_ref'], 0.0)
         c, s = math.cos(yaw), math.sin(yaw)
         ex, ey = c * e_n + s * e_e, -s * e_n + c * e_e               # into the heading frame
+        vn -= signals.get(n['velocity_north_ref'], 0.0)                 # velocity errors: the reference speed is fed forward
+        ve -= signals.get(n['velocity_east_ref'], 0.0)
         u, v = c * vn + s * ve, -s * vn + c * ve
         ez = -(signals.get(n['altitude'], 0.0) - signals.get(n['altitude_ref'], 0.0))
-        w = -signals.get(n['climb_rate'], 0.0)
+        w = -(signals.get(n['climb_rate'], 0.0) - signals.get(n['climb_rate_ref'], 0.0))
         e_yaw = (yaw - math.radians(signals.get(n['yaw_ref'], 0.0)) + math.pi) % (2 * math.pi) - math.pi
         rpm = np.array([signals.get(f'{n["motor_prefix"]}{i + 1}_rpm', 0.0) for i in range(self.n)])
         T = self.tables.thrust(rpm)

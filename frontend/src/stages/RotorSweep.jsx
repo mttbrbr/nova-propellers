@@ -54,7 +54,8 @@ export default function RotorSweep({ family, spec, catalog, presets, targets, on
   const [path, setPath] = useState(() => fields.includes('geometry.radius_m') ? 'geometry.radius_m' : fields.includes('geometry.diameter_m') ? 'geometry.diameter_m' : fields[0]);
   const current = Number(valueAt(spec, path)) || 1;
   const [range, setRange] = useState({ from: +(current * 0.8).toPrecision(3), to: +(current * 1.4).toPrecision(3), points: 7 });
-  const methods = family === 'vawt' ? catalog.vawt_methods : [{ id: 'bemt', label: 'BEMT' }];
+  const methods = family === 'vawt' ? catalog.vawt_methods
+    : (family === 'propeller' || family === 'marine') && catalog.propeller_methods ? catalog.propeller_methods : [{ id: 'bemt', label: 'BEMT' }];
   const [method, setMethod] = useState(family === 'vawt' ? 'single_streamtube' : 'bemt');
   const familyPresets = (presets || []).filter((p) => p.kinds.includes(family));
   // Limits start from the domain presets, seeded with the Sizing requirements where they exist.

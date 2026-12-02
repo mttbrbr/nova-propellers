@@ -89,3 +89,14 @@ def drone_workflow(simulation_id: str, request: DroneRunRequest):
         return service.workflow(_config(simulation_id, request), request.canonical, request.airfoil)
     except service.DroneServiceError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post('/gazebo')
+def drone_gazebo(simulation_id: str, request: DroneRunRequest):
+    """The vehicle as a Gazebo (gz-sim) SDF world, with the rotor constants fitted to the propeller model."""
+    _simulation(simulation_id)
+    try:
+        return service.gazebo_world(_config(simulation_id, request), request.canonical, request.airfoil)
+    except service.DroneServiceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+

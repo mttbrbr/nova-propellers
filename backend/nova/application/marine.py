@@ -46,11 +46,23 @@ def propulsion(spec, config):
     except (marine_blocks.MarineBlockError, ValueError) as exc:
         raise MarineServiceError(str(exc)) from exc
     comparison, notes = None, list(out['notes'])
+    diagram = None
+    engine = p.get('engine') or {}
+    if engine.get('max_power_w') and engine.get('max_rpm'):
+        try:  # the trial curve is the one just computed; only the heavy-running curve is added
+            trial = {'rows': out['table']['rows'], 'notes': []}
+            matched = marine.engine_matching(spec, hull.get('resistance'), [r['ship_speed_m_s'] for r in trial['rows']], engine,
+                                             p.get('propeller_model', 'bemt'), float(p.get('service_resistance_pct', 15.0)),
+                                             float(p.get('required_light_running_margin_pct', 5.0)), trial=trial)
+            diagram = {'rows': matched['rows'], 'values': matched['summary']}
+            notes += matched['notes']
+        except ValueError as exc:
+            notes.append(f'No propeller–engine diagram: {exc}')
     try:
         comparison = marine_blocks.bseries_propeller({'config': {'points': 17}}, {'spec': spec})
     except (marine_blocks.MarineBlockError, bseries.BSeriesError, ValueError) as exc:
         notes.append(f'No B-series comparison: {exc}')
-    return {'rows': out['table']['rows'], 'values': out['values'], 'notes': notes,
+    return {'rows': out['table']['rows'], 'values': out['values'], 'notes': notes, 'engine_diagram': diagram,
             'open_water': comparison and {'rows': comparison['table']['rows'], 'values': comparison['values']}}
 
 

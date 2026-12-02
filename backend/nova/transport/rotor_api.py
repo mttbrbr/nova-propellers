@@ -84,8 +84,8 @@ def rotor_sweep(request: SweepRequest):
             if base.get('kind') == 'vawt':
                 if request.method not in VAWT_METHODS:
                     raise ValueError(f'Unknown VAWT method {request.method!r}')
-            elif request.method != 'bemt':
-                raise ValueError('Axial rotors use the BEMT method')
+            elif request.method not in (rotors.AXIAL_METHODS if base.get('kind') in ('propeller', 'marine') else ('bemt',)):
+                raise ValueError(f'Method {request.method!r} is not available for {base.get("kind")} rotors')
         for check in request.checks:
             normalise(check)
         rows = []

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Play, Save, Sigma } from 'lucide-react';
+import { Minus, Play, Plus, Save, Sigma } from 'lucide-react';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
 
 // Shared pieces of the section pages (System, Power, Dynamics) so that every project type looks and works alike:
@@ -50,4 +50,30 @@ export function SectionLayout({ header, sheet, centre, side }) {
 export function Notes({ notes }) {
   if (!notes?.length) return null;
   return <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-nv-muted">{notes.map((n) => <li key={n}>{n}</li>)}</ul>;
+}
+
+function NumberCell({ label, value, scale = 1, onChange }) {
+  const shown = value == null ? '' : String(Number((value / scale).toPrecision(6)));
+  const [text, setText] = useState(shown);
+  useEffect(() => { setText(shown); }, [shown]);
+  return <input aria-label={label} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)}
+    onBlur={() => { const n = Number(text); onChange(Number.isFinite(n) && text.trim() !== '' ? n * scale : value); }}
+    className={`${field} px-1.5`} />;
+}
+
+// A table of numeric points edited in place: + adds a row continuing the last one, − removes a row (down to minRows).
+// columns: [{ key, label, scale }]; each cell shows value / scale.
+export function PointTable({ columns, rows, onChange, minRows = 1, newRow, addLabel = 'Add a point', rowLabel = 'point' }) {
+  const set = (i, key, value) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  const grid = { gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr)) 32px` };
+  return <div className="flex flex-col gap-1.5">
+    <div className="grid gap-1.5 text-xs text-nv-muted" style={grid}>{columns.map((c) => <span key={c.key}>{c.label}</span>)}<span /></div>
+    {rows.map((r, i) => <div key={i} className="grid items-center gap-1.5" style={grid}>
+      {columns.map((c) => <NumberCell key={c.key} label={`${c.label} ${i + 1}`} value={r[c.key]} scale={c.scale} onChange={(v) => set(i, c.key, v)} />)}
+      <button type="button" aria-label={`Remove ${rowLabel} ${i + 1}`} disabled={rows.length <= minRows} onClick={() => onChange(rows.filter((_, j) => j !== i))}
+        className="grid h-8 w-8 place-items-center rounded-md text-nv-muted hover:bg-nv-hover disabled:opacity-30"><Minus size={14} aria-hidden="true" /></button>
+    </div>)}
+    <button type="button" onClick={() => onChange([...rows, newRow(rows[rows.length - 1])])}
+      className="inline-flex h-8 items-center gap-1.5 self-start rounded-md px-2 text-[12.5px] text-nv-accent hover:bg-nv-hover"><Plus size={14} aria-hidden="true" /> {addLabel}</button>
+  </div>;
 }

@@ -30,9 +30,12 @@ try {
   await shot('marine-system');
   await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByRole('button', { name: 'Compute propulsion', exact: true }).click();
-  await page.getByText('Top speed', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText('Top speed (trial)', { exact: true }).waitFor({ timeout: 60000 });
   await page.getByText(/^Open water: B-series/).waitFor();
   await shot('marine-power');
+  await page.getByRole('group', { name: 'Propeller model', exact: true }).getByRole('button', { name: 'Lifting line', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute propulsion', exact: true }).click();
+  await page.getByText(/propeller lifting line/).first().waitFor({ timeout: 120000 });
   await page.getByRole('button', { name: 'Optimise', exact: true }).click();
   await page.getByText('Design optimiser', { exact: true }).first().waitFor({ timeout: 30000 });  // the section, as a workflow
   await shot('marine-optimise');
@@ -41,6 +44,10 @@ try {
   await page.getByRole('button', { name: 'Analyse in the wake', exact: true }).click();
   await page.getByText('Blade-rate thrust', { exact: true }).waitFor({ timeout: 60000 });
   await shot('marine-dynamics');
+  await page.getByRole('button', { name: /^Model around the revolution/ }).click();
+  await page.getByRole('group', { name: 'Unsteady model', exact: true }).getByRole('button', { name: 'Sears lag', exact: true }).click();
+  await page.getByRole('button', { name: 'Analyse in the wake', exact: true }).click();
+  await page.getByText(/\|S\| /).waitFor({ timeout: 60000 });
   assert.deepEqual(errors, []);
   console.log('marine project journey passed');
 } finally {

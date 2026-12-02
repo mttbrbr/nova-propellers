@@ -116,6 +116,83 @@ on the example quadcopter.
 
 In the Control section *Also fly … and compare* flies the same scenario with the other architecture and overlays it.
 
+### Mission
+
+The *Drone mission* block flies a list of segments with the performance model and books the charge drawn from the
+battery:
+
+- **climb** (height, rate): the thrust balances the weight and the vertical body drag, and the climb rate flows through
+  the disks;
+- **cruise** (airspeed, distance or duration, headwind): the trimmed forward-flight point at the airspeed; the
+  ground speed is the airspeed minus the headwind (a negative headwind is a tailwind);
+- **hover** (duration);
+- **descent** (height, rate): momentum theory has no solution in axial descent slower than about twice the hover
+  induced velocity (vortex-ring and turbulent-wake states), so the hover power is used — a conservative value — and a
+  note warns above half the induced velocity;
+- **drop** (payload mass): the following segments fly lighter.
+
+Results: time, distance, energy, charge, state of charge after every segment, the usable capacity left at landing
+against a reserve (20 % by default), the largest throttle and motor current. The open-circuit voltage is constant
+(no discharge curve or temperature). Template: *Quadcopter: delivery mission and battery reserve*. Tests: a hover
+mission as long as the hover endurance empties the usable capacity exactly; headwind, drop and reserve; input checks.
+
+### Waypoint tracking
+
+The flight scenario can be a list of waypoints (time, north, east, altitude, heading) instead of the steps. The
+straight legs between them pass a critically damped second-order reference model,
+$\ddot x = \omega^2 (p - x) - 2\omega\dot x$ (exact discretisation, 0.25 Hz by default), so the reference position,
+speed and acceleration are continuous: a corner of the path asks for about $0.37\,\omega\,\Delta v$ of acceleration
+instead of an instantaneous change of speed. The reference speed is fed forward to the controllers
+(`velocity_north_ref`, `velocity_east_ref`, `climb_rate_ref`): the cascade adds it to the velocity command, the LQR
+regulates the velocity error. Metrics: tracking error (RMS, largest, at the end); the Control section draws the ground
+track. On the default 10 m square with a climb, the cascade tracks within 0.4 m RMS and the LQR within 0.3 m with
+tilts below 25°; without the feed-forward the error more than doubles (tests in `backend/tests/test_drone.py`).
+
+### Rotor failures
+
+**Static check.** The performance computes the *available control authority index* (ACAI) of G.-X. Du, Q. Quan,
+B. Yang and K.-Y. Cai, *Controllability analysis for multirotor helicopter rotor degradation and failure*, J. Guidance,
+Control, and Dynamics 38(5), 2015: the distance from the hover point $[mg, 0, 0, 0]$ to the boundary of the attainable
+set of thrust and moments $\{A u : 0 \le u_i \le T_\text{max}\}$, a zonotope whose facets in four dimensions are normal
+to three of its generators. It is computed for the intact vehicle and with each rotor stopped in turn. A positive value
+means hover is held with margin in every direction; zero means some combination of moments is lost. The units mix N and
+N·m as in the paper, so the sign is what decides. Results on the default frame:
+
+| Layout | Single failures with hover still controllable |
+|---|---|
+| Quad X | 0 of 4 |
+| Hexa X (alternating, PNPNPN) | 0 of 6 — the paper's conclusion for this arrangement |
+| Hexa X (PPNNPN) | 4 of 6 |
+| Octo X | 8 of 8 |
+
+**Simulation.** The flight scenario can stop a motor (or leave it a share of its thrust and torque) at a given instant;
+the controller is not told. The run reports the altitude loss, the largest tilt, the yaw rate at the end and whether the
+vehicle recovered (altitude within 1 m, tilt below 15°, heading no longer spinning). The simulation agrees with the
+index: the PPNNPN hexacopter recovers from the loss of rotor 1 and crashes after the loss of rotor 5; the octocopter
+recovers; the alternating hexacopter with the LQR keeps its altitude but spins at several hundred degrees per second —
+the yaw control that the index says is lost. Tests in `backend/tests/test_drone.py`.
+
+### Export to Gazebo
+
+The System section of a drone exports the vehicle as a Gazebo (gz-sim) world (`backend/nova/physics/gazebo.py`). It holds
+a model with a base link (mass and inertia of the vehicle without its propellers, a box and arm visuals), one link per
+rotor on a revolute joint about the shaft, and one `gz::sim::systems::MulticopterMotorModel` system per rotor. The
+parameter names are those of gz-sim's example world `examples/worlds/quadcopter.sdf`. Nova's propeller sets the
+motor-model constants:
+
+- **motor constant** $k_f = T/\omega^2$ and **moment constant** $k_m = Q/T$, fitted at hover;
+- **rotor drag** and **rolling-moment coefficients**, $H = c_d\,\omega V$ and $M = c_r\,\omega V$, fitted to the
+  forward-flight model at 2 m/s edgewise;
+- **maximum rotor speed**: the full-throttle speed of the motor on the battery;
+- **time constants**: the motor lag of the flight controller.
+
+Nova's body axes (y right, z down) become SDF's (y left, z up), and a counter-clockwise rotor is `ccw`. The world also
+carries the physics, user-command and scene-broadcaster systems and a ground plane. The motors are commanded in rad/s on
+`/<name>/command/motor_speed` (`gz.msgs.Actuators`); that is where PX4 or ArduPilot connect. The quadratic rotor law is
+exact only near hover: away from it the propeller map of Nova and the motor model of Gazebo differ. Nova checks the file
+(well-formed SDF, one motor per joint, spin directions, the masses add up, the fitted law holds the weight at the hover
+speed) but has not run it in Gazebo here.
+
 ### Checks
 
 `backend/tests/test_drone.py`, LQR: the 60° margin with ideal actuators; a higher tuning raises the crossover and lowers
@@ -133,5 +210,5 @@ endurance; translational lift in the forward-flight sweep; coaxial power above t
 
 ### Next
 
-motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; tonal noise; validation against public propeller measurements;
-export of the vehicle to Gazebo.
+battery discharge curve in the mission; motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; tonal noise; validation against public propeller measurements;
+a controller in the Gazebo export (PX4/ArduPilot SITL bridge).

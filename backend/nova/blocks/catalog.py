@@ -161,19 +161,42 @@ BLOCKS = {
         family='specific', category='Marine', label='Self-propulsion',
         description='Propeller–hull matching over a ship resistance curve: at every speed the propeller speed that delivers '
                     'R/(1 − t) at the advance speed, J, K_T, K_Q, η₀, delivered and brake power, propulsive efficiency and the '
-                    'cavitation checks; with an engine (maximum power and speed) the top speed and the margin at the design speed. '
-                    'propeller_model: bemt (the blade-element model) or bseries (Wageningen polynomials of the same geometry).',
+                    'cavitation checks; with an engine (maximum power and speed) the top speed and the margin at the design speed, and with '
+                    'the sea margin and the service rating (CSR as % of MCR) the service speed and the engine load in service. '
+                    'propeller_model: bseries (Wageningen polynomials of the same geometry), bemt (the blade-element model) or '
+                    'lifting_line (the vortex-lattice lifting line of the same blade).',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'resistance': [{'speed_m_s': 4.0, 'resistance_n': 90e3}, {'speed_m_s': 5.0, 'resistance_n': 140e3},
                                  {'speed_m_s': 6.0, 'resistance_n': 210e3}, {'speed_m_s': 7.0, 'resistance_n': 310e3},
                                  {'speed_m_s': 8.0, 'resistance_n': 450e3}],
                   'speeds_m_s': [4.0, 5.0, 6.0, 7.0, 8.0], 'design_speed_m_s': 6.0, 'propeller_model': 'bemt',
-                  'engine': {'max_power_w': 3.0e6, 'max_rpm': 160.0, 'shaft_efficiency': 0.98}}),
+                  'engine': {'max_power_w': 3.0e6, 'max_rpm': 130.0, 'shaft_efficiency': 0.98, 'sea_margin_pct': 15.0,
+                             'service_rating_pct': 90.0}}),
+    'engine_matching': dict(
+        family='specific', category='Marine', label='Propeller–engine diagram',
+        description='Brake power against shaft speed for the trial condition and for the service condition (resistance raised for '
+                    'fouling, wind and waves: the heavy-running propeller), the engine maximum-torque line up to its rated speed, the '
+                    'light running margin at the engine service power and the torque margin in service.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'resistance': [{'speed_m_s': 4.0, 'resistance_n': 90e3}, {'speed_m_s': 5.0, 'resistance_n': 140e3},
+                                 {'speed_m_s': 6.0, 'resistance_n': 210e3}, {'speed_m_s': 7.0, 'resistance_n': 310e3},
+                                 {'speed_m_s': 8.0, 'resistance_n': 450e3}],
+                  'speeds_m_s': [4.0, 5.0, 6.0, 7.0, 8.0], 'propeller_model': 'bemt',
+                  'engine': {'max_power_w': 3.0e6, 'max_rpm': 130.0, 'shaft_efficiency': 0.98, 'service_rating_pct': 90.0},
+                  'service_resistance_pct': 15.0, 'required_light_running_margin_pct': 5.0}),
     'bseries_propeller': dict(
         family='specific', category='Marine', label='B-series open water',
         description='Wageningen B-series open-water diagram (Oosterveld and van Oossanen 1975 polynomials) for the blade number, area '
                     'and pitch ratio and diameter of the rotor block, beside the BEMT of the same propeller; both at the operating point.',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')], defaults={'points': 21}),
+    'lifting_line_design': dict(
+        family='specific', category='Marine', label='Lifting-line optimum',
+        description='Optimum propeller by the lifting line (Lerbs–Betz criterion, Coney\'s variational method): the circulation that '
+                    'delivers the thrust with the least torque, the pitch distribution that realises it with the chord and sections of '
+                    'the rotor, efficiency against the actuator disk, and the rotor with the designed pitch. Empty speed or rpm: those '
+                    'of the operating point.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('spec', 'rotor_spec'), port('table', 'table'), port('values', 'record')],
+        defaults={'thrust_n': 247e3, 'advance_speed_m_s': None, 'rpm': None, 'panels': 20, 'wake_profile': None}),
     'bseries_optimum': dict(
         family='specific', category='Marine', label='B-series optimum pitch',
         description='Pitch ratio and rotor speed of the highest open-water efficiency for a thrust, advance speed and diameter '
@@ -185,10 +208,11 @@ BLOCKS = {
         family='specific', category='Marine', label='Wake field analysis',
         description='The propeller in a non-uniform ship wake: blade and shaft thrust and torque around the revolution, their '
                     'harmonics at the blade rate (bearing-force sources) and the local cavitation number over the disk. Wake from a '
-                    'table V(r, θ)/V_s or a parametric single-screw shape.',
+                    'table V(r, θ)/V_s or a parametric single-screw shape. unsteady: quasi_steady, or sears (the fluctuating loads '
+                    'lagged and attenuated by the Sears function of each section\'s reduced frequency).',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record'), port('harmonics', 'table')],
         defaults={'model': 'parametric', 'parametric': {'peak_deficit': 0.4, 'peak_width_deg': 35.0, 'radial_decay': 1.0},
-                  'field': None, 'azimuth_steps': 72, 'harmonics': 3}),
+                  'field': None, 'azimuth_steps': 72, 'harmonics': 3, 'unsteady': 'quasi_steady'}),
     'corrections_axial': dict(
         family='specific', category='Corrections', label='Axial corrections',
         description='Tip loss, hub loss, high induction, rotational augmentation, compressibility — only those applicable to the connected rotor are applied.',
@@ -201,7 +225,7 @@ BLOCKS = {
         defaults=copy.deepcopy(DEFAULTS['vawt']['corrections'])),
     'solver': dict(
         family='specific', category='Solvers', label='Rotor solver',
-        description='BEMT for axial rotors; single, double, multiple or double-multiple streamtube for VAWT.',
+        description='BEMT for axial rotors, or the lifting line for propellers; single, double, multiple or double-multiple streamtube for VAWT.',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('result', 'rotor_result'), port('values', 'record')],
         defaults={'method': 'auto', 'azimuth_tubes': 36}),
     'performance_curve': dict(
@@ -343,10 +367,26 @@ BLOCKS = {
         family='specific', category='Drone', label='Drone performance',
         description='Hover and trimmed forward flight with the propeller of the rotor block: rotor speed, throttle, power, '
                     'battery current, endurance and range against speed; thrust-to-weight, figure of merit, control '
-                    'allocation and the roll, pitch and yaw authority at hover.',
+                    'allocation and the roll, pitch and yaw authority at hover; the available control authority index (Du et al. 2015) '
+                    'of the intact vehicle and with each rotor stopped.',
         inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')],
-        outputs=[port('table', 'table'), port('values', 'record'), port('allocation', 'table')],
+        outputs=[port('table', 'table'), port('values', 'record'), port('allocation', 'table'), port('failures', 'table')],
         defaults={'speeds_m_s': [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]}),
+    'drone_mission': dict(
+        family='specific', category='Drone', label='Drone mission',
+        description='Energy over a mission of segments — climb (height, rate), cruise (airspeed, distance or duration, headwind), '
+                    'hover (duration), descent (height, rate), drop (payload mass) — each at its trimmed operating point: charge '
+                    'drawn, state of charge, time, distance and the reserve left at landing, with the throttle and motor-current '
+                    'limits.',
+        inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'segments': [{'kind': 'climb', 'height_m': 40.0, 'rate_m_s': 2.5},
+                               {'kind': 'cruise', 'speed_m_s': 10.0, 'distance_m': 2000.0, 'headwind_m_s': 3.0},
+                               {'kind': 'hover', 'duration_s': 30.0},
+                               {'kind': 'drop', 'mass_kg': 0.2},
+                               {'kind': 'cruise', 'speed_m_s': 10.0, 'distance_m': 2000.0, 'headwind_m_s': -3.0},
+                               {'kind': 'descent', 'height_m': 40.0, 'rate_m_s': 1.0}],
+                  'reserve_pct': 20.0}),
     'flight_controller': dict(
         family='specific', category='Drone', label='Flight controller',
         description='Multirotor cascade: position → velocity (PI) → attitude (P) → body rate (PID) → mixer with yaw-first '

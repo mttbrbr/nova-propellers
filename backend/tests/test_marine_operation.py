@@ -131,5 +131,80 @@ def test_self_propulsion_with_the_bseries_model():
         rho = 1025.0
         assert kt * rho * n**2 * g['diameter_m']**4 == pytest.approx(row['thrust_n'], rel=2e-3)  # sea-water density
     assert out['summary']['propeller_model'] == 'bseries'
-    with pytest.raises(ValueError, match='bemt or bseries'):
-        marine.self_propulsion(SPEC, RESISTANCE, model='lifting_line')
+    with pytest.raises(ValueError, match='propeller model must be one of'):
+        marine.self_propulsion(SPEC, RESISTANCE, model='panel')
+
+
+# ------------------------------------------------------------------ service margins and unsteady lift
+
+
+def test_sea_margin_sets_the_service_speed():
+    engine = {'max_power_w': 3.0e6, 'max_rpm': 200.0, 'sea_margin_pct': 15.0, 'service_rating_pct': 90.0}
+    out = marine.self_propulsion(SPEC, RESISTANCE, engine=engine)
+    rows, summary = out['rows'], out['summary']
+    assert all(r['service_brake_power_w'] == pytest.approx(1.15 * r['brake_power_w']) for r in rows)
+    speed = summary['service_speed_m_s']
+    service = np.interp(speed, [r['ship_speed_m_s'] for r in rows], [r['service_brake_power_w'] for r in rows])
+    assert service == pytest.approx(0.9 * 3.0e6, rel=1e-6)
+    assert speed < summary['top_speed_m_s']
+    calm = marine.self_propulsion(SPEC, RESISTANCE, engine={**engine, 'sea_margin_pct': 0.0, 'service_rating_pct': 100.0})['summary']
+    assert calm['service_speed_m_s'] == pytest.approx(calm['top_speed_m_s'], rel=0.02)  # same limit, interpolated differently
+    with pytest.raises(ValueError, match='Sea margin'):
+        marine.self_propulsion(SPEC, RESISTANCE, engine={**engine, 'sea_margin_pct': 80.0})
+
+
+def test_sears_function_limits():
+    """S(0) = 1; |S| → 1/√(2πk) with phase k − π/4 at high reduced frequency; within 10 % of Liepmann's |S|² ≈ 1/(1 + 2πk)."""
+    assert complex(marine.sears(0.0)) == pytest.approx(1.0)
+    k = 40.0
+    S = complex(marine.sears(k))
+    assert abs(S) * math.sqrt(2 * math.pi * k) == pytest.approx(1.0, rel=0.01)
+    assert np.angle(S) == pytest.approx(math.remainder(k - math.pi / 4, 2 * math.pi), abs=0.02)
+    for k in (0.05, 0.2, 0.5, 1.0, 2.0, 5.0):
+        assert abs(complex(marine.sears(k))) == pytest.approx(1 / math.sqrt(1 + 2 * math.pi * k), rel=0.10)
+    assert np.angle(complex(marine.sears(0.05))) < 0  # the lift lags a slow gust
+
+
+def test_sears_lag_keeps_the_mean_and_attenuates_the_blade_rate():
+    field = marine.parametric_wake()
+    steady = marine.wake_field_analysis(SPEC, field)['summary']
+    lagged = marine.wake_field_analysis(SPEC, field, unsteady='sears')['summary']
+    assert lagged['thrust_n'] == pytest.approx(steady['thrust_n'])
+    assert lagged['blade_rate_thrust_amplitude_pct'] < steady['blade_rate_thrust_amplitude_pct']
+    assert lagged['single_blade_first_harmonic_pct'] < steady['single_blade_first_harmonic_pct']
+    assert 0 < lagged['sears_attenuation_blade_rate_07R'] < 1
+    with pytest.raises(ValueError, match='quasi_steady or sears'):
+        marine.wake_field_analysis(SPEC, field, unsteady='panel')
+
+
+# ------------------------------------------------------------------ propeller–engine matching
+
+ENGINE = {'max_power_w': 3.0e6, 'max_rpm': 130.0, 'service_rating_pct': 90.0}
+
+
+def test_heavy_running_lowers_the_shaft_speed_at_equal_power():
+    out = marine.engine_matching(SPEC, RESISTANCE, None, ENGINE, 'bseries', 15.0, 5.0)
+    s = out['summary']
+    assert s['trial_rpm_at_service_power'] > s['service_rpm_at_service_power']
+    assert s['light_running_margin_pct'] == pytest.approx((s['trial_rpm_at_service_power'] / s['service_rpm_at_service_power'] - 1) * 100)
+    # on a nearly constant-J curve P ∝ n³: the margin follows K_Q at the two advance ratios
+    assert 0.5 < s['light_running_margin_pct'] < 3.0
+    same = marine.engine_matching(SPEC, RESISTANCE, None, ENGINE, 'bseries', 0.0, 5.0)['summary']
+    assert same['light_running_margin_pct'] == pytest.approx(0.0, abs=1e-9)
+    heavier = marine.engine_matching(SPEC, RESISTANCE, None, ENGINE, 'bseries', 40.0, 5.0)['summary']
+    assert heavier['light_running_margin_pct'] > s['light_running_margin_pct']
+
+
+def test_engine_torque_margin_in_service():
+    fast = marine.engine_matching(SPEC, RESISTANCE, None, {**ENGINE, 'max_rpm': 160.0}, 'bseries')
+    slow = marine.engine_matching(SPEC, RESISTANCE, None, ENGINE, 'bseries')
+    assert fast['summary']['service_torque_margin_pct'] < 0 < slow['summary']['service_torque_margin_pct']
+    assert any('too heavy for the engine' in n for n in fast['notes'])
+    with pytest.raises(ValueError, match='rated speed'):
+        marine.engine_matching(SPEC, RESISTANCE, None, {'max_power_w': 3e6}, 'bseries')
+
+
+def test_engine_matching_template_runs():
+    from nova.blocks import engine, templates
+    out = engine.execute(templates.template('marine_engine_matching'))
+    assert all(b['status'] == 'succeeded' for b in out['blocks'].values()), out['blocks']

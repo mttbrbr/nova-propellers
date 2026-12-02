@@ -262,3 +262,158 @@ def test_a_block_feeding_the_optimiser_cannot_be_a_variable():
     out = engine.execute(workflow)
     assert out['blocks']['optimiser']['status'] == 'failed'
     assert 'feeds optimiser' in out['blocks']['optimiser']['error']
+
+
+# ------------------------------------------------------------------ mission
+
+
+def test_hover_mission_matches_the_hover_endurance():
+    """Hovering for the hover endurance empties the usable capacity exactly."""
+    vehicle = drone.vehicle_record(FRAME, MOTOR, BATTERY)
+    endurance = drone.performance(vehicle, SPEC, [0.0])['summary']['hover_endurance_min']
+    out = drone.mission(vehicle, SPEC, [{'kind': 'hover', 'duration_s': endurance * 60}], reserve_pct=0.0)
+    assert out['summary']['remaining_usable_pct'] == pytest.approx(0.0, abs=1e-6)
+    assert out['summary']['final_state_of_charge_pct'] == pytest.approx((1 - BATTERY['usable_fraction']) * 100, abs=1e-6)
+
+
+def test_mission_segments_headwind_drop_and_reserve():
+    vehicle = drone.vehicle_record(FRAME, MOTOR, BATTERY)
+    out = drone.mission(vehicle, SPEC, [
+        {'kind': 'climb', 'height_m': 30.0, 'rate_m_s': 2.0},
+        {'kind': 'cruise', 'speed_m_s': 10.0, 'distance_m': 1000.0, 'headwind_m_s': 4.0},
+        {'kind': 'drop', 'mass_kg': 0.2},
+        {'kind': 'cruise', 'speed_m_s': 10.0, 'distance_m': 1000.0},
+        {'kind': 'descent', 'height_m': 30.0, 'rate_m_s': 4.0}])
+    rows = out['rows']
+    assert rows[0]['duration_s'] == pytest.approx(15.0)
+    assert rows[1]['duration_s'] == pytest.approx(1000.0 / 6.0)
+    assert rows[3]['mass_kg'] == pytest.approx(vehicle['mass_kg'] - 0.2)
+    assert rows[3]['electrical_power_w'] < rows[1]['electrical_power_w']  # lighter after the drop
+    assert out['summary']['mission_distance_km'] == pytest.approx(2.0)
+    assert sum(r['charge_used_ah'] for r in rows) == pytest.approx(out['summary']['charge_used_ah'])
+    assert any('vortex-ring' in n for n in out['notes'])  # 4 m/s is close to the hover induced velocity
+    long = drone.mission(vehicle, SPEC, [{'kind': 'cruise', 'speed_m_s': 10.0, 'duration_s': 3600.0}])
+    assert long['summary']['feasible'] == 0.0 and long['summary']['remaining_usable_pct'] < 0
+
+
+def test_mission_inputs_are_checked():
+    vehicle = drone.vehicle_record(FRAME, MOTOR, BATTERY)
+    with pytest.raises(drone.DroneError, match='kind must be one of'):
+        drone.mission(vehicle, SPEC, [{'kind': 'loiter'}])
+    with pytest.raises(drone.DroneError, match='only 0.2 kg of payload'):
+        drone.mission(vehicle, SPEC, [{'kind': 'drop', 'mass_kg': 0.5}])
+    with pytest.raises(drone.DroneError, match='headwind'):
+        drone.mission(vehicle, SPEC, [{'kind': 'cruise', 'speed_m_s': 5.0, 'distance_m': 100.0, 'headwind_m_s': 6.0}])
+
+
+def test_delivery_mission_template_runs():
+    out = engine.execute(templates.template('drone_delivery_mission'))
+    assert all(b['status'] == 'succeeded' for b in out['blocks'].values()), out['blocks']
+    assert out['blocks']['mission']['outputs']['values']['mission_distance_km'] == pytest.approx(4.0)
+
+
+# ------------------------------------------------------------------ waypoint tracking
+
+
+def _waypoint_flight(architecture='cascade', **scenario):
+    from nova.application import drone as service
+    config = service.default()
+    config['propeller']['source'] = 'parametric'
+    config['control']['architecture'] = architecture
+    config['scenario'] = {**config['scenario'], 'kind': 'waypoints', 'duration_s': 22.0, 'gust_east_m_s': 0.0, **scenario}
+    return service.flight(config)
+
+
+@pytest.mark.parametrize('architecture', ['cascade', 'lqr'])
+def test_waypoints_are_tracked_with_bounded_tilt(architecture):
+    out = _waypoint_flight(architecture)
+    m = out['metrics']
+    assert m['tracking_error_rms_m'] < 0.6 and m['final_position_error_m'] < 0.3
+    assert m['max_tilt_deg'] < 35 and m['north_settling_s'] is None
+    assert out['series']['north_ref'][-1] == pytest.approx(0.0, abs=0.05)  # the reference model settles on the last point
+
+
+def test_speed_feedforward_reduces_the_tracking_error():
+    on = _waypoint_flight()['metrics']['tracking_error_rms_m']
+    off = _waypoint_flight(feedforward=False)['metrics']['tracking_error_rms_m']
+    assert on < 0.5 * off
+
+
+def test_waypoint_inputs_are_checked():
+    from nova.application import drone as service
+    with pytest.raises(service.DroneServiceError, match='increase'):
+        _waypoint_flight(waypoints=[{'time_s': 2.0, 'north_m': 1.0}, {'time_s': 1.0, 'north_m': 2.0}])
+    with pytest.raises(service.DroneServiceError, match='after the end'):
+        _waypoint_flight(waypoints=[{'time_s': 30.0, 'north_m': 1.0}])
+    with pytest.raises(service.DroneServiceError, match='steps or waypoints'):
+        _waypoint_flight(kind='orbit')
+
+
+# ------------------------------------------------------------------ rotor failures
+
+
+def _performance(configuration):
+    vehicle = drone.vehicle_record({'configuration': configuration, **FRAME}, MOTOR, BATTERY)
+    return drone.performance(vehicle, SPEC, [0.0])
+
+
+def test_control_authority_index_after_a_rotor_failure():
+    """Du et al. (2015): the alternating hexacopter loses hover controllability after any single rotor failure; the octocopter
+    keeps it; the PPNNPN order keeps it for four of the six failures. A quadcopter keeps none."""
+    for configuration, expected in (('quad_x', 0), ('hexa_x', 0), ('hexa_x_ppnnpn', 4), ('octo_x', 8)):
+        out = _performance(configuration)
+        assert out['summary']['control_authority_index'] > 0
+        assert out['summary']['rotor_failures_controllable'] == expected, configuration
+    ppnnpn = [r['controllable'] for r in _performance('hexa_x_ppnnpn')['failures']]
+    assert ppnnpn == [True, True, True, True, False, False]
+
+
+def test_control_authority_index_is_negative_when_hover_is_out_of_reach():
+    A = drone.allocation(drone.layout('quad_x', 0.2), 0.016)
+    assert drone.acai(A, np.zeros(4), np.full(4, 2.0), np.array([10.0, 0, 0, 0])) < 0   # weight above 4 × 2 N
+    assert drone.acai(A, np.zeros(4), np.full(4, 2.0), np.array([4.0, 0, 0, 0])) > 0
+
+
+def _failure_flight(configuration, motor, architecture='cascade'):
+    from nova.application import drone as service
+    config = service.default()
+    config['propeller']['source'] = 'parametric'
+    config['vehicle']['configuration'] = configuration
+    config['control']['architecture'] = architecture
+    config['scenario'] = {**config['scenario'], 'north_step_m': 0.0, 'gust_east_m_s': 0.0, 'heading_step_deg': 0.0, 'duration_s': 10.0,
+                          'failure_motor': motor, 'failure_time_s': 3.0, 'failure_effectiveness': 0.0}
+    return service.flight(config)['metrics']
+
+
+def test_flight_after_a_rotor_failure_follows_the_index():
+    assert _failure_flight('hexa_x_ppnnpn', 1)['failure_recovered'] == 1.0
+    assert _failure_flight('hexa_x_ppnnpn', 5)['failure_recovered'] == 0.0
+    spinning = _failure_flight('hexa_x', 1, 'lqr')   # hovers, but the heading spins: yaw control is lost
+    assert spinning['failure_recovered'] == 0.0 and spinning['failure_final_yaw_rate_deg_s'] > 100
+
+
+# ------------------------------------------------------------------ Gazebo export
+
+
+def test_gazebo_world_is_consistent_with_the_vehicle():
+    import xml.etree.ElementTree as ET
+
+    from nova.physics import gazebo
+    vehicle = drone.vehicle_record({'configuration': 'hexa_x', **FRAME}, MOTOR, BATTERY)
+    text, c = gazebo.multirotor_sdf(vehicle, drone.Rotor(SPEC), 0.03, 'test_hexa')
+    root = ET.fromstring(text.split('\n', 2)[2])
+    model = root.find(".//model[@name='test_hexa']")
+    motors = model.findall("plugin[@name='gz::sim::systems::MulticopterMotorModel']")
+    joints = {j.get('name') for j in model.findall('joint')}
+    assert len(motors) == 6 and {m.findtext('jointName') for m in motors} == joints
+    assert [m.findtext('turningDirection') for m in motors] == ['ccw' if r['spin'] > 0 else 'cw' for r in vehicle['rotors']]
+    # the fitted law holds the vehicle at the hover rotor speed, and the masses add up
+    assert 6 * c['motor_constant'] * c['hover_rot_velocity'] ** 2 == pytest.approx(vehicle['mass_kg'] * drone.G, rel=1e-4)
+    masses = [float(link.findtext('inertial/mass')) for link in model.findall('link')]
+    assert sum(masses) == pytest.approx(vehicle['mass_kg'])
+    assert c['max_rot_velocity'] > c['hover_rot_velocity'] and 0 < c['moment_constant'] < 0.1
+    # Nova's y (right) becomes SDF's y (left)
+    first = model.find("link[@name='rotor_0']/pose").text.split()
+    assert float(first[1]) == pytest.approx(-vehicle['rotors'][0]['position_m'][1])
+    with pytest.raises(ValueError, match='letters, digits'):
+        gazebo.multirotor_sdf(vehicle, drone.Rotor(SPEC), 0.03, 'bad name')

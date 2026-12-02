@@ -494,6 +494,29 @@ TEMPLATES['drone_quad_performance'] = {
 }
 
 
+TEMPLATES['drone_delivery_mission'] = {
+    'name': 'Quadcopter: delivery mission and battery reserve',
+    'description': 'The quadcopter of the performance template on a delivery: climb, 2 km out against a 3 m/s headwind, hover, '
+                   'drop the payload, 2 km back with the wind, descent; charge used, state of charge and the reserve at landing.',
+    'nodes': [
+        _node('propeller', 'rotor_propeller', {}, 0, 0),
+        _node('motor', 'drone_motor', {}, 0, 160),
+        _node('battery', 'drone_battery', {}, 0, 320),
+        _node('vehicle', 'multirotor', {}, 300, 220),
+        _node('mission', 'drone_mission', {}, 600, 100),
+        _node('checks', 'design_checks', {'checks': [
+            {'quantity': 'reserve_margin_pct', 'operator': '>=', 'value': 0.0, 'label': 'Battery reserve at landing', 'unit': '%'},
+            {'quantity': 'max_throttle', 'operator': '<=', 'value': 0.85, 'severity': 'soft', 'label': 'Throttle headroom'}]}, 900, 100),
+        _node('report', 'report', {'title': 'Delivery mission'}, 1200, 100),
+    ],
+    'edges': [
+        _edge('motor', 'motor', 'vehicle', 'motor'), _edge('battery', 'battery', 'vehicle', 'battery'),
+        _edge('vehicle', 'vehicle', 'mission', 'vehicle'), _edge('propeller', 'spec', 'mission', 'spec'),
+        _edge('mission', 'values', 'checks', 'values'), _edge('mission', 'values', 'report', 'a'),
+        _edge('mission', 'table', 'report', 'b'), _edge('checks', 'report', 'report', 'c'),
+    ],
+}
+
 TEMPLATES['drone_flight_control'] = {
     'name': 'Quadcopter: flight control, position step and gust',
     'description': 'The quadcopter of the performance template in closed loop: cascade flight controller with gains from loop '
@@ -536,6 +559,7 @@ TEMPLATES['marine_self_propulsion'] = {
         _node('checks', 'design_checks', {'checks': [
             {'quantity': 'design_keller_margin', 'operator': '>=', 'value': 0.0, 'label': 'Keller margin at the design speed'},
             {'quantity': 'design_engine_margin_pct', 'operator': '>=', 'value': 10.0, 'label': 'Engine margin at the design speed', 'unit': '%'},
+            {'quantity': 'design_service_load_pct', 'operator': '<=', 'value': 90.0, 'label': 'Engine load in service (sea margin)', 'unit': '%'},
             {'quantity': 'design_open_water_efficiency', 'operator': '>=', 'value': 0.55, 'severity': 'soft', 'label': 'Open-water efficiency'}]},
               1120, 0),
         _node('report', 'report', {'title': 'Self-propulsion'}, 1400, 0),
@@ -544,6 +568,29 @@ TEMPLATES['marine_self_propulsion'] = {
         _edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'hull', 'spec'), _edge('hull', 'spec', 'propulsion', 'spec'),
         _edge('propulsion', 'values', 'checks', 'values'), _edge('checks', 'values', 'report', 'a'),
         _edge('propulsion', 'table', 'report', 'b'), _edge('checks', 'report', 'report', 'c'),
+    ],
+}
+
+TEMPLATES['marine_engine_matching'] = {
+    'name': 'Marine propeller: propeller–engine diagram and light running margin',
+    'description': 'The propeller curve in trial and heavy running (15 % more resistance), the engine torque limit up to its rated '
+                   'speed, the light running margin at the service power and the torque margin of the engine in service.',
+    'nodes': [
+        _node('rotor', 'rotor_marine', {}, 0, 0),
+        _node('operating', 'operating_point', {'fluid': {'preset': 'sea_water'}, 'operating': {'rpm': 120.0, 'advance_ratio': 0.6}}, 280, 0),
+        _node('hull', 'marine_conditions', {'shaft_depth_m': 5.0, 'wake_fraction': 0.2, 'thrust_deduction': 0.15}, 560, 0),
+        _node('matching', 'engine_matching', {}, 840, 0),
+        _node('checks', 'design_checks', {'checks': [
+            {'quantity': 'light_running_margin_excess_pct', 'operator': '>=', 'value': 0.0, 'severity': 'soft',
+             'label': 'Light running margin above the required one', 'unit': '%'},
+            {'quantity': 'service_torque_margin_pct', 'operator': '>=', 'value': 0.0, 'label': 'Engine torque in service', 'unit': '%'}]},
+              1120, 0),
+        _node('report', 'report', {'title': 'Propeller–engine matching'}, 1400, 0),
+    ],
+    'edges': [
+        _edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'hull', 'spec'), _edge('hull', 'spec', 'matching', 'spec'),
+        _edge('matching', 'values', 'checks', 'values'), _edge('checks', 'values', 'report', 'a'),
+        _edge('matching', 'table', 'report', 'b'), _edge('checks', 'report', 'report', 'c'),
     ],
 }
 
@@ -590,6 +637,30 @@ TEMPLATES['marine_bseries_selection'] = {
     ],
 }
 
+
+TEMPLATES['marine_lifting_line_design'] = {
+    'name': 'Marine propeller: lifting-line optimum and the designed blade',
+    'description': 'The circulation that delivers the thrust at the design speed with the least torque (Lerbs–Betz optimum), the '
+                   'pitch distribution that realises it on the B-series outline, and the designed propeller behind the hull over '
+                   'the resistance curve, analysed with the lifting line.',
+    'nodes': [
+        _node('rotor', 'rotor_marine', {}, 0, 0),
+        _node('operating', 'operating_point', {'fluid': {'preset': 'sea_water'}, 'operating': {'rpm': 120.0, 'advance_ratio': 0.6}}, 280, 0),
+        _node('hull', 'marine_conditions', {'shaft_depth_m': 5.0, 'wake_fraction': 0.2, 'thrust_deduction': 0.15}, 560, 0),
+        _node('design', 'lifting_line_design', {'thrust_n': 247e3}, 840, 0),
+        _node('propulsion', 'self_propulsion', {'propeller_model': 'lifting_line'}, 1120, -80),
+        _node('checks', 'design_checks', {'checks': [
+            {'quantity': 'max_design_lift_coefficient', 'operator': '<=', 'value': 0.6, 'severity': 'soft', 'label': 'Design lift coefficient'},
+            {'quantity': 'minimum_local_cavitation_number', 'operator': '>=', 'value': 0.4, 'severity': 'soft', 'label': 'Local cavitation number'}]},
+              1120, 120),
+        _node('report', 'report', {'title': 'Lifting-line design'}, 1400, 0),
+    ],
+    'edges': [
+        _edge('rotor', 'spec', 'operating', 'spec'), _edge('operating', 'spec', 'hull', 'spec'), _edge('hull', 'spec', 'design', 'spec'),
+        _edge('design', 'spec', 'propulsion', 'spec'), _edge('design', 'values', 'checks', 'values'),
+        _edge('propulsion', 'values', 'report', 'a'), _edge('design', 'table', 'report', 'b'), _edge('checks', 'report', 'report', 'c'),
+    ],
+}
 
 TEMPLATES['drone_battery_optimisation'] = {
     'name': 'Quadcopter: battery size for the longest hover',
