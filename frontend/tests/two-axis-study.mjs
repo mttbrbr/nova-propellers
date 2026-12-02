@@ -6,7 +6,7 @@ import { openProject, studyType } from './helpers.mjs';
 
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });  // the expected numbers use en-US formatting
   const screenshots = new URL('../../.desktop-tools/ui-navigation/comparison-explorer/', import.meta.url);
   await mkdir(screenshots, { recursive: true });
   const errors = [];

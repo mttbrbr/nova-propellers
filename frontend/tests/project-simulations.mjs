@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { currentProjectId, openProject, studyType, waitForProject, confirmProjectType } from './helpers.mjs';
 
+const API = process.env.NOVA_API_TEST_URL || 'http://127.0.0.1:8777/api';
+
 const barrier = async (promise, label) => {
   let timer;
   try {
@@ -88,7 +90,7 @@ try {
   await openProject(page, projectId);
   await page.getByRole('combobox', { name: 'Open saved simulation' }).locator(`option[value="${cloneId}"]`).waitFor({ state: 'attached' });
   await context.getByText('Saved', { exact: true }).waitFor();
-  const configurations = await (await page.request.get(`http://127.0.0.1:8777/api/v1/projects/${projectId}/simulations`)).json();
+  const configurations = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(configurations.length, 3);
   const baseline = configurations.find((s) => s.id === baselineId);
   assert.equal(baseline.workflow.nodes.find((n) => n.type === 'analysis').config.model, 'bemt');
@@ -101,18 +103,18 @@ try {
   await context.getByText('Unsaved changes', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Publish geometry revision', exact: true }).click();
   await page.getByText(/Published geometry r/).waitFor();
-  const beforeAdoption = await (await page.request.get(`http://127.0.0.1:8777/api/v1/projects/${projectId}/simulations`)).json();
+  const beforeAdoption = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(beforeAdoption.find((item) => item.id === baselineId).geometry_revision, originalGeometry);
   assert.equal(beforeAdoption.find((item) => item.id === cloneId).geometry_revision, originalGeometry);
   await page.getByText('Apply revision to saved simulations', { exact: true }).click();
   await page.getByRole('checkbox', { name: 'Adopt geometry for BEMT baseline', exact: true }).check();
   await page.getByRole('button', { name: 'Apply to selected simulations', exact: true }).click();
   await page.getByText('Selected simulations adopted this geometry revision. Historical executions remain unchanged.', { exact: true }).waitFor();
-  const adopted = await (await page.request.get(`http://127.0.0.1:8777/api/v1/projects/${projectId}/simulations`)).json();
+  const adopted = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(adopted.find((item) => item.id === baselineId).geometry_revision, originalGeometry + 1);
   assert.equal(adopted.find((item) => item.id === baselineId).inputs.diameter, 0.27);
   assert.equal(adopted.find((item) => item.id === cloneId).geometry_revision, originalGeometry);
-  const oldRun = await (await page.request.get(`http://127.0.0.1:8777/api/v1/runs/${firstRunLabel.replace('View execution ', '')}`)).json();
+  const oldRun = await (await page.request.get(`${API}/v1/runs/${firstRunLabel.replace('View execution ', '')}`)).json();
   assert.equal(oldRun.geometry_revision, originalGeometry);
   assert.equal(oldRun.result.geometry.diameter_m, 0.25);
   // Switching a dirty draft requires a deliberate discard or save decision.
@@ -132,12 +134,12 @@ try {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText(/published geometry r.*for this simulation only/).waitFor();
   await context.getByText('Saved', { exact: true }).waitFor();
-  const afterSave = await (await page.request.get(`http://127.0.0.1:8777/api/v1/projects/${projectId}/simulations`)).json();
+  const afterSave = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(afterSave.find((item) => item.id === cloneId).inputs.diameter, 0.26);
   assert.equal(afterSave.find((item) => item.id === cloneId).geometry_revision, originalGeometry + 2);
   assert.equal(afterSave.find((item) => item.id === baselineId).geometry_revision, originalGeometry + 1);
   assert.equal(afterSave.find((item) => item.id === comparisonId).geometry_revision, originalGeometry);
-  const stillOld = await (await page.request.get(`http://127.0.0.1:8777/api/v1/runs/${firstRunLabel.replace('View execution ', '')}`)).json();
+  const stillOld = await (await page.request.get(`${API}/v1/runs/${firstRunLabel.replace('View execution ', '')}`)).json();
   assert.equal(stillOld.result.geometry.diameter_m, 0.25);
   // Duplicate includes unsaved geometry edits without replacing its saved source.
   await geometrySection.getByLabel('Diameter', { exact: true }).fill('0.28');
@@ -146,7 +148,7 @@ try {
   await context.getByText('Saved', { exact: true }).waitFor();
   const geometryCopyId = await page.getByRole('combobox', { name: 'Open saved simulation' }).inputValue();
   assert.notEqual(geometryCopyId, cloneId);
-  const afterCopy = await (await page.request.get(`http://127.0.0.1:8777/api/v1/projects/${projectId}/simulations`)).json();
+  const afterCopy = await (await page.request.get(`${API}/v1/projects/${projectId}/simulations`)).json();
   assert.equal(afterCopy.find((item) => item.id === geometryCopyId).inputs.diameter, 0.28);
   assert.equal(afterCopy.find((item) => item.id === cloneId).inputs.diameter, 0.26);
   assert.equal(afterCopy.find((item) => item.id === baselineId).geometry_revision, originalGeometry + 1);
@@ -168,7 +170,7 @@ try {
   await navigation.getByRole('button', { name: 'Workflow', exact: true }).click();
   await navigation.locator('[aria-current="page"]').filter({ hasText: 'Workflow' }).waitFor();
   await page.screenshot({ path: '/tmp/nova-workflow-1440.png', animations: 'disabled' });
-  const other = await (await page.request.post('http://127.0.0.1:8777/api/v1/projects', { data: {
+  const other = await (await page.request.post(`${API}/v1/projects`, { data: {
     name: 'Other project scope', inputs: baseline.inputs, workflow: baseline.workflow,
     conditions: baseline.conditions, polar_asset_id: baseline.polar_asset_id,
   } })).json();

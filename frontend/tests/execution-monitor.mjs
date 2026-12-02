@@ -47,6 +47,8 @@ try {
   submitted = await (await response).json();
   assert.ok(['queued', 'running'].includes(submitted.state));
   await page.getByRole('alert').filter({ hasText: 'Connection interrupted while monitoring the run. Retrying; the submitted job is unchanged.' }).waitFor();
+  // the project opens on the Library: the design stages live in the Rotor section
+  await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Rotor', exact: true }).click();
   await page.getByRole('navigation', { name: 'Design stages' }).getByRole('button', { name: 'Analysis', exact: true }).click();
   await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor({ timeout: 30000 });
   const run = page.getByRole('button', { name: 'Run simulation', exact: true });

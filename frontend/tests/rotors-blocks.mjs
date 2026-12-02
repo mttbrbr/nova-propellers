@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { confirmProjectType } from './helpers.mjs';
 
 // Rotors workspace (Cp–λ, corrections, VAWT DMST, marine) and block workflows.
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -21,15 +22,36 @@ try {
   const family = (name) => page.getByRole('group', { name: 'Rotor type' }).getByRole('button', { name, exact: true }).click();
   const correctionBoxes = async () => page.getByRole('combobox', { name: /^Correction / }).evaluateAll((items) => items.map((i) => i.getAttribute('aria-label')));
 
-  // One Design flow: the rotor type is chosen in Sizing and every stage adapts.
-  await page.getByRole('textbox', { name: 'Project name' }).fill(`Rotor families ${Date.now()}`);
+  // The app opens on the Library: start a new project (its type preselects the family; Sizing can still change it).
+  const projectAction = async (name) => {
+    const control = page.getByRole('button', { name, exact: true });
+    if (!await control.isVisible()) await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await control.click();
+  };
+  // Every rotor family is a project of its own type: create it, open the Rotor section (Sizing) and name it.
+  const stamp = Date.now();
+  const newProject = async (type, name) => {
+    await projectAction('New project');
+    await confirmProjectType(page, type);
+    // a draft with unsaved changes (e.g. an adopted sweep value) is asked about next: the journey discards it
+    const unsaved = page.getByRole('button', { name: 'Discard changes', exact: true });
+    if (await unsaved.waitFor({ timeout: 3000 }).then(() => true, () => false)) await unsaved.click();
+    await rail.getByRole('button', { name: 'Rotor', exact: true }).click({ timeout: 15000 }).catch(async (error) => {
+      await shot(`new-project-${name.replaceAll(' ', '-')}`);
+      throw error;
+    });
+    await stages.getByRole('button', { name: 'Sizing', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Project name' }).fill(`${name} ${stamp}`);
+  };
+  await newProject('Wind turbine \\(horizontal', 'Rotor families HAWT');
   await family('HAWT');
   await page.getByRole('spinbutton', { name: 'Rated power' }).fill('20000');
   await page.getByRole('button', { name: 'Apply to geometry' }).click();
   await page.getByRole('button', { name: /Continue to Geometry/ }).click();
   await page.getByRole('img', { name: /Chord in c\/R/ }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: /Continue to Analysis/ }).click();
-  assert.deepEqual(await correctionBoxes(), ['Correction tip_loss', 'Correction hub_loss', 'Correction high_induction', 'Correction rotational_augmentation']);
+  assert.deepEqual(await correctionBoxes(), ['Correction tip_loss', 'Correction hub_loss', 'Correction high_induction', 'Correction rotational_augmentation',
+    'Correction dynamic_stall']);
   assert.match(await page.getByRole('region', { name: 'Not applicable' }).innerText(), /Compressibility/);
   await page.getByRole('button', { name: 'Run analysis' }).click();
   await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
@@ -48,9 +70,8 @@ try {
   await compare.selectOption({ index: 1 });
   await page.getByText('Compared run').first().waitFor();
 
-  // VAWT: double-multiple streamtube with dynamic stall; a new simulation draft.
-  await stages.getByRole('button', { name: 'Sizing', exact: true }).click();
-  await family('VAWT');
+  // VAWT: double-multiple streamtube with dynamic stall, in a project of its own.
+  await newProject('Wind turbine \\(vertical', 'Rotor families VAWT');
   await stages.getByRole('button', { name: 'Analysis', exact: true }).click();
   assert.ok((await correctionBoxes()).includes('Correction dynamic_stall'));
   await page.getByRole('combobox', { name: 'VAWT method' }).selectOption('double_multiple_streamtube');
@@ -62,7 +83,7 @@ try {
   await shot('rotors-vawt');
 
   // Sweep lens: explore with the single streamtube, refine feasible points with DMST, adopt one value.
-  await page.getByRole('tablist', { name: 'Views' }).getByRole('tab', { name: 'Sweep' }).click();
+  await stages.getByRole('button', { name: 'Sweep', exact: true }).click();
   await page.getByRole('combobox', { name: 'Sweep model' }).selectOption('single_streamtube');
   await page.getByRole('button', { name: 'Run sweep' }).click();
   const sweepTable = page.getByRole('table', { name: 'Sweep results' });
@@ -74,7 +95,7 @@ try {
   await page.getByRole('button', { name: 'Adopt 1.2 into the design' }).click();
   await page.locator('#sheet-geometry-summary').filter({ hasText: /^R 1\.2 ·/ }).waitFor();
   // The same study opens as an editable block workflow and runs there.
-  await page.getByRole('tablist', { name: 'Views' }).getByRole('tab', { name: 'Sweep' }).click();
+  await stages.getByRole('button', { name: 'Sweep', exact: true }).click();
   await page.getByRole('button', { name: 'Open as workflow' }).click();
   await page.locator('.react-flow__node', { hasText: 'sweep' }).first().waitFor();
   await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
@@ -82,8 +103,7 @@ try {
   await rail.getByRole('button', { name: 'Rotor', exact: true }).click();
 
   // Marine propeller: only tip and hub loss apply; open-water diagram and cavitation.
-  await stages.getByRole('button', { name: 'Sizing', exact: true }).click();
-  await family('Marine');
+  await newProject('Marine propeller', 'Rotor families marine');
   await page.getByRole('button', { name: 'Apply to geometry' }).click();
   await stages.getByRole('button', { name: 'Analysis', exact: true }).click();
   assert.deepEqual(await correctionBoxes(), ['Correction tip_loss', 'Correction hub_loss']);
@@ -94,18 +114,8 @@ try {
   assert.match(await page.getByRole('region', { name: 'Requirement check' }).innerText(), /Propeller thrust required/);
   await shot('rotors-marine');
 
-  // Projects open as tabs: a new draft gets its own tab, the saved project reopens from its tab.
-  const projectTabs = page.getByRole('tablist', { name: 'Open projects' });
-  await projectTabs.getByRole('tab', { name: /^Rotor families/ }).waitFor();
-  await page.getByRole('button', { name: 'Create a new project' }).click();
-  await projectTabs.getByRole('tab', { name: /Unsaved draft/ }).waitFor();
-  await projectTabs.getByRole('tab', { name: /^Rotor families/ }).click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Open projects"] [aria-selected="true"]')?.textContent.includes('Rotor families'));
-  await page.getByRole('region', { name: 'Marine assessment' }).or(page.getByRole('navigation', { name: 'Design stages' })).first().waitFor();
-
-  // Back to the air propeller: the native actuator-disk sizing returns.
-  await stages.getByRole('button', { name: 'Sizing', exact: true }).click();
-  await family('Air');
+  // An air propeller project: the native actuator-disk sizing.
+  await newProject('Air propeller', 'Rotor families air');
   await page.getByRole('img', { name: /Ideal actuator disk/ }).waitFor();
 
   // Block workflows: canvas first. Load the marine template, run, tighten a limit and stop downstream.

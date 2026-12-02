@@ -682,6 +682,8 @@ function App() {
     await workbench.current?.openProjectById(record.project_id, record.simulation_id);
     workbench.current?.openRun(record); go('results');
   })} />;
+  // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
+  else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
   else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} />;
   else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}

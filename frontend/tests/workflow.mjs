@@ -31,17 +31,12 @@ try {
   await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
   await page.getByRole('dialog', { name: /^Run / }).getByRole('button', { name: 'Start run', exact: true }).click();
   await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor({ timeout: 20000 });
-  await page.getByRole('button', { name: /Workflow/ }).first().click();
-  const editor = page.getByRole('region', { name: 'Workflow editor', exact: true });
-  await editor.getByRole('heading', { name: 'Execution graph', exact: true }).waitFor();
-  const canvasBounds = await editor.locator('[aria-label="Workflow canvas"]').boundingBox();
+  // The Workflow section is the block canvas of the project (the run above saved the project).
+  const workspaces = page.getByRole('navigation', { name: 'Workspaces', exact: true });
+  await workspaces.getByRole('button', { name: 'Workflow', exact: true }).click();
+  await page.getByRole('button', { name: 'Templates', exact: true }).waitFor();
+  const canvasBounds = await page.locator('.react-flow__pane').boundingBox();
   assert.ok(canvasBounds.width > 700 && canvasBounds.height > 500, 'Workflow canvas must fill the main workspace');
-  assert.equal(await page.getByRole('button', { name: 'Surface', exact: true }).count(), 0);
-  await page.getByRole('button', { name: 'Customize workflow', exact: true }).click();
-  await page.getByText('Add block', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Validate', exact: true }).click();
-  await page.getByText('Valid · Guided compatible', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
   const projectId = await currentProjectId(page);
   assert.ok(projectId);
   const archive = page.waitForEvent('download');
@@ -50,8 +45,8 @@ try {
   await projectAction('New project');
   await confirmProjectType(page);
   await openProject(page, projectId);
-  await page.getByRole('navigation', { name: /^(Design stages|Workspaces)$/ }).getByRole('button', { name: 'Workflow', exact: true }).click();
-  await page.getByText('Add block', { exact: true }).waitFor();
+  await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Workflow', exact: true }).click();
+  await page.getByRole('button', { name: 'Templates', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Studies', exact: true }).click();
   assert.equal(await page.getByRole('complementary', { name: 'Stage inputs' }).count(), 0);
   await studyType(page, 'Parameter sweep');

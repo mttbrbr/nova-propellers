@@ -57,7 +57,11 @@ npm --prefix frontend run test:execution-monitor
 The browser test expects an isolated frontend at `NOVA_UI_TEST_URL` (default
 `http://127.0.0.1:5174`) with its API configured at build time. Use an isolated
 `NOVA_DB_PATH`; authorize only that frontend origin through
-`NOVA_ALLOWED_ORIGINS`. `NOVA_CHROMIUM_PATH` selects the installed test browser.
+`NOVA_ALLOWED_ORIGINS`. `NOVA_CHROMIUM_PATH` selects the installed test browser
+(`managed` uses Playwright's own). The journeys that call the API directly read it at `NOVA_API_TEST_URL` (default
+`http://127.0.0.1:8777/api`): run the isolated backend on port 8777 and serve the frontend on 5174 with `/api` proxied
+to it. Every journey starts from the Library and creates the project it needs (one project per rotor family); the
+browser locale is the system's unless a journey fixes it (the two-axis study uses en-US numbers).
 The test covers guided execution, graph cloning, validation, save/reopen and
 portable archive download. Backend integration tests additionally cover worker
 cancellation, immutable assets, malformed graphs, archive rejection, and auth.
