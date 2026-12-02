@@ -12,7 +12,8 @@ class MarineBlockError(ValueError):
     pass
 
 
-MODEL_NAMES = {'bseries': 'Wageningen B-series polynomials', 'bemt': 'propeller BEMT', 'lifting_line': 'propeller lifting line'}
+MODEL_NAMES = {'bseries': 'Wageningen B-series polynomials', 'bemt': 'propeller BEMT', 'lifting_line': 'propeller lifting line',
+               'lifting_surface': 'propeller lifting surface (open-water table)'}
 
 
 def self_propulsion(node, args):

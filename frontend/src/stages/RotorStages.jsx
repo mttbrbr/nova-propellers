@@ -288,10 +288,11 @@ function ModelLadder({ family, method, catalog }) {
     ...(family === 'marine' ? [['L0+', 'Wageningen B-series', 'Regression of open-water tests (1975 polynomials) for the same Z, A_E/A_0 and P/D: in Power.', 'available']] : []),
     ['L1', current, family === 'vawt' ? 'Streamtube momentum with the corrections below; four variants, chosen at Run.' : 'Annular momentum with 2-D polars and the corrections below.', propeller ? chosen('bemt') : 'selected'],
     ...(propeller ? [['L2', 'Lifting line', 'Vortex lattice with helical trailing vortices (Lerbs, Wrench) and hub images: finite blades without tip-loss models; optimum circulation as a block.', chosen('lifting_line')],
-      ['L3', 'Lifting surface / panel', 'Chordwise loading and thickness: wide blades, cavitation buckets.', 'planned']]
+      ['L3', 'Lifting surface', 'Vortex lattice on the blade with camber and an aligned helical wake: the chordwise loading of wide blades.', chosen('lifting_surface')],
+      ['L4', 'Panel method', 'Thickness and the pressure on both faces: cavitation buckets.', 'planned']]
       : [['L2', 'Free-vortex wake', 'Lifting line with a convected wake: tip vortices and unsteady inflow.', 'planned']]),
     ...(family === 'hawt' ? [['L3', 'OpenFAST aeroelastic', 'Time domain with structure and controller, in your local installation.', 'Integrations']] : []),
-    ...(family === 'marine' ? [['L4', 'CFD', 'Actuator disk or body force with the hull, RANS, DES/LES: through the integrations.', 'Integrations']] : []),
+    ...(family === 'marine' ? [['L5', 'CFD', 'Actuator disk or body force with the hull, RANS, DES/LES: through the integrations.', 'Integrations']] : []),
   ];
   return <section aria-label="Model ladder" className="flex flex-col gap-2">
     <h2 className="m-0 text-[15px] font-semibold">Models for this rotor</h2>
@@ -335,9 +336,10 @@ export function RotorAnalysisStage({ family, spec, setSpec, catalog, onRun, runD
             : <>
               <SelectField label="Propeller model" ariaLabel="Propeller method" value={spec.method || 'bemt'}
                 options={(catalog.propeller_methods || [{ id: 'bemt', label: 'Blade-element momentum' }]).map((m) => [m.id, m.label])}
-                onChange={(v) => setSpec({ ...spec, method: v, ...(v === 'lifting_line' && spec.inflow?.resolved ? { inflow: { ...spec.inflow, resolved: false } } : {}) })} />
-              {spec.method === 'lifting_line' && <p className="m-0 text-xs text-nv-muted">The lattice resolves the finite blades itself: the tip and hub
-                loss corrections are not used. Axial inflow only.</p>}
+                onChange={(v) => setSpec({ ...spec, method: v, ...(v !== 'bemt' && spec.inflow?.resolved ? { inflow: { ...spec.inflow, resolved: false } } : {}) })} />
+              {(spec.method === 'lifting_line' || spec.method === 'lifting_surface') && <p className="m-0 text-xs text-nv-muted">The lattice resolves the
+                finite blades itself: the tip and hub loss corrections are not used. Axial inflow only.{spec.method === 'lifting_surface'
+                ? ' Camber from each polar\'s zero-lift angle (a = 0.8 meanline); a few seconds per point.' : ''}</p>}
             </>}
       </Section>
       <Section title="Corrections">
@@ -345,7 +347,7 @@ export function RotorAnalysisStage({ family, spec, setSpec, catalog, onRun, runD
           options={options[key].map((o) => [String(o), optionLabel(o)])}
           onChange={(v) => setSpec({ ...spec, corrections: { ...spec.corrections, [key]: typeof options[key][0] === 'boolean' ? v === 'true' : v } })} />)}
       </Section>
-      {family !== 'vawt' && spec.method !== 'lifting_line' && <Disclosure title="Inflow around the disk" summary={inflow.resolved ? `resolved · yaw ${inflow.yaw_deg ?? 0}° · ${inflow.azimuth_steps ?? 36} azimuths` : 'uniform axial'}>
+      {family !== 'vawt' && !['lifting_line', 'lifting_surface'].includes(spec.method) && <Disclosure title="Inflow around the disk" summary={inflow.resolved ? `resolved · yaw ${inflow.yaw_deg ?? 0}° · ${inflow.azimuth_steps ?? 36} azimuths` : 'uniform axial'}>
         <SelectField label="Inflow" ariaLabel="Resolved inflow" value={inflow.resolved ? 'resolved' : 'uniform'} onChange={(v) => setInflow({ resolved: v === 'resolved' })}
           options={[['uniform', 'Uniform axial (fast)'], ['resolved', 'Resolved around the azimuth']]} />
         {inflow.resolved && <>

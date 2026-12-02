@@ -296,7 +296,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Done: sea margin and service rating (service speed, engine load in service); Sears lag of the wake-field loads.
 - Done: propeller–engine diagram (trial and heavy-running curves, engine torque limit, light running margin, torque
   margin in service) as a block, a template and in the Power section.
-- Next: lifting surface / panel model for wide blades and cavitation buckets; effective wake; Holtrop–Mennen once its
+- Done: lifting surface (vortex lattice on the blade with camber, aligned helical wake), in the solver, the
+  self-propulsion (through its open-water curve) and the Power section; verified on DTMB 4119 and the B-series.
+- Next: panel method for thickness and cavitation buckets; effective wake; Holtrop–Mennen once its
   source is available; further validation against public open-water data with clear sources.
 
 ### Next

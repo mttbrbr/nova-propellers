@@ -164,7 +164,8 @@ BLOCKS = {
                     'cavitation checks; with an engine (maximum power and speed) the top speed and the margin at the design speed, and with '
                     'the sea margin and the service rating (CSR as % of MCR) the service speed and the engine load in service. '
                     'propeller_model: bseries (Wageningen polynomials of the same geometry), bemt (the blade-element model) or '
-                    'lifting_line (the vortex-lattice lifting line of the same blade).',
+                    'lifting_line (the vortex-lattice lifting line of the same blade) or lifting_surface (the vortex lattice on the blade, '
+                    'through its open-water curve).',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
         defaults={'resistance': [{'speed_m_s': 4.0, 'resistance_n': 90e3}, {'speed_m_s': 5.0, 'resistance_n': 140e3},
                                  {'speed_m_s': 6.0, 'resistance_n': 210e3}, {'speed_m_s': 7.0, 'resistance_n': 310e3},
@@ -225,7 +226,8 @@ BLOCKS = {
         defaults=copy.deepcopy(DEFAULTS['vawt']['corrections'])),
     'solver': dict(
         family='specific', category='Solvers', label='Rotor solver',
-        description='BEMT for axial rotors, or the lifting line for propellers; single, double, multiple or double-multiple streamtube for VAWT.',
+        description='BEMT for axial rotors, or the lifting line or lifting surface for propellers; single, double, multiple or '
+                    'double-multiple streamtube for VAWT.',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('result', 'rotor_result'), port('values', 'record')],
         defaults={'method': 'auto', 'azimuth_tubes': 36}),
     'performance_curve': dict(

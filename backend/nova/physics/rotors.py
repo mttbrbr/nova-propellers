@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-from . import azimuthal, lifting_line
+from . import azimuthal, lifting_line, lifting_surface
 from . import wake as upstream
 from .axial import AxialRotor, solve_axial
 from .corrections import corrections_from
@@ -29,9 +29,10 @@ from .vawt import METHOD_LABELS, METHODS, VerticalRotor, solve_vertical
 
 KINDS = ('hawt', 'vawt', 'propeller', 'marine')
 # Propellers (air and marine) can be analysed by blade-element momentum or by the vortex-lattice lifting line.
-AXIAL_METHODS = ('bemt', 'lifting_line')
+AXIAL_METHODS = ('bemt', 'lifting_line', 'lifting_surface')
 AXIAL_METHOD_LABELS = {'bemt': 'Blade-element momentum (1-D residual)',
-                       'lifting_line': 'Lifting line (vortex lattice, helical wake after Lerbs/Wrench)'}
+                       'lifting_line': 'Lifting line (vortex lattice, helical wake after Lerbs/Wrench)',
+                       'lifting_surface': 'Lifting surface (vortex lattice on the blade, aligned helical wake)'}
 
 # Corrections that are physically meaningful for each family. Others stay at
 # their neutral value ("none"/off) and are rejected if switched on:
@@ -295,15 +296,20 @@ def analyze(spec):
         method = spec.get('method', 'bemt')
         if kind != 'hawt' and method not in AXIAL_METHODS:
             raise ValueError(f'Propellers use one of: {", ".join(AXIAL_METHODS)}')
-        if method == 'lifting_line' and kind == 'hawt':
-            raise ValueError('The lifting line is implemented for propellers; wind turbines use the BEMT')
-        if method == 'lifting_line' and inflow:
-            raise ValueError('The lifting line analyses a propeller in axial inflow: switch off the resolved inflow')
+        vortex = method in ('lifting_line', 'lifting_surface')
+        if vortex and kind == 'hawt':
+            raise ValueError('The lifting line and surface are implemented for propellers; wind turbines use the BEMT')
+        if vortex and inflow:
+            raise ValueError(f'The {method.replace("_", " ")} analyses a propeller in axial inflow: switch off the resolved inflow')
         mode = 'turbine' if kind == 'hawt' else 'propeller'
         if method == 'lifting_line':
             options = spec.get('lifting_line') or {}
             result = lifting_line.rotor_result(rotor, fluid, velocity_m_s=V, rpm=rpm, panels=int(options.get('panels', 20)),
                                                wake_profile=options.get('wake_profile'))
+        elif method == 'lifting_surface':
+            options = spec.get('lifting_surface') or {}
+            result = lifting_surface.rotor_result(rotor, fluid, velocity_m_s=V, rpm=rpm, spanwise=int(options.get('spanwise', 12)),
+                                                  chordwise=int(options.get('chordwise', 8)))
         elif inflow:
             result = azimuthal.solve_azimuthal(rotor, mode=mode, velocity_m_s=V, rpm=rpm, fluid=fluid, corrections=corrections,
                                                inflow=inflow, wake_config=spec.get('upstream_wake'))

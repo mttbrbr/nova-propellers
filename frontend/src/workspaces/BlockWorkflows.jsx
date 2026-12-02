@@ -32,8 +32,8 @@ function optionsFor(key, catalog, rotors) {
   const axial = rotors?.axial_corrections || {}, vertical = rotors?.vertical_corrections || {};
   const map = {
     operator: catalog?.operators, severity: ['hard', 'soft'], stat: ['mean', 'min', 'max', 'std', 'final'], on_violation: ['report', 'stop'], sense: ['maximize', 'minimize'],
-    method: ['auto', 'bemt', 'lifting_line', 'slsqp', 'cobyla', 'nelder_mead', 'grid', ...(rotors?.vawt_methods || []).map((m) => m.id)],
-    variable: ['auto', 'tip_speed_ratio', 'advance_ratio'], propeller_model: ['bseries', 'bemt', 'lifting_line'], architecture: ['cascade', 'lqr'], preset: (catalog?.constraint_presets || []).map((p) => p.id),
+    method: ['auto', 'bemt', 'lifting_line', 'lifting_surface', 'slsqp', 'cobyla', 'nelder_mead', 'grid', ...(rotors?.vawt_methods || []).map((m) => m.id)],
+    variable: ['auto', 'tip_speed_ratio', 'advance_ratio'], propeller_model: ['bseries', 'bemt', 'lifting_line', 'lifting_surface'], architecture: ['cascade', 'lqr'], preset: (catalog?.constraint_presets || []).map((p) => p.id),
     shape: ['straight', 'troposkien'], target: ['blade', 'tower'], coupling: ['none', 'mbc'], model: ['aeroelastic', 'cone_factor'], engine: ['native', 'pywake'], mode: ['grid', 'explicit'],
     kind: ['constant', 'step', 'ramp', 'sine', 'table'], turbine_class: [1, 2, 3], direction: ['both', 'flap', 'edge', 'fore_aft', 'side_side', 'torsion', 'axial'], name: null, ...Object.fromEntries(Object.entries({ ...axial, ...vertical }).map(([k, v]) => [k, v])),
   };

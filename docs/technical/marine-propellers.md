@@ -111,9 +111,55 @@ OpenProp result). The sections are the a = 0.8 meanline in thin-aerofoil theory 
 Limits. The sections are 2-D: a built propeller's camber already includes the lifting-surface correction, so analysing
 it with its geometric camber over-predicts thrust and torque alike (4119: +35–40 %) while the efficiency stays within
 2 %. In design the thrust is prescribed and torque and efficiency match within 3 %; the camber and pitch of the designed
-blade still need lifting-surface corrections before manufacture (the next rung, a lifting surface or panel method, is
-planned). There is no hub-vortex drag (OpenProp includes it: about 1 % on the 4119 efficiency), no skew or rake, and the
+blade still need lifting-surface corrections before manufacture (the next rung, the lifting surface below, analyses
+it with them). There is no hub-vortex drag (OpenProp includes it: about 1 % on the 4119 efficiency), no skew or rake, and the
 wake does not contract.
+
+### Lifting surface
+
+The fourth rung of the propeller ladder (`backend/nova/physics/lifting_surface.py`) is a vortex lattice on the blade.
+
+**Geometry and wake**
+- The blade between hub and tip is divided into M spanwise strips and N chordwise panels on the nose–tail helicoid of
+  each section. The strips are uniform, with the tip vortex set in by a quarter strip.
+- Each panel carries a horseshoe vortex: a bound segment at its quarter chord, two legs along the strip edges to the
+  trailing edge, and two helical trailing vortices.
+- The other blades are copies of this one, and the trailers have hub images, as in the lifting line.
+
+**Solution**
+- At three-quarter chord of every panel the flow is tangent to the mean camber surface. The condition is linearised on
+  the helicoid, $(\mathbf U + \mathbf u)\cdot(\mathbf n - y_c'\,\mathbf e_c) = 0$ (J. E. Kerwin and C.-S. Lee,
+  *Prediction of steady and unsteady marine propeller performance by numerical lifting-surface theory*, Trans. SNAME
+  86, 1978).
+- The camber is the NACA a = 0.8 meanline (Abbott and von Doenhoff 1959). A section given only as a polar takes the
+  a = 0.8 camber with the same zero-lift angle.
+- The trailing vortices take the hydrodynamic pitch of the induced flow of the spanwise circulation, computed with the
+  lifting-line induction factors. The solution is repeated until the circulation settles within 0.1 %.
+- The near wake is discretised finely, from steps of 0.25° growing to 15°; the result no longer depends on it.
+
+**Forces**: Kutta–Joukowski on the bound segments with the local velocity, which carries the leading-edge suction,
+plus the section drag at each strip's angle of attack.
+
+Method `lifting_surface` in the rotor solver and the Analysis stage (axial inflow); about two seconds per point on the
+default 12 × 8 lattice. The *Self-propulsion* block and the Power section use it through its open-water curve
+($K_T$, $K_Q$ and the section speeds at ten advance ratios). Each speed then solves $K_T/J^2 = T/(\rho D^2 V_A^2)$ on
+that curve, as in design practice. Thickness, skew, rake and wake contraction are not modelled.
+
+**Verification** (`backend/tests/test_lifting_surface.py`):
+
+| Check | Result |
+|---|---|
+| a = 0.8 meanline | maximum camber 0.0679 $C_{Li}$, zero-lift angle 1.54° − $C_{Li}$/2π (thin-aerofoil theory) |
+| Narrow blades (chord × 0.1, × 0.05) | thrust within 1.5 % of the lifting line |
+| Lattice 12 × 8 → 16 × 10 → 20 × 12 at J 0.833 | thrust coefficient 0.158 → 0.155 → 0.1545 (inviscid): converging |
+| DTMB 4119, J 0.7 / 0.833 / 0.9, 12 × 8, C_D 0.0085 | K_T 0.199 / 0.154 / 0.130 against 0.200 / 0.146 / 0.120; 10K_Q 0.348 / 0.293 / 0.260 against 0.360 / 0.280 / 0.239; η 0.636 / 0.696 / 0.716 against 0.632 / 0.692 / 0.725 |
+| DTMB 4119, J 0.833, 16 × 10 | K_T +3.5 %, K_Q +2.4 %, η 0.699 against 0.692 |
+| Default B4-55 (P/D 1, synthetic a = 0.8 polar) against the Wageningen polynomials | K_T 0.224 / 0.224 at J 0.6, −4 % at J 0.4, +10 % at J 0.8; the BEMT is 20–30 % above |
+| Self-propulsion of the B4-55 | shaft speed within 0.5 % of the B-series model |
+
+At high loading (DTMB 4119 at J 0.5) the torque is 15 % low and near zero thrust (J 1.1) the error grows, as expected
+for an inviscid model without wake contraction. On wide blades the lifting surface removes the lifting line's
+over-prediction (+35–40 % on the 4119).
 
 ### Self-propulsion and speed–power curve
 
@@ -188,7 +234,8 @@ propeller in the ship wake field*.
 
 ### Checks
 
-`backend/tests/test_lifting_line.py`: the lifting line (table above). `backend/tests/test_marine_operation.py`: the B-series against Helma's Table A3 (evaluation and optimum pitch), its
+`backend/tests/test_lifting_line.py` and `backend/tests/test_lifting_surface.py`: the lifting line and surface (tables
+above). `backend/tests/test_marine_operation.py`: the B-series against Helma's Table A3 (evaluation and optimum pitch), its
 range checks and the self-propulsion with the series; the thrust balances the resistance at every speed; η_D = η₀ η_H η_R; the
 engine limit sets the top speed; a uniform field reproduces the axisymmetric propeller with no blade-rate loads; a
 deeper wake peak raises the blade-rate loads; the lowest cavitation number is near the top of the disk, at the tip.

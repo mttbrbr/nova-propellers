@@ -94,11 +94,12 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       <NumberInput label="Keller constant K" unit="" value={h.keller_k} onChange={(x) => set('hull', 'keller_k', x)} />
     </Group>
   </> : view === 'power' ? <>
-    <Group title="Propeller model" summary={{ bseries: 'Wageningen B-series', lifting_line: 'Lifting line' }[p.propeller_model] || 'BEMT'} defaultOpen>
+    <Group title="Propeller model" summary={{ bseries: 'Wageningen B-series', lifting_line: 'Lifting line', lifting_surface: 'Lifting surface' }[p.propeller_model] || 'BEMT'} defaultOpen>
       <Segmented label="Propeller model" value={p.propeller_model || 'bemt'} onChange={(x) => set('propulsion', 'propeller_model', x)}
-        options={[['bseries', 'B-series'], ['bemt', 'BEMT'], ['lifting_line', 'Lifting line'], ['cfd', 'CFD', true, 'External, through integrations']]} />
+        options={[['bseries', 'B-series'], ['bemt', 'BEMT'], ['lifting_line', 'Lifting line'], ['lifting_surface', 'Lifting surface'], ['cfd', 'CFD', true, 'External, through integrations']]} />
       <p className="m-0 text-xs text-nv-muted">Ordered from the fastest to the most faithful. The lifting line resolves the finite blades with a helical
-        vortex wake (a few seconds per curve). The open-water comparison on the right is B-series against BEMT.</p>
+        vortex wake (a few seconds per curve); the lifting surface also the loading along the chord of wide blades (about twenty seconds,
+        through its open-water curve). The open-water comparison on the right is B-series against BEMT.</p>
     </Group>
     <Group title="Engine" summary={`${formatValue((p.engine?.max_power_w || 0) / 1e6, 3)} MW · ${formatValue(p.engine?.max_rpm, 3)} rpm`} defaultOpen>
       <NumberInput label="Maximum power" unit="kW" scale={1e3} value={p.engine?.max_power_w} onChange={(x) => set('propulsion', 'engine', { ...p.engine, max_power_w: x })} />

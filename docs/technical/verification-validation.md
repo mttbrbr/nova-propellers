@@ -181,3 +181,15 @@ coefficient of 0.0085; no parameter was tuned on the data.
 The analysis bias in K_T and K_Q (+35–40 %) is the expected one of a lifting line fed with the geometric camber of a
 built blade (which includes the lifting-surface camber correction); it is declared, not corrected. Tests:
 `backend/tests/test_lifting_line.py`. Details in [Marine propellers](marine-propellers.md).
+
+With the **lifting surface** (vortex lattice on the blade, 12 × 8 panels, same drag) the same propeller gives:
+
+| J | K_T NOVA / experiment | 10K_Q NOVA / experiment | η NOVA / experiment |
+|---|---|---|---|
+| 0.7 | 0.199 / 0.200 | 0.348 / 0.360 | 0.636 / 0.632 |
+| 0.833 | 0.154 / 0.146 | 0.293 / 0.280 | 0.696 / 0.692 |
+| 0.9 | 0.130 / 0.120 | 0.260 / 0.239 | 0.716 / 0.725 |
+
+The chordwise loading of the wide blades removes the lifting line's bias; at J 0.5 the torque is 15 % low (high
+loading, no viscous or wake-contraction effects). Tests: `backend/tests/test_lifting_surface.py`.
+

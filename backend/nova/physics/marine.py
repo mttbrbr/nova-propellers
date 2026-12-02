@@ -111,13 +111,77 @@ def marine_assessment(result, rotor, fluid, *, shaft_depth_m, area_ratio, pitch_
 
 # ------------------------------------------------------------------ self-propulsion
 
-PROPELLER_MODELS = ('bseries', 'bemt', 'lifting_line')
+PROPELLER_MODELS = ('bseries', 'bemt', 'lifting_line', 'lifting_surface')
+TABLE_MODELS = ('lifting_surface',)  # slow models: solved through an open-water table instead of one analysis per iteration
 
 def _resistance(table):
     rows = sorted((float(r['speed_m_s']), float(r['resistance_n'])) for r in table or [])
     if len(rows) < 2 or any(v <= 0 or R <= 0 for v, R in rows) or len({v for v, _ in rows}) != len(rows):
         raise ValueError('The resistance curve needs at least two points of positive, distinct speed and positive resistance')
     return np.array(rows)
+
+
+_TABLES = {}  # open-water tables of the slow models, keyed by the propeller specification
+
+
+def open_water_table(spec, model, points=10):
+    """K_T, K_Q and the section speeds W/(nD) against J for a propeller model, at the rotor speed of the operating
+    point (its Reynolds numbers), from J = 0.1 to past zero thrust. Cached: the engine diagram reuses it."""
+    import json
+
+    from . import rotors
+    key = json.dumps([spec, model, points], sort_keys=True, default=str)
+    if key in _TABLES:
+        return _TABLES[key]
+    _, rotor, _ = rotors.build(spec)
+    rpm = float(spec['operating'].get('rpm') or 100.0)
+    pitch = float(spec['geometry'].get('pitch_ratio', 1.0))
+    rows = []
+    for J in np.linspace(0.1, 1.15 * pitch, points):
+        result = rotors.analyze({**spec, 'method': model, 'operating': {'rpm': rpm, 'advance_ratio': float(J)}})
+        n, D = rpm / 60, 2 * rotor.tip_radius_m
+        rows.append({'J': float(J), 'KT': result['coefficients']['KT'], 'KQ': result['coefficients']['KQ'],
+                     'radius_m': [st['radius_m'] for st in result['stations']],
+                     'speed_ratio': [st['relative_velocity_m_s'] / (n * D) for st in result['stations']]})
+        if result['coefficients']['KT'] <= 0:
+            break
+    if len(_TABLES) > 8:
+        _TABLES.clear()
+    _TABLES[key] = rows
+    return rows
+
+
+def _table_point(spec, fluid, VA, required, table):
+    """Operating point from an open-water table: J from K_T/J² = T/(ρ D² V_A²), then the open-water quantities and the
+    cavitation numbers (the local one from the section speeds of the table at that J)."""
+    g = spec['geometry']
+    D, Z, ear, pd = float(g['diameter_m']), int(g['blades']), float(g['area_ratio']), float(g['pitch_ratio'])
+    rho = fluid.density_kg_m3
+    target = required / (rho * D**2 * VA**2)
+    usable = [r for r in table if r['KT'] > 0]
+    loading = np.array([r['KT'] / r['J'] ** 2 for r in usable])  # decreasing with J
+    if not loading[-1] <= target <= loading[0]:
+        raise ValueError(f'The thrust {required:.4g} N at {VA:.3g} m/s lies outside the computed open-water range '
+                         f'(K_T/J² {loading[-1]:.3g}–{loading[0]:.3g})')
+    Js = np.array([r['J'] for r in usable])
+    J = float(np.exp(np.interp(math.log(target), np.log(loading[::-1]), np.log(Js[::-1]))))
+    KT = float(np.interp(J, Js, [r['KT'] for r in usable]))
+    KQ = float(np.interp(J, Js, [r['KQ'] for r in usable]))
+    n = VA / (J * D)
+    m = spec.get('marine') or {}
+    depth = float(m.get('shaft_depth_m', 5.0))
+    static = fluid.ambient_pressure_pa + rho * GRAVITY * depth - fluid.vapour_pressure_pa
+    v07_sq = VA**2 + (0.7 * math.pi * n * D) ** 2
+    projected = ear * math.pi * D**2 / 4 * (1.067 - 0.229 * pd)
+    keller = (1.3 + 0.3 * Z) * required / (static * D**2) + float(m.get('keller_k', 0.2))
+    radius = np.array(usable[0]['radius_m'])
+    ratio = np.array([np.interp(J, Js, [r['speed_ratio'][i] for r in usable]) for i in range(radius.size)])
+    head = fluid.ambient_pressure_pa + rho * GRAVITY * (depth - radius) - fluid.vapour_pressure_pa
+    local = head / (0.5 * rho * (ratio * n * D) ** 2)
+    return {'rpm': n * 60, 'torque_nm': KQ * rho * n**2 * D**5,
+            'marine': {'advance_ratio_J': J, 'KT': KT, 'KQ': KQ, '10KQ': 10 * KQ, 'open_water_efficiency': J * KT / (2 * math.pi * KQ),
+                       'cavitation_number_07R': static / (0.5 * rho * v07_sq), 'thrust_loading_tau_c': required / (projected * 0.5 * rho * v07_sq),
+                       'keller_margin': ear - keller, 'minimum_local_cavitation_number': float(local.min())}}
 
 
 def _bseries_point(spec, fluid, VA, required):
@@ -150,7 +214,8 @@ def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt', st
     (1 − t) at the advance speed V_s (1 − w), with the open-water quantities, the delivered and brake power and the
     cavitation checks. `engine` {max_power_w, max_rpm, shaft_efficiency} adds the engine margin and the top speed.
     `model`: 'bseries' (the Wageningen B-series polynomials of the same diameter, blade number, area and pitch ratio),
-    'bemt' (the propeller's blade-element model) or 'lifting_line' (the vortex-lattice lifting line of the same blade)."""
+    'bemt' (the propeller's blade-element model), 'lifting_line' (the vortex-lattice lifting line of the same blade) or
+    'lifting_surface' (the vortex lattice on the blade, through its open-water table K_T, K_Q against J)."""
     if model not in PROPELLER_MODELS:
         raise ValueError(f'The propeller model must be one of: {", ".join(PROPELLER_MODELS)}')
     from . import rotors
@@ -181,10 +246,11 @@ def self_propulsion(spec, resistance, speeds=None, engine=None, model='bemt', st
         R = float(np.interp(Vs, curve[:, 0], curve[:, 1]))
         required = R / (1 - t)
         VA = Vs * (1 - w)
-        if model == 'bseries':
+        if model == 'bseries' or model in TABLE_MODELS:
             if not built_fluid:
                 built_fluid.append(rotors.build(spec)[2])
-            found = _bseries_point(spec, built_fluid[0], VA, required)
+            found = _bseries_point(spec, built_fluid[0], VA, required) if model == 'bseries' else \
+                _table_point(spec, built_fluid[0], VA, required, open_water_table(spec, model))
             rpm = found['rpm']
             marine = found['marine']
             n = rpm / 60
