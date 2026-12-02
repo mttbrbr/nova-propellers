@@ -6,6 +6,8 @@ import StudiesWorkspace from './workspaces/StudiesWorkspace.jsx';
 import StructureWorkspace from './workspaces/StructureWorkspace.jsx';
 import DroneWorkspace from './workspaces/DroneWorkspace.jsx';
 import MarineWorkspace from './workspaces/MarineWorkspace.jsx';
+import WindWorkspace from './workspaces/WindWorkspace.jsx';
+import PropellerWorkspace from './workspaces/PropellerWorkspace.jsx';
 import SectionNote from './workspaces/SectionNote.jsx';
 import ProjectTypeChooser, { PROJECT_TYPES } from './shell/ProjectTypeChooser.jsx';
 import { toggleFullscreen } from './lib/fullscreen.js';
@@ -691,6 +693,10 @@ function App() {
     onOpenWorkflow={openWorkflow} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} onOpenWorkflow={openWorkflow} />;
+  else if (SECTION_PHASES.includes(phase) && (projectType === 'hawt' || projectType === 'vawt')) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
+    context={workspaceContext} view={phase} onOpenWorkflow={openWorkflow} />;
+  else if (SECTION_PHASES.includes(phase) && projectType === 'propeller') body = <PropellerWorkspace key={workspaceContext?.simulation?.id || 'none'}
+    context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} />;
   else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={projectType} section={phase}
     onOpenTemplate={(id) => backendRequest(`/v1/blocks/templates/${id}`).then(openWorkflow).catch((e) => setError(e.message))} />;
   else if (phase === 'studies') body = <StudiesWorkspace projectId={activeProjectId} projectControls={workbench} methods={computationalMethods} studyRequest={studyRequest}

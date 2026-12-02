@@ -398,6 +398,8 @@ def full_throttle(rotor, motor, voltage_v, V_n=0.0, V_t=0.0):
     low = max(1.0, 0.05 * top)
     if balance(low) < 0:
         raise DroneError('The motor cannot turn the propeller at this voltage')
+    if balance(top) > 0:  # at this voltage and flight speed the propeller windmills: no driven operating point
+        raise DroneError('At this voltage and speed the propeller windmills (the flow drives it): no thrust from the motor')
     rpm = brentq(balance, low, top, xtol=1e-2)
     point = rotor.operate(rpm, V_n, V_t)
     return {**point, **motor_state(motor, rpm, point['torque_nm'])}

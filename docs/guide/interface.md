@@ -37,8 +37,8 @@ icon** — only what they hold changes:
 | Dynamics | control and loads | wake field and cavitation | installation and inflow | flight control |
 | Workflow | block workflows | block workflows | block workflows | block workflows |
 
-The shared workspaces (Comparisons, Studies, Library, Settings) follow. A section without its own page for a type yet
-stays in place with a note and the ready-made workflows that cover it. Hovering a section shows what it holds for the
+The shared workspaces (Comparisons, Studies, Library, Settings) follow. Every type now has its own System, Power and
+Dynamics pages (the vertical-axis turbine's Dynamics page is planned); the free workflow keeps notes there. Hovering a section shows what it holds for the
 open project. The type is remembered per project on this computer; a project without one follows its rotor family.
 
 Section pages share one layout: the inputs in collapsible groups on the left, results in the centre, context on the
@@ -51,8 +51,13 @@ Drone sections: Vehicle (System), Propulsion (Power), Control (Dynamics: PID cas
 comparison of the two). Marine sections: Hull (System: resistance table, wake fraction, thrust deduction,
 relative-rotative efficiency, immersion), Propulsion and engine (Power: propeller model B-series or BEMT, speed–power
 curve, engine top speed and margin, open-water comparison of the two models), Wake and cavitation (Dynamics:
-parametric or measured wake, blade-rate harmonics, local cavitation number). The section data belongs to a project
-version: run the rotor once to create it.
+parametric or measured wake, blade-rate harmonics, local cavitation number). Wind-turbine sections: Site and turbine
+(System: Weibull at hub height, shear, IEC class), Drivetrain and energy (Power: power curve, annual energy, capacity
+factor, levelised cost with the costs given; *Optimise* opens the LCOE optimisation with this rotor), Control (Dynamics,
+HAWT: pitch PI from the linearised rotor, response to a wind step through rated, loop margin). Air-propeller sections:
+Requirements (System: thrust at flight speeds with the motor, efficiencies, tip Mach), Motor (Power: thrust and current
+from part to full throttle), Installation (Dynamics: flow at an angle to the shaft, once-per-revolution blade load,
+tones). The section data belongs to a project version: run the rotor once to create it.
 
 ### Workspaces
 

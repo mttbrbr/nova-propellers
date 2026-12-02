@@ -51,6 +51,7 @@ from nova.transport.structure_api import router as structure_router
 from nova.transport.drone_api import router as drone_router
 from nova.transport.marine_api import router as marine_router
 from nova.transport.wind_api import router as wind_router
+from nova.transport.propeller_api import router as propeller_router
 
 
 class AirfoilCreate(BaseModel):
@@ -448,6 +449,7 @@ app.include_router(structure_router)
 app.include_router(drone_router)
 app.include_router(marine_router)
 app.include_router(wind_router)
+app.include_router(propeller_router)
 app.include_router(external_router)
 app.include_router(external_archive_router)
 app.include_router(external_case_router)

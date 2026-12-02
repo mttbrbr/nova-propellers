@@ -1,11 +1,12 @@
-# Wind-turbine sections
+# Wind-turbine and air-propeller sections
 
 ## In brief
 
 A wind-turbine project (HAWT or VAWT) gets the same three sections as the Drone and Marine projects: **System** (site
 and turbine), **Power** (drivetrain, power curve, energy and cost) and **Dynamics** (control and its response). This page
 describes the computations behind them (`backend/nova/application/wind.py`, API under
-`/api/v2/simulations/{id}/wind`). The pages are being designed; the mockup is under discussion.
+`/api/v2/simulations/{id}/wind`) and the pages that show them (`frontend/src/workspaces/WindWorkspace.jsx`). The VAWT
+uses System and Power; its Dynamics page is planned.
 
 ## In detail
 
@@ -65,3 +66,30 @@ cases remain available as blocks.
   with an overshoot below 25 % and settling within 30 s; the pitch approaches its steady value; the phase margin is
   above 45°.
 - **API:** round trip and runs; a marine version is refused; deleting the project removes the record.
+
+## Air-propeller sections
+
+An air-propeller project (one propeller: test stand, aircraft, fan) has its own System, Power and Dynamics pages
+(`backend/nova/application/propeller.py`, `/api/v2/simulations/{id}/propeller`, `PropellerWorkspace.jsx`). The blade is
+that of the Rotor section, and the propeller model is the one of the drone projects: blade elements with momentum, and
+Glauert in edgewise flow.
+
+- **System (requirements).** Each operating point (thrust at a flight speed, 0 for static) is solved for the rotor
+  speed, the shaft power and, through the motor (constant Kv, R, I₀), the current and voltage. The page also gives the
+  throttle on the supply voltage, the propeller and overall efficiencies, the thrust available at full voltage and the
+  tip Mach number. A point is met when voltage, current and tip Mach stay within their limits.
+- **Power (motor).** Thrust, current and rotor speed from part to full throttle at each requirement speed. When the
+  propeller would windmill at low voltage and high speed, that point is reported as such.
+- **Dynamics (installation).** The propeller at a requirement point with the flow at an angle to the shaft is resolved
+  around the revolution, giving the blade thrust once per revolution. Gutin's steady-loading tones over the
+  directivity at a distance give a lower bound of the noise.
+
+Tests: `backend/tests/test_propeller_sections.py`:
+
+- each point's rotor speed gives the asked thrust, and the current matches the motor equation;
+- an impossible point is not met;
+- thrust grows with the voltage;
+- a straight shaft has no once-per-revolution load, a tilted one does.
+
+The browser journeys `tests/wind-project.mjs` and `tests/propeller-project.mjs` run the three sections of each type.
+
