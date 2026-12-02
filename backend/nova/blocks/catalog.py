@@ -369,6 +369,8 @@ BLOCKS = {
         outputs=[port('vehicle', 'vehicle'), port('table', 'table'), port('values', 'record')],
         defaults={'configuration': 'quad_x', 'arm_length_m': 0.225, 'frame_mass_kg': 0.45, 'payload_kg': 0.2,
                   'propeller_mass_kg': 0.012, 'drag_area_m2': 0.02, 'avionics_power_w': 5.0, 'esc_efficiency': 0.95,
+                  # illustrative roll-wrapped carbon tube: replace with the arm's data (empty: no arm vibration check)
+                  'arm_tube': {'outer_diameter_m': 0.016, 'wall_m': 0.001, 'E_pa': 70e9, 'density_kg_m3': 1600.0},
                   'inertia_kg_m2': None}),
     'drone_performance': dict(
         family='specific', category='Drone', label='Drone performance',

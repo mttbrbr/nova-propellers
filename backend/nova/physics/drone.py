@@ -435,7 +435,8 @@ def vehicle_record(config, motor, battery):
     return {'kind': 'multirotor', 'configuration': configuration, 'label': LABELS[configuration], 'rotors': rotor_list,
             'arm_length_m': arm, 'mass_kg': total, 'mass_breakdown_kg': masses, 'inertia_kg_m2': [float(v) for v in inertia],
             'inertia_estimated': estimated, 'drag_area_m2': config.get('drag_area_m2', 0.0),
-            'avionics_power_w': config.get('avionics_power_w', 0.0), 'esc_efficiency': esc, 'motor': motor, 'battery': battery}
+            'avionics_power_w': config.get('avionics_power_w', 0.0), 'esc_efficiency': esc, 'motor': motor, 'battery': battery,
+            'arm_tube': config.get('arm_tube')}
 
 
 def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
@@ -543,6 +544,17 @@ def performance(vehicle, spec, speeds=None):
     if failures and not any(r['controllable'] for r in failures):
         notes.append('No single rotor can fail with hover still controllable (available control authority index 0 for every '
                      'failure): an octocopter or a hexacopter with the PPNNPN spin order tolerates failures')
+    if vehicle.get('arm_tube') and vehicle.get('arm_length_m'):
+        vibration = arm_vibration(vehicle, vehicle['arm_tube'], hover['rpm'], top['rpm'], rotor.B)
+        summary.update({k: v for k, v in vibration.items() if k in ('arm_frequency_hz', 'arm_frequency_margin_pct', 'arm_in_rotor_band',
+                                                                     'rotor_frequency_max_hz')})
+        if vibration['arm_in_rotor_band']:
+            notes.append(f'Arm bending at {vibration["arm_frequency_hz"]:.0f} Hz lies between the rotor speed in hover and at full throttle '
+                         f'({vibration["rotor_frequency_hover_hz"]:.0f}–{vibration["rotor_frequency_max_hz"]:.0f} Hz): the rotor imbalance will '
+                         'excite it — stiffen the arm or move the band')
+        elif vibration['arm_frequency_margin_pct'] < 15:
+            notes.append(f'Arm bending at {vibration["arm_frequency_hz"]:.0f} Hz is within {vibration["arm_frequency_margin_pct"]:.0f} % of a '
+                         'rotor excitation (rotor speed or blade passing)')
     # steady-loading tones of the hovering vehicle (Gutin) at 10 m in the loudest direction, the rotors uncorrelated: a lower
     # bound — the unsteady loading (rotor–rotor and rotor–frame interaction, turbulence) and the broadband noise that
     # dominate measured multirotor noise are not modelled
@@ -704,3 +716,47 @@ def mission(vehicle, spec, segments, reserve_pct=20.0):
         notes.append('At least one segment exceeds full throttle or the motor current limit')
     return {'rows': rows, 'summary': summary, 'notes': notes}
 
+
+
+# ------------------------------------------------------------------ arm vibration
+
+def cantilever_tip_mass_frequency(ei_nm2, mass_per_length_kg_m, length_m, tip_mass_kg):
+    """First bending frequency (Hz) of a uniform Euler–Bernoulli cantilever with a point mass at its free end: the root
+    βL of 1 + cos βL cosh βL + μ βL (cos βL sinh βL − sin βL cosh βL) = 0, μ = M/(mL), and ω = (βL)² √(EI/(m L⁴)).
+    μ = 0 gives βL = 1.8751 (the bare cantilever)."""
+    from scipy.optimize import brentq
+    if min(ei_nm2, mass_per_length_kg_m, length_m) <= 0 or tip_mass_kg < 0:
+        raise DroneError('The arm needs positive stiffness, mass and length')
+    mu = tip_mass_kg / (mass_per_length_kg_m * length_m)
+
+    def characteristic(x):
+        return 1 + math.cos(x) * math.cosh(x) + mu * x * (math.cos(x) * math.sinh(x) - math.sin(x) * math.cosh(x))
+    root = brentq(characteristic, 1e-6, 1.8751041)
+    return root**2 * math.sqrt(ei_nm2 / (mass_per_length_kg_m * length_m**4)) / (2 * math.pi)
+
+
+def arm_vibration(vehicle, tube, hover_rpm, max_rpm, blades):
+    """First bending frequency of an arm (a round tube clamped at the frame, the motor and propeller at its end) against
+    the rotor speed (1P) between hover and full throttle and the blade-passing frequency at hover. `tube`: outer diameter,
+    wall thickness, Young modulus and density."""
+    try:
+        D, t = float(tube['outer_diameter_m']), float(tube['wall_m'])
+        E, rho = float(tube['E_pa']), float(tube['density_kg_m3'])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DroneError('Arm tube: outer_diameter_m, wall_m, E_pa and density_kg_m3 are needed') from exc
+    if not 0 < t < D / 2 or E <= 0 or rho <= 0:
+        raise DroneError('Arm tube: 0 < wall < radius and positive modulus and density')
+    d = D - 2 * t
+    second_moment = math.pi * (D**4 - d**4) / 64
+    area = math.pi * (D**2 - d**2) / 4
+    length = float(vehicle['arm_length_m'])
+    n = len(vehicle['rotors'])
+    tip = vehicle['motor']['mass_kg'] + vehicle['mass_breakdown_kg'].get('propellers', 0.0) / n
+    f = cantilever_tip_mass_frequency(E * second_moment, rho * area, length, tip)
+    one_p = (hover_rpm / 60, max_rpm / 60)
+    passing = blades * hover_rpm / 60
+    inside = one_p[0] <= f <= one_p[1]
+    margin = min(abs(f - x) / x for x in (*one_p, passing)) * 100
+    return {'arm_frequency_hz': f, 'rotor_frequency_hover_hz': one_p[0], 'rotor_frequency_max_hz': one_p[1],
+            'blade_passing_hover_hz': passing, 'arm_in_rotor_band': float(inside), 'arm_frequency_margin_pct': -margin if inside else margin,
+            'arm_mass_kg': rho * area * length, 'arm_tip_mass_kg': tip}

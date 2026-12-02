@@ -64,6 +64,9 @@ def blade_layup(node, args):
         for key in ('E_pa', 'G_pa', 'density_kg_m3'):
             if isinstance(solid.get(key), bool) or not isinstance(solid.get(key), (int, float)) or solid[key] <= 0:
                 raise FemError(f'solid.{key} must be a positive number')
+        for key in ('allowable_pa', 'fatigue_strength_pa', 'tensile_pa'):  # optional strengths for the stress checks
+            if solid.get(key) is not None and (isinstance(solid[key], bool) or not isinstance(solid[key], (int, float)) or solid[key] <= 0):
+                raise FemError(f'solid.{key} must be a positive number or empty')
         shell, cap, webs = None, None, []
     else:
         shell = _material(config, 'shell')

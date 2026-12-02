@@ -172,6 +172,22 @@ index: the PPNNPN hexacopter recovers from the loss of rotor 1 and crashes after
 recovers; the alternating hexacopter with the LQR keeps its altitude but spins at several hundred degrees per second —
 the yaw control that the index says is lost. Tests in `backend/tests/test_drone.py`.
 
+### Arm vibration
+
+With the arm tube given (outer diameter, wall, Young modulus, density), each arm is a uniform Euler–Bernoulli cantilever
+clamped at the frame, with the motor and its propeller as a point mass at the end. Its first bending frequency is the
+root of the exact characteristic equation:
+
+$$1 + \cos\beta L\cosh\beta L + \mu\,\beta L(\cos\beta L\sinh\beta L - \sin\beta L\cosh\beta L) = 0,$$
+
+with $\mu = M/(mL)$. The frequency is compared with the rotor speed between hover and full throttle (1P, the imbalance)
+and with the blade passing in hover. A note warns when the arm lies inside the rotor band or within 15 % of an
+excitation.
+
+Tests: no tip mass gives the bare cantilever, βL = 1.8751, and a heavy tip mass gives Rayleigh's
+$\sqrt{3EI/L^3/(M + 33\,mL/140)}$. The default 16 × 1 mm carbon tube (illustrative) bends at about 90 Hz, inside the
+79–194 Hz band of the default quadcopter's rotors; a 30 × 2 mm tube clears it.
+
 ### Export to Gazebo
 
 The System section of a drone exports the vehicle as a Gazebo (gz-sim) world (`backend/nova/physics/gazebo.py`). It holds
@@ -266,5 +282,5 @@ endurance; translational lift in the forward-flight sweep; coaxial power above t
 
 ### Next
 
-motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; unsteady-loading and broadband noise; validation against public propeller measurements;
+motor and battery state during the simulation; fixed-wing VTOL; frame (plate) modes; unsteady-loading and broadband noise; validation against public propeller measurements;
 a controller in the Gazebo export (PX4/ArduPilot SITL bridge).

@@ -83,11 +83,17 @@ function BladeInputs({ blade, materials, catalogue, onChange, editor }) {
     <SelectField label="Construction" value={layup.construction} onChange={construct}
       options={[['thin_wall', 'Thin-walled shell'], ['composite', 'Composite layup'], ['solid', 'Solid section']]} />
     {composite ? editor : solid ? <>
-      <SelectField label="Material" value={solidId} onChange={(id) => set({ solid: { E_pa: materials[id].E_pa, G_pa: materials[id].G_pa, density_kg_m3: materials[id].density_kg_m3 } })}
+      <SelectField label="Material" value={solidId} onChange={(id) => set({ solid: { E_pa: materials[id].E_pa, G_pa: materials[id].G_pa, density_kg_m3: materials[id].density_kg_m3,
+        allowable_pa: materials[id].allowable_pa ?? null } })}
         options={[['', 'Custom'], ...Object.entries(materials || {}).map(([id, m]) => [id, m.label])]} />
       <NumberInput label="Young's modulus" unit="GPa" scale={1e9} value={layup.solid?.E_pa} onChange={(v) => set({ solid: { ...layup.solid, E_pa: v } })} />
       <NumberInput label="Shear modulus" unit="GPa" scale={1e9} value={layup.solid?.G_pa} onChange={(v) => set({ solid: { ...layup.solid, G_pa: v } })} />
       <NumberInput label="Density" unit="kg/m³" value={layup.solid?.density_kg_m3} onChange={(v) => set({ solid: { ...layup.solid, density_kg_m3: v } })} />
+      <NumberInput label="Allowable stress" unit="MPa" scale={1e6} value={layup.solid?.allowable_pa} onChange={(v) => set({ solid: { ...layup.solid, allowable_pa: v } })} />
+      <NumberInput label="Fatigue strength" unit="MPa" scale={1e6} value={layup.solid?.fatigue_strength_pa} onChange={(v) => set({ solid: { ...layup.solid, fatigue_strength_pa: v } })} />
+      <NumberInput label="Tensile strength" unit="MPa" scale={1e6} value={layup.solid?.tensile_pa} onChange={(v) => set({ solid: { ...layup.solid, tensile_pa: v } })} />
+      <p className="m-0 text-xs text-nv-muted">Allowable: a typical design value of the material to start with — use your certificate's. Fatigue and tensile
+        strength (optional) give the Goodman check of a marine blade in the wake.</p>
     </> : <>
       <SelectField label="Materials" value={materialId} onChange={(id) => set({ shell: { ...layup.shell, ...SHELL_MATERIALS[id].shell }, spar_cap: { ...layup.spar_cap, ...SHELL_MATERIALS[id].cap } })}
         options={Object.entries(SHELL_MATERIALS).map(([id, m]) => [id, m.label])} />
@@ -318,6 +324,10 @@ export default function StructureWorkspace({ context }) {
           <div className={`col-span-2 rounded-lg border p-2.5 ${margin != null && margin < 10 ? 'border-nv-warn/50' : 'border-nv-line'}`}>
             <dt className="text-xs text-nv-muted">Smallest margin from the excitations{wind && metrics.cp_loss_pct != null ? ` · Cp loss from deformation ${formatValue(metrics.cp_loss_pct, 3)} %` : ''}</dt>
             <dd className={`m-0 font-mono text-[16px] ${margin != null && margin < 10 ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{margin != null ? `${formatValue(margin, 3)} %` : '—'}</dd></div>
+          {metrics.max_stress_pa != null && <div className={`col-span-2 rounded-lg border p-2.5 ${metrics.stress_reserve_factor != null && metrics.stress_reserve_factor < 1.5 ? 'border-nv-warn/50' : 'border-nv-line'}`}>
+            <dt className="text-xs text-nv-muted">Largest stress (solid blade){metrics.root_stress_amplitude_pa != null ? ` · amplitude in the wake ${formatValue(metrics.root_stress_amplitude_pa / 1e6, 3)} MPa` : ''}</dt>
+            <dd className="m-0 font-mono text-[16px] text-nv-ink">{formatValue(metrics.max_stress_pa / 1e6, 3)} <span className="text-xs text-nv-muted">MPa</span>
+              {metrics.stress_reserve_factor != null && <span className="ml-2 text-xs text-nv-muted">reserve {formatValue(metrics.stress_reserve_factor, 3)}</span>}</dd></div>}
         </dl>
         {composite && <LayupSide preview={preview.preview} layup={layup} metrics={metrics} />}
         {pseudo && <Button onClick={() => setModes('campbell')}><Activity size={14} aria-hidden="true" className="text-nv-accent" />Open mode view</Button>}

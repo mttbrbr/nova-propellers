@@ -16,6 +16,7 @@ const LAYOUT = { single: [[0], [1], false], coaxial: [[0], [1], true], quad_x: [
   hexa_plus: [[0, 60, 120, 180, 240, 300], [1, -1, 1, -1, 1, -1], false], octo_x: [[22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5], [1, -1, 1, -1, 1, -1, 1, -1], false],
   octo_plus: [[0, 45, 90, 135, 180, 225, 270, 315], [1, -1, 1, -1, 1, -1, 1, -1], false], y6: [[60, 180, 300], [1, 1, 1], true],
   x8: [[45, 135, 225, 315], [1, -1, 1, -1], true] };
+const ARM_TUBE = { outer_diameter_m: 0.016, wall_m: 0.001, E_pa: 70e9, density_kg_m3: 1600 };
 const DISCHARGE = { full_v: 4.2, exp_v: 4.0, exp_fraction: 0.05, nom_v: 3.6, nom_fraction: 0.85, rate_c: 0.2, cutoff_v: 3.3 };
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
@@ -205,6 +206,18 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Avionics power" unit="W" value={v.avionics_power_w} onChange={(x) => set('vehicle', 'avionics_power_w', x)} />
       <NumberInput label="ESC efficiency" unit="%" scale={0.01} value={v.esc_efficiency} onChange={(x) => set('vehicle', 'esc_efficiency', x)} />
     </Group>
+    <Group title="Arms" summary={v.arm_tube ? `tube Ø ${formatValue(v.arm_tube.outer_diameter_m * 1000, 3)} × ${formatValue(v.arm_tube.wall_m * 1000, 2)} mm` : 'no vibration check'}>
+      <Segmented label="Arm vibration" value={v.arm_tube ? 'tube' : 'none'} onChange={(x) => set('vehicle', 'arm_tube', x === 'tube' ? { ...ARM_TUBE } : null)}
+        options={[['none', 'Not checked'], ['tube', 'Round tube']]} />
+      {v.arm_tube && <>
+        <NumberInput label="Outer diameter" unit="mm" scale={1e-3} value={v.arm_tube.outer_diameter_m} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, outer_diameter_m: x })} />
+        <NumberInput label="Wall" unit="mm" scale={1e-3} value={v.arm_tube.wall_m} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, wall_m: x })} />
+        <NumberInput label="Young's modulus" unit="GPa" scale={1e9} value={v.arm_tube.E_pa} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, E_pa: x })} />
+        <NumberInput label="Density" unit="kg/m³" value={v.arm_tube.density_kg_m3} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, density_kg_m3: x })} />
+        <p className="m-0 text-xs text-nv-muted">Each arm as a cantilever with the motor and propeller at its end; its first bending frequency should stay out
+          of the rotor speeds between hover and full throttle and away from the blade passing. The defaults are an illustrative carbon tube.</p>
+      </>}
+    </Group>
   </>;
   const propulsionSheet = <>
     <Group title="Motor" summary={`${formatValue(m.kv_rpm_per_v, 4)} Kv · ${formatValue(m.max_current_a, 3)} A`} defaultOpen>
@@ -367,6 +380,13 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
             className={`rounded px-1.5 py-0.5 font-mono text-xs ${r.controllable ? 'bg-nv-ok/15 text-nv-ok' : 'bg-nv-err/15 text-nv-err'}`}
             title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
           <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
+        </div>}
+        {summary?.arm_frequency_hz != null && <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${summary.arm_in_rotor_band ? 'border-nv-warn/50' : 'border-nv-line'}`}>
+          <span className="font-medium text-nv-ink-strong">Arm vibration</span>
+          <span className="flex justify-between text-nv-muted">first bending<span className="font-mono text-nv-ink">{formatValue(summary.arm_frequency_hz, 3)} Hz</span></span>
+          <span className="flex justify-between text-nv-muted">rotor, hover → full<span className="font-mono text-nv-ink">{formatValue(summary.hover_rpm / 60, 3)} → {formatValue(summary.rotor_frequency_max_hz, 3)} Hz</span></span>
+          <span className={`text-xs ${summary.arm_in_rotor_band ? 'text-nv-warn-ink' : 'text-nv-muted'}`}>{summary.arm_in_rotor_band
+            ? 'Inside the band of rotor speeds: the imbalance of a rotor will excite it.' : `Margin from the rotor excitations ${formatValue(summary.arm_frequency_margin_pct, 3)} %.`}</span>
         </div>}
         {summary?.hover_steady_loading_noise_db != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Hover tones at 10 m</span>

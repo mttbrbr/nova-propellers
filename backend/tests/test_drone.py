@@ -451,3 +451,26 @@ def test_mission_with_the_discharge_curve():
     legs = drone.mission(vehicle, SPEC, [{'kind': 'hover', 'duration_s': 120.0}] * 4, reserve_pct=0.0)['rows']
     assert [r['battery_voltage_end_v'] for r in legs] == sorted((r['battery_voltage_end_v'] for r in legs), reverse=True)
     assert legs[-1]['throttle'] > legs[0]['throttle'] and legs[-1]['battery_current_a'] > legs[0]['battery_current_a']
+
+
+# ------------------------------------------------------------------ arm vibration
+
+
+def test_cantilever_with_a_tip_mass():
+    """No tip mass: βL = 1.8751 (bare cantilever); a heavy tip mass: the Rayleigh value √(3EI/L³ / (M + 33/140 mL))."""
+    EI, m, L = 100.0, 0.1, 0.2
+    bare = drone.cantilever_tip_mass_frequency(EI, m, L, 0.0)
+    assert bare == pytest.approx(1.8751041**2 * math.sqrt(EI / (m * L**4)) / (2 * math.pi), rel=1e-6)
+    heavy = drone.cantilever_tip_mass_frequency(EI, m, L, 1.0)
+    assert heavy == pytest.approx(math.sqrt(3 * EI / L**3 / (1.0 + 33 / 140 * m * L)) / (2 * math.pi), rel=1e-4)
+    assert drone.cantilever_tip_mass_frequency(EI, m, L, 0.1) < bare
+
+
+def test_arm_vibration_against_the_rotor_band():
+    tube = {'outer_diameter_m': 0.016, 'wall_m': 0.001, 'E_pa': 70e9, 'density_kg_m3': 1600.0}
+    soft = drone.performance(drone.vehicle_record({**FRAME, 'arm_tube': tube}, MOTOR, BATTERY), SPEC, [0.0])
+    stiff = drone.performance(drone.vehicle_record({**FRAME, 'arm_tube': {**tube, 'outer_diameter_m': 0.03, 'wall_m': 0.002}},
+                                                   MOTOR, BATTERY), SPEC, [0.0])
+    assert soft['summary']['arm_in_rotor_band'] == 1.0 and any('Arm bending' in n for n in soft['notes'])
+    assert stiff['summary']['arm_frequency_hz'] > stiff['summary']['rotor_frequency_max_hz']
+    assert stiff['summary']['arm_in_rotor_band'] == 0.0 and stiff['summary']['arm_frequency_margin_pct'] > 0

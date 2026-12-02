@@ -277,6 +277,37 @@ three or more blades), tower modes, the deflection under the chosen run's spanwi
 turbines, the steady aeroelastic operating point and Cp–λ curve. Air propellers designed with the native
 pipeline do not yet provide a rotor specification to this workspace.
 
+### Solid propeller blades: stresses
+
+A solid blade (air or marine propeller) gets a static stress check under the loads of the selected aerodynamic run. At
+every stiffness section the stress is the centrifugal tension, $N/A$, plus the flapwise and edgewise bending stresses at
+the outer fibres, $M_\text{flap}\,c/I_\text{flap}$ and $M_\text{edge}\,c/I_\text{edge}$. This is beam theory on the same
+sections as the stiffness, with no load factors. The result is compared with the material's allowable stress, giving a
+reserve factor. The allowable values are typical defaults to replace with the certificate's:
+
+| Material | Allowable stress |
+|---|---|
+| Nickel-aluminium bronze | 250 MPa, the proof strength |
+| Aluminium 7075-T6 | 503 MPa |
+| Glass-filled nylon | 110 MPa, conditioned |
+| Birch along the grain | 60 MPa |
+
+A marine blade turns through the ship wake. The structure takes the blade thrust around the revolution from the wake
+analysis (parametric single-screw wake, Sears lag) and applies its swing to the root bending stress. The result is a
+stress amplitude about the mean, once per revolution, with the number of cycles per hour. With a fatigue strength and a
+tensile strength of the material, a modified Goodman check is added: $\sigma_a/\sigma_f + \sigma_m/\sigma_u$.
+
+A propeller blade keeps aerofoil sections down to the hub: the circular root of a wind-turbine blade is not used. The
+section thickness is that of the layup aerofoil. A real marine blade is much thicker at the root than a 10 % section, so
+set a thicker aerofoil for realistic root stresses.
+
+Tests in `backend/tests/test_solid_strength.py`:
+
+- the root flap moment equals the integral of the blade thrust times its lever arm;
+- the reserve scales with the allowable;
+- the wake amplitude stays below the mean stress;
+- the Goodman sum.
+
 ### Mode view
 
 Every block with a modal result shows a *Modes* button (on the node, in the result card and in the run

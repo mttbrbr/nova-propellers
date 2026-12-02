@@ -277,7 +277,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   to the propeller model).
 - Done: battery discharge curve (Tremblay et al. 2007) in endurance, range and missions; steady-loading tonal noise
   (Gutin, checked against the time-domain rotating force) in the performance and as a block.
-- Next: fixed-wing VTOL; arm and frame modes; unsteady-loading and broadband
+- Done: arm vibration (cantilever with the motor at its end, exact frequency) against the rotor band; stresses of solid
+  propeller blades and the stress amplitude of a marine blade in the wake (Structure).
+- Next: fixed-wing VTOL; frame (plate) modes; unsteady-loading and broadband
   noise; validation against public propeller measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation

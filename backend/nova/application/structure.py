@@ -22,10 +22,16 @@ from nova.physics import aeroelastic, flexible, modal, rotors
 
 FAMILIES = ('hawt', 'propeller', 'marine')
 WIND = ('hawt',)
-SOLID_MATERIALS = {'nylon_gf30': {'label': 'Nylon PA6 30 % glass', 'E_pa': 8.0e9, 'G_pa': 3.0e9, 'density_kg_m3': 1360.0},
-                   'aluminium_7075': {'label': 'Aluminium 7075-T6', 'E_pa': 71.7e9, 'G_pa': 26.9e9, 'density_kg_m3': 2810.0},
-                   'nickel_aluminium_bronze': {'label': 'Nickel-aluminium bronze', 'E_pa': 120e9, 'G_pa': 45e9, 'density_kg_m3': 7600.0},
-                   'birch_plywood': {'label': 'Birch (along grain)', 'E_pa': 12e9, 'G_pa': 0.8e9, 'density_kg_m3': 680.0}}
+# Allowable stress: a typical design value (yield or proof strength; for the polymer and the wood a typical conditioned
+# tensile or bending strength). They start the check: replace them with the values of the material certificate.
+SOLID_MATERIALS = {'nylon_gf30': {'label': 'Nylon PA6 30 % glass', 'E_pa': 8.0e9, 'G_pa': 3.0e9, 'density_kg_m3': 1360.0,
+                                  'allowable_pa': 110e6},
+                   'aluminium_7075': {'label': 'Aluminium 7075-T6', 'E_pa': 71.7e9, 'G_pa': 26.9e9, 'density_kg_m3': 2810.0,
+                                      'allowable_pa': 503e6},
+                   'nickel_aluminium_bronze': {'label': 'Nickel-aluminium bronze', 'E_pa': 120e9, 'G_pa': 45e9, 'density_kg_m3': 7600.0,
+                                               'allowable_pa': 250e6},
+                   'birch_plywood': {'label': 'Birch (along grain)', 'E_pa': 12e9, 'G_pa': 0.8e9, 'density_kg_m3': 680.0,
+                                     'allowable_pa': 60e6}}
 
 
 class StructureError(ValueError):
@@ -45,6 +51,8 @@ def default(spec):
     layup = copy.deepcopy(BLOCKS['blade_layup']['defaults'])
     if kind != 'hawt':
         layup['construction'] = 'solid'
+        # a propeller blade keeps aerofoil sections down to the hub (no circular root as on a wind-turbine blade)
+        layup['root_cylinder_fraction'], layup['transition_fraction'] = 0.0, 0.0
         layup['solid'] = {k: v for k, v in SOLID_MATERIALS['nickel_aluminium_bronze' if kind == 'marine' else 'nylon_gf30'].items()
                           if k != 'label'}
     config = {'family': kind, 'blade': {'mode': 'layup', 'layup': layup, 'stations': []},
@@ -173,6 +181,12 @@ def run(spec, config, aero_run):
     else:
         results['notes'].append('Propellers: blade only (no hub, nacelle or tower); deflection under the aerodynamic run’s thrust and '
                                 'torque, one way (the aerodynamics are not recomputed on the deflected blade)')
+    if layup_record is not None and layup_record.get('construction') == 'solid':
+        solid_config = ((config.get('blade') or {}).get('layup') or {}).get('solid') or {}
+        checked = _solid_strength(spec, kind, sections, layup_record, solid_config, r, out_of_plane, in_plane, rpm, analysis_config)
+        results['solid_strength'] = checked
+        metrics.update({k: v for k, v in checked['values'].items() if k in ('max_stress_pa', 'stress_reserve_factor',
+                                                                              'root_stress_amplitude_pa', 'fatigue_utilisation')})
     if layup_record is not None and layup_record.get('composite'):
         results['mass_by_material'] = {k[11:-3]: v for k, v in layup_values.items() if k.startswith('blade_mass_') and k != 'blade_mass_kg'}
         strength = fem.blade_strength({'config': (config.get('analysis') or {}).get('strength') or {}},
@@ -191,6 +205,64 @@ def run(spec, config, aero_run):
     results['layout'] = results['campbell'].get('layout')
     results['metrics'] = {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in metrics.items()}
     return results
+
+
+def _solid_strength(spec, kind, sections, layup, material, r_load, flap_load, edge_load, rpm, analysis_config):
+    """Stresses of a solid blade under the aerodynamic run's loads: centrifugal tension plus flapwise and edgewise bending
+    at the outer fibres of each section (beam theory on the same sections as the stiffness), the reserve on the
+    material's allowable stress; for a marine propeller, the stress amplitude of a blade turning in the ship wake."""
+    from nova.physics import strength
+    E = float(material.get('E_pa') or 0)
+    allowable = material.get('allowable_pa')
+    if E <= 0:
+        raise StructureError('The solid material needs a Young modulus')
+    radius = np.array([s['radius_m'] for s in sections])
+    stations = [{'fraction': s['fraction'], 'chord_m': s['chord_m'], 'blend': s['blend'], 'elastic_centre_m': s['elastic_centre_m']}
+                for s in sections]
+    omega = rpm * math.pi / 30
+    out = strength.analyse(r=radius, mass=np.array([s['mass_kg_m'] for s in sections]),
+                           ei_flap=np.array([s['EI_flap_nm2'] for s in sections]), ei_edge=np.array([s['EI_edge_nm2'] for s in sections]),
+                           ea=np.array([s['EA_n'] for s in sections]), flap_load=np.interp(radius, r_load, flap_load, left=0.0, right=0.0),
+                           edge_load=np.interp(radius, r_load, edge_load, left=0.0, right=0.0), omega=omega, gamma_f=1.0,
+                           layup_stations=stations, airfoil=layup['airfoil'], hub_radius=float(layup['hub_radius_m']),
+                           strain_limits=(1.0, 1.0), gamma_m=1.0)
+    rows = [{'radius_m': row['radius_m'], 'flap_moment_nm': row['flap_moment_nm'], 'edge_moment_nm': row['edge_moment_nm'],
+             'axial_force_n': row['axial_force_n'], 'stress_pa': E * row['tension_strain'],
+             'reserve_factor': (float(allowable) / (E * row['tension_strain'])) if allowable and row['tension_strain'] > 0 else None}
+            for row in out['rows']]
+    worst = max(rows, key=lambda row: row['stress_pa'])
+    values = {'max_stress_pa': worst['stress_pa'], 'max_stress_radius_m': worst['radius_m'],
+              'root_flap_moment_nm': out['root_flap_moment_nm'], 'root_edge_moment_nm': out['root_edge_moment_nm']}
+    notes = ['Solid blade: centrifugal tension plus flapwise and edgewise bending at the outer fibres of the stiffness sections '
+             '(beam theory, loads of the aerodynamic run, no factors); the section thickness is that of the layup aerofoil.']
+    if allowable:
+        values['allowable_pa'] = float(allowable)
+        values['stress_reserve_factor'] = float(allowable) / worst['stress_pa'] if worst['stress_pa'] > 0 else None
+        notes.append(f'Reserve on an allowable stress of {float(allowable) / 1e6:.4g} MPa (a typical value of the material: use the '
+                     'certificate\'s).')
+    if kind == 'marine':
+        from nova.physics import marine
+        wake = analysis_config.get('wake') or {}
+        field = marine.parametric_wake(float(wake.get('peak_deficit', 0.4)), float(wake.get('peak_width_deg', 35.0)),
+                                       float(wake.get('radial_decay', 1.0)))
+        around = marine.wake_field_analysis(spec, field, 72, 3, wake.get('unsteady', 'sears'))
+        blade = np.array([row['blade_thrust_n'] for row in around['rotation']])
+        ratio = (blade.max() - blade.min()) / (2 * abs(blade.mean())) if abs(blade.mean()) > 0 else 0.0
+        root = rows[0]
+        bending = root['stress_pa'] - root['axial_force_n'] / sections[0]['EA_n'] * E
+        amplitude = ratio * bending  # the bending stress follows the blade thrust around the revolution
+        values.update({'blade_thrust_fluctuation_ratio': float(ratio), 'root_stress_amplitude_pa': float(amplitude),
+                       'root_mean_stress_pa': root['stress_pa'], 'cycles_per_hour': rpm * 60})
+        fatigue = material.get('fatigue_strength_pa')
+        if fatigue and allowable:
+            values['fatigue_utilisation'] = amplitude / float(fatigue) + root['stress_pa'] / float(material.get('tensile_pa') or allowable)
+            notes.append('Fatigue: modified Goodman line, amplitude over the fatigue strength plus mean over the tensile strength.')
+        notes.append(f'In the wake (parametric single-screw shape, {wake.get("unsteady", "sears")} loads) the blade thrust swings by '
+                     f'±{ratio * 100:.1f} % once per revolution: a root stress amplitude of {amplitude / 1e6:.3g} MPa about a mean of '
+                     f'{root["stress_pa"] / 1e6:.3g} MPa, {rpm * 60:.0f} cycles an hour. Give the material a fatigue strength '
+                     '(fatigue_strength_pa, in sea water) to check it.' if not (fatigue and allowable) else
+                     f'In the wake the blade thrust swings by ±{ratio * 100:.1f} % once per revolution.')
+    return {'rows': rows, 'values': values, 'notes': notes}
 
 
 def _station_geometry(layup, rotor, x):
