@@ -290,6 +290,8 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Done: Wageningen B-series polynomials (Oosterveld and van Oossanen 1975), checked against Helma (2020) Table A3;
   open-water comparison with the BEMT, optimum pitch, B-series model in self-propulsion.
 - Pending a source: Holtrop–Mennen resistance (the TU Delft repository copy refuses automated download).
+- Done (backend): wind-turbine System, Power and Dynamics services (site and IEC class, power curve, energy and LCOE,
+  pitch control through rated with Jonkman gains); the pages wait for the mockup's review.
 - Done: the six common sections (System, Rotor, Power, Structure, Dynamics, Workflow) for every project type, the
   Marine sections (hull, propulsion and engine with the model comparison, wake and cavitation), notes with ready-made
   workflows where a type has no page yet; Optimise opens any drone or marine section as a workflow with an optimiser,

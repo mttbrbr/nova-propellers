@@ -11,7 +11,7 @@ from nova.core.data import canonical_json, content_hash
 from nova.core.geometry_assets import geometry_definition, geometry_hash
 
 KINDS = {'project', 'asset', 'workflow', 'run', 'integration', 'simulation', 'geometry', 'run_link', 'block_workflow',
-         'structure', 'structure_run', 'drone', 'marine'}
+         'structure', 'structure_run', 'drone', 'marine', 'wind'}
 
 
 def now():
@@ -271,7 +271,7 @@ def delete_project(id):
             raise KeyError('Project not found')
         owned = []
         for row in db.execute("SELECT id, kind, document FROM nova_records WHERE kind IN "
-                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone', 'marine')").fetchall():
+                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone', 'marine', 'wind')").fetchall():
             document = json.loads(row['document'])
             if document.get('project_id') != id:
                 continue
