@@ -417,3 +417,37 @@ def test_gazebo_world_is_consistent_with_the_vehicle():
     assert float(first[1]) == pytest.approx(-vehicle['rotors'][0]['position_m'][1])
     with pytest.raises(ValueError, match='letters, digits'):
         gazebo.multirotor_sdf(vehicle, drone.Rotor(SPEC), 0.03, 'bad name')
+
+
+# ------------------------------------------------------------------ battery discharge curve
+
+CURVE = {'full_v': 4.2, 'exp_v': 4.0, 'exp_fraction': 0.05, 'nom_v': 3.6, 'nom_fraction': 0.85, 'rate_c': 0.2, 'cutoff_v': 3.3}
+
+
+def _curve_battery(**changes):
+    return drone.battery_record({'cells': 4, 'capacity_mah': 5000.0, 'cell_resistance_ohm': 0.004, 'cell_voltage_v': 3.7,
+                                 'usable_fraction': 0.8, 'mass_kg': 0.5, 'discharge': {**CURVE, **changes}})
+
+
+def test_discharge_curve_passes_through_the_datasheet_points():
+    """Tremblay et al. (2007): at the datasheet current the terminal voltage is V_full when charged and V_nom after Q_nom."""
+    b = _curve_battery()
+    current = 0.2 * 5.0
+    terminal = lambda used: drone.open_circuit_voltage(b, used) / 4 - 0.004 * current  # noqa: E731
+    assert terminal(0.0) == pytest.approx(4.2, abs=1e-9)
+    assert terminal(0.85 * 5.0) == pytest.approx(3.6, abs=1e-9)
+    assert terminal(0.05 * 5.0) == pytest.approx(4.0, abs=0.02)  # the exponential zone ends within its residual e⁻³ A
+    voltages = [terminal(f * 5.0) for f in np.linspace(0, 0.95, 20)]
+    assert all(a > b for a, b in zip(voltages, voltages[1:]))
+    with pytest.raises(drone.DroneError, match='V_full > V_exp'):
+        _curve_battery(exp_v=3.5)
+
+
+def test_mission_with_the_discharge_curve():
+    vehicle = drone.vehicle_record(FRAME, MOTOR, _curve_battery())
+    endurance = drone.performance(vehicle, SPEC, [0.0])['summary']['hover_endurance_min']
+    out = drone.mission(vehicle, SPEC, [{'kind': 'hover', 'duration_s': endurance * 60}], reserve_pct=0.0)
+    assert out['summary']['remaining_usable_pct'] == pytest.approx(0.0, abs=0.5)  # the same curve integrated twice
+    legs = drone.mission(vehicle, SPEC, [{'kind': 'hover', 'duration_s': 120.0}] * 4, reserve_pct=0.0)['rows']
+    assert [r['battery_voltage_end_v'] for r in legs] == sorted((r['battery_voltage_end_v'] for r in legs), reverse=True)
+    assert legs[-1]['throttle'] > legs[0]['throttle'] and legs[-1]['battery_current_a'] > legs[0]['battery_current_a']

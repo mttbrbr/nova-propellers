@@ -2,6 +2,8 @@
 authority). Physics in nova.physics.drone."""
 import json
 
+import numpy as np
+
 from nova.physics import drone, drone_dynamics
 
 _MODELS = {}  # vehicle + propeller → tables (the propeller map takes a few seconds)
@@ -50,7 +52,9 @@ def performance(config, args):
     out = drone.performance(args['vehicle'], args['spec'], speeds)
     notes = ['Rotor: blade-element momentum with Glauert forward-flight momentum per annulus and swirl (equal to the axial '
              'BEMT in hover); motor: constant Kv, R, I₀; battery: open-circuit voltage minus internal drop; trim: thrust '
-             'tilted against weight, body drag and rotor H-forces, no rotor–rotor interference in forward flight.',
+             'tilted against weight, body drag and rotor H-forces, no rotor–rotor interference in forward flight. Hover noise: '
+             'Gutin\'s steady-loading tones of the rotors (uncorrelated) at 10 m in the loudest direction — a lower bound: the '
+             'unsteady loading and broadband noise that dominate measured multirotor noise are not modelled.',
              *out['notes']]
     return {'table': {'kind': 'drone_flight', 'rows': out['flight']}, 'values': out['summary'],
             'allocation': {'kind': 'allocation', 'rows': [dict(zip(('thrust', 'roll', 'pitch', 'yaw'), col))
@@ -151,3 +155,36 @@ def mission(config, args):
              'the disks, cruise at its airspeed with the headwind lowering the ground speed, hover; descent at the hover power); '
              'charge from the battery current, constant open-circuit voltage (no discharge curve or temperature).', *out['notes']]
     return {'table': {'kind': 'drone_mission', 'rows': out['rows']}, 'values': out['summary'], 'notes': notes}
+
+
+
+def propeller_noise(node, args):
+    """Tonal noise of one propeller at its operating point: Gutin's harmonics of the blade-passing frequency at a distance,
+    over the directivity, and the overall levels."""
+    from nova.physics import noise, rotors
+    config = node.get('config', {})
+    try:
+        result = rotors.analyze(args['spec'])
+        if result.get('kind') not in ('propeller',):
+            raise drone.DroneError('Propeller noise applies to air propellers (Gutin in air)')
+        built, rotor, fluid = rotors.build(args['spec'])
+        T, Q, rpm = result['performance']['thrust_n'], result['performance']['torque_nm'], result['operating']['rpm']
+        distance = float(config.get('distance_m', 10.0))
+        harmonics = int(config.get('harmonics', 5))
+        radius = float(config.get('effective_radius_ratio', 0.8)) * rotor.tip_radius_m
+        rows = []
+        for angle in np.arange(5.0, 180.0, 5.0):
+            tones = noise.gutin(T, Q, rpm, rotor.blades, radius, distance, float(angle), harmonics, fluid.speed_of_sound_m_s)
+            rows.append({'angle_deg': float(angle), 'spl_db': noise.total_level(tones), 'spl_dba': noise.total_level(tones, weighted=True),
+                         'first_harmonic_db': tones[0]['spl_db']})
+    except (ValueError, KeyError) as exc:
+        raise DroneBlockError(str(exc)) from exc
+    loudest = max(rows, key=lambda r: r['spl_dba'])
+    values = {'max_steady_loading_spl_dba': loudest['spl_dba'], 'max_steady_loading_spl_db': loudest['spl_db'], 'loudest_angle_deg': loudest['angle_deg'],
+              'blade_passing_frequency_hz': rotor.blades * rpm / 60, 'distance_m': distance,
+              'tip_mach': result['operating']['tip_speed_m_s'] / fluid.speed_of_sound_m_s}
+    notes = [f'Gutin\'s steady-loading tones (NACA TM 1195) of {harmonics} harmonics at {distance:g} m, thrust and torque at '
+             f'{radius / rotor.tip_radius_m:.2f} R; angle from the forward axis. A lower bound of the tonal noise: no thickness, '
+             'unsteady-loading or broadband noise'
+             + (' (thickness noise grows with the tip Mach number, here above 0.5)' if values['tip_mach'] > 0.5 else '') + '.']
+    return {'table': {'kind': 'directivity', 'rows': rows}, 'values': values, 'notes': notes}

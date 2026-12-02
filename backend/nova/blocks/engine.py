@@ -719,7 +719,7 @@ HANDLERS = {
     'signal_filter': control.element_block('filter', control.FILTER_KEYS, 'signal_filter'), 'lqr_controller': control.lqr_controller,
     'abl_wind': control.abl_wind, 'lidar': control.element_block('lidar', control.LIDAR_KEYS, 'lidar'),
     'drone_motor': drone.motor, 'drone_battery': drone.battery, 'multirotor': drone.multirotor,
-    'flight_controller': drone.flight_controller, 'drone_mission': drone.mission, 'multirotor_dynamics': drone.multirotor_dynamics,
+    'flight_controller': drone.flight_controller, 'drone_mission': drone.mission, 'propeller_noise': drone.propeller_noise, 'multirotor_dynamics': drone.multirotor_dynamics,
     'self_propulsion': marine.self_propulsion, 'wake_field_analysis': marine.wake_field_analysis,
     'bseries_propeller': marine.bseries_propeller, 'bseries_optimum': marine.bseries_optimum,
     'lifting_line_design': marine.lifting_line_design, 'engine_matching': marine.engine_matching,

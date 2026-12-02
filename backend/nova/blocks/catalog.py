@@ -352,10 +352,15 @@ BLOCKS = {
         family='specific', category='Drone', label='Battery',
         description='Battery pack: cells in series, capacity, internal resistance per cell, nominal cell voltage, usable fraction '
                     'of the capacity and mass; leave the mass empty and give the specific energy (Wh/kg) to make the mass follow '
-                    'the capacity (for sizing and optimisation).',
+                    'the capacity (for sizing and optimisation). discharge: three points of the cell discharge curve (full, end of '
+                    'the exponential zone, end of the nominal zone; Tremblay et al. 2007 model) and the cut-off voltage; empty for '
+                    'a constant voltage.',
         inputs=[], outputs=[port('battery', 'battery')],
         defaults={'name': 'battery', 'cells': 4, 'capacity_mah': 5000.0, 'cell_resistance_ohm': 0.004, 'cell_voltage_v': 3.7,
-                  'usable_fraction': 0.8, 'mass_kg': 0.5, 'specific_energy_wh_kg': None}),
+                  'usable_fraction': 0.8, 'mass_kg': 0.5, 'specific_energy_wh_kg': None,
+                  # illustrative LiPo cell curve (Tremblay et al. 2007 model): replace the points with the cell's datasheet
+                  'discharge': {'full_v': 4.2, 'exp_v': 4.0, 'exp_fraction': 0.05, 'nom_v': 3.6, 'nom_fraction': 0.85,
+                                'rate_c': 0.2, 'cutoff_v': 3.3}}),
     'multirotor': dict(
         family='specific', category='Drone', label='Multirotor vehicle',
         description='Rotor layout (single, coaxial, quad, hexa, octo in X or +, Y6, X8), arm length, masses, body drag area, '
@@ -370,7 +375,7 @@ BLOCKS = {
         description='Hover and trimmed forward flight with the propeller of the rotor block: rotor speed, throttle, power, '
                     'battery current, endurance and range against speed; thrust-to-weight, figure of merit, control '
                     'allocation and the roll, pitch and yaw authority at hover; the available control authority index (Du et al. 2015) '
-                    'of the intact vehicle and with each rotor stopped.',
+                    'of the intact vehicle and with each rotor stopped; the tonal hover noise at 10 m (Gutin).',
         inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')],
         outputs=[port('table', 'table'), port('values', 'record'), port('allocation', 'table'), port('failures', 'table')],
         defaults={'speeds_m_s': [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]}),
@@ -389,6 +394,12 @@ BLOCKS = {
                                {'kind': 'cruise', 'speed_m_s': 10.0, 'distance_m': 2000.0, 'headwind_m_s': -3.0},
                                {'kind': 'descent', 'height_m': 40.0, 'rate_m_s': 1.0}],
                   'reserve_pct': 20.0}),
+    'propeller_noise': dict(
+        family='specific', category='Drone', label='Propeller noise',
+        description='Tonal noise of an air propeller at its operating point: Gutin\'s harmonics of the blade-passing frequency '
+                    'from the thrust and torque, over the directivity at a distance, overall and A-weighted levels.',
+        inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'distance_m': 10.0, 'harmonics': 5, 'effective_radius_ratio': 0.8}),
     'flight_controller': dict(
         family='specific', category='Drone', label='Flight controller',
         description='Multirotor cascade: position → velocity (PI) → attitude (P) → body rate (PID) → mixer with yaw-first '

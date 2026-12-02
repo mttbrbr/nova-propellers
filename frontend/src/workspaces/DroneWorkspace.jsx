@@ -16,6 +16,7 @@ const LAYOUT = { single: [[0], [1], false], coaxial: [[0], [1], true], quad_x: [
   hexa_plus: [[0, 60, 120, 180, 240, 300], [1, -1, 1, -1, 1, -1], false], octo_x: [[22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5], [1, -1, 1, -1, 1, -1, 1, -1], false],
   octo_plus: [[0, 45, 90, 135, 180, 225, 270, 315], [1, -1, 1, -1, 1, -1, 1, -1], false], y6: [[60, 180, 300], [1, 1, 1], true],
   x8: [[45, 135, 225, 315], [1, -1, 1, -1], true] };
+const DISCHARGE = { full_v: 4.2, exp_v: 4.0, exp_fraction: 0.05, nom_v: 3.6, nom_fraction: 0.85, rate_c: 0.2, cutoff_v: 3.3 };
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
 const VIOLET = '#B49CFB';
@@ -50,6 +51,10 @@ function performanceCharts(result) {
     <LineChart title="Range" unit="km" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} series={[{ id: 'r', color: VIOLET, points: points('range_km') }]} />
     <LineChart title="Throttle and tilt" unit="% / °" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend
       series={[{ id: 't', label: 'throttle %', color: ORANGE, points: points('throttle', 100) }, { id: 'a', label: 'tilt °', color: CYAN, dashed: true, points: points('tilt_deg') }]} />
+    {result.battery_curve?.length > 1 && <LineChart title="Battery voltage in hover" unit="V" xLabel="charge used %"
+      xDomain={[0, result.battery_curve[result.battery_curve.length - 1].charge_used_pct]} xTicks={[0, 50, 100].filter((x) => x <= result.battery_curve[result.battery_curve.length - 1].charge_used_pct)} legend
+      series={[{ id: 'vt', label: 'terminal', color: ORANGE, points: result.battery_curve.map((r) => ({ x: r.charge_used_pct, y: r.terminal_voltage_v })) },
+        { id: 'v0', label: 'no load', color: CYAN, dashed: true, points: result.battery_curve.map((r) => ({ x: r.charge_used_pct, y: r.no_load_voltage_v })) }]} />}
   </div>;
 }
 
@@ -217,6 +222,21 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Usable capacity" unit="%" scale={0.01} value={b.usable_fraction} onChange={(x) => set('battery', 'usable_fraction', x)} />
       <NumberInput label="Mass" unit="g" scale={1e-3} value={b.mass_kg} onChange={(x) => set('battery', 'mass_kg', x)} />
     </Group>
+    <Group title="Discharge curve" summary={b.discharge ? `${formatValue(b.discharge.full_v, 3)} → ${formatValue(b.discharge.nom_v, 3)} V per cell` : 'constant voltage'}>
+      <Segmented label="Cell voltage" value={b.discharge ? 'curve' : 'constant'} onChange={(x) => set('battery', 'discharge', x === 'curve' ? { ...DISCHARGE } : null)}
+        options={[['constant', 'Constant'], ['curve', 'Discharge curve']]} />
+      {b.discharge && <>
+        <NumberInput label="Full" unit="V" value={b.discharge.full_v} onChange={(x) => set('battery', 'discharge', { ...b.discharge, full_v: x })} />
+        <NumberInput label="End of exponential" unit="V" value={b.discharge.exp_v} onChange={(x) => set('battery', 'discharge', { ...b.discharge, exp_v: x })} />
+        <NumberInput label="… after" unit="% Q" scale={0.01} value={b.discharge.exp_fraction} onChange={(x) => set('battery', 'discharge', { ...b.discharge, exp_fraction: x })} />
+        <NumberInput label="End of nominal" unit="V" value={b.discharge.nom_v} onChange={(x) => set('battery', 'discharge', { ...b.discharge, nom_v: x })} />
+        <NumberInput label="… after" unit="% Q" scale={0.01} value={b.discharge.nom_fraction} onChange={(x) => set('battery', 'discharge', { ...b.discharge, nom_fraction: x })} />
+        <NumberInput label="Curve current" unit="C" value={b.discharge.rate_c} onChange={(x) => set('battery', 'discharge', { ...b.discharge, rate_c: x })} />
+        <NumberInput label="Cut-off" unit="V" value={b.discharge.cutoff_v} onChange={(x) => set('battery', 'discharge', { ...b.discharge, cutoff_v: x })} />
+        <p className="m-0 text-xs text-nv-muted">Three points of the cell's datasheet discharge curve (Tremblay et al. 2007 model). The defaults are an
+          illustrative LiPo shape: replace them with your cell's datasheet.</p>
+      </>}
+    </Group>
   </>;
   const lqr = (c.architecture || 'cascade') === 'lqr';
   const lg = c.lqr_goals || {};
@@ -347,6 +367,13 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
             className={`rounded px-1.5 py-0.5 font-mono text-xs ${r.controllable ? 'bg-nv-ok/15 text-nv-ok' : 'bg-nv-err/15 text-nv-err'}`}
             title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
           <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
+        </div>}
+        {summary?.hover_steady_loading_noise_db != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+          <span className="font-medium text-nv-ink-strong">Hover tones at 10 m</span>
+          <span className="flex justify-between text-nv-muted">blade passing<span className="font-mono text-nv-ink">{formatValue(summary.blade_passing_frequency_hz, 3)} Hz</span></span>
+          <span className="flex justify-between text-nv-muted">steady loading<span className="font-mono text-nv-ink">{formatValue(summary.hover_steady_loading_noise_db, 3)} dB · {formatValue(summary.hover_steady_loading_noise_dba, 3)} dBA</span></span>
+          <span className="text-xs text-nv-muted">Gutin, loudest direction {formatValue(summary.hover_noise_angle_deg, 3)}° from the thrust axis. A lower bound: unsteady
+            loading and broadband noise, which dominate measured drone noise, are not modelled.</span>
         </div>}
         {summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Control authority at hover</span>

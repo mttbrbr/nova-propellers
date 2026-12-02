@@ -95,6 +95,7 @@ def performance(config, canonical=None, airfoil=None):
     except (drone.DroneError, ValueError, KeyError) as exc:
         raise DroneServiceError(str(exc)) from exc
     return {'summary': out['summary'], 'flight': out['flight'], 'allocation': out['allocation'], 'failures': out['failures'],
+            'battery_curve': out['battery_curve'],
             'notes': notes + out['notes'],
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}

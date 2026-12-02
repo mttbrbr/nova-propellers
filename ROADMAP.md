@@ -275,7 +275,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   PPNNPN hexacopter layout, motor failure injection in the flight simulation with recovery metrics.
 - Done: export of the vehicle to Gazebo (gz-sim SDF world with the MulticopterMotorModel systems, rotor constants fitted
   to the propeller model).
-- Next: fixed-wing VTOL; arm and frame modes; tonal
+- Done: battery discharge curve (Tremblay et al. 2007) in endurance, range and missions; steady-loading tonal noise
+  (Gutin, checked against the time-domain rotating force) in the performance and as a block.
+- Next: fixed-wing VTOL; arm and frame modes; unsteady-loading and broadband
   noise; validation against public propeller measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation

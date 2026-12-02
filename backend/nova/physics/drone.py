@@ -39,6 +39,7 @@ from . import rotors
 from .axial import _coefficients
 
 G = 9.80665
+NOISE_DISTANCE_M = 10.0  # observer distance for the hover noise
 COAXIAL_INTERFERENCE = 1.2808  # induced-power factor of a coaxial pair, lower rotor in the fully developed upper slipstream
 AZIMUTHS = 16
 BISECTIONS = 60
@@ -301,7 +302,66 @@ def battery_record(config):
     b['open_circuit_v'] = b['cells'] * b['cell_voltage_v']
     b['resistance_ohm'] = b['cells'] * b['cell_resistance_ohm']
     b['energy_wh'] = b['open_circuit_v'] * b['capacity_mah'] / 1000
+    b['discharge'] = discharge_model(config.get('discharge'), b['capacity_mah'] / 1000, b['cell_resistance_ohm'])
     return b
+
+
+def discharge_model(points, capacity_ah, cell_resistance_ohm):
+    """Cell discharge curve of O. Tremblay, L.-A. Dessaint and A.-I. Dekkiche, A generic battery model for the dynamic
+    simulation of hybrid electric vehicles, IEEE Vehicle Power and Propulsion Conference 2007: no-load voltage
+    E = E₀ − K Q/(Q − it) + A exp(−B it) after a charge it drawn, terminal voltage E − R i. The parameters follow from three
+    points of a datasheet curve taken at a current i: fully charged (V_full), end of the exponential zone (V_exp after
+    Q_exp) and end of the nominal zone (V_nom after Q_nom):
+        A = V_full − V_exp,  B = 3/Q_exp,  K = [V_full − V_nom + A (exp(−B Q_nom) − 1)] (Q − Q_nom)/Q_nom,
+        E₀ = V_full + K + R i − A.
+    `points`: {full_v, exp_v, exp_fraction, nom_v, nom_fraction, rate_c, cutoff_v} per cell; None keeps the constant
+    open-circuit voltage."""
+    if not points:
+        return None
+    try:
+        full, exp_v, nom = float(points['full_v']), float(points['exp_v']), float(points['nom_v'])
+        q_exp, q_nom = float(points['exp_fraction']) * capacity_ah, float(points['nom_fraction']) * capacity_ah
+        current = float(points.get('rate_c', 0.2)) * capacity_ah
+        cutoff = float(points.get('cutoff_v', 3.3))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DroneError('Battery discharge curve: full_v, exp_v, exp_fraction, nom_v and nom_fraction are needed') from exc
+    if not full > exp_v > nom > cutoff > 0 or not 0 < q_exp < q_nom < capacity_ah or current <= 0:
+        raise DroneError('Battery discharge curve: need V_full > V_exp > V_nom > cutoff and 0 < exp_fraction < nom_fraction < 1')
+    A, B = full - exp_v, 3.0 / q_exp
+    K = (full - nom + A * (math.exp(-B * q_nom) - 1)) * (capacity_ah - q_nom) / q_nom
+    if K <= 0:
+        raise DroneError('Battery discharge curve: the points give no polarisation (K ≤ 0); check the nominal zone')
+    return {'E0': full + K + cell_resistance_ohm * current - A, 'K': K, 'A': A, 'B': B, 'Q': capacity_ah, 'cutoff_v': cutoff,
+            **{k: float(points[k]) for k in ('full_v', 'exp_v', 'exp_fraction', 'nom_v', 'nom_fraction')}}
+
+
+def open_circuit_voltage(battery, used_ah=0.0):
+    """Pack no-load voltage after a charge `used_ah` drawn (constant without a discharge curve)."""
+    d = battery.get('discharge')
+    if not d:
+        return battery['open_circuit_v']
+    used = min(max(used_ah, 0.0), 0.999 * d['Q'])
+    return battery['cells'] * (d['E0'] - d['K'] * d['Q'] / (d['Q'] - used) + d['A'] * math.exp(-d['B'] * used))
+
+
+def endurance_minutes(battery, power_w, steps=200):
+    """Minutes at a constant electrical power until the usable charge is drawn (or the cut-off voltage is reached), with
+    the current rising as the voltage falls along the discharge curve."""
+    usable = battery['capacity_mah'] / 1000 * battery['usable_fraction']
+    if not battery.get('discharge'):
+        return usable / battery_state(battery, power_w)['current_a'] * 60
+    grid = np.linspace(0.0, usable, steps + 1)
+    hours = 0.0
+    cutoff = battery['discharge']['cutoff_v'] * battery['cells']
+    for a, b in zip(grid[:-1], grid[1:]):
+        try:
+            state = battery_state(battery, power_w, 0.5 * (a + b))
+        except DroneError:
+            break
+        if state['voltage_v'] < cutoff:
+            break
+        hours += (b - a) / state['current_a']
+    return hours * 60
 
 
 def motor_state(motor, rpm, torque_nm):
@@ -315,9 +375,10 @@ def motor_state(motor, rpm, torque_nm):
             'motor_efficiency': shaft / power if power > 0 else 0.0}
 
 
-def battery_state(battery, power_w):
-    """Loaded voltage and current of the battery delivering a power (open-circuit voltage minus the internal drop)."""
-    E, R = battery['open_circuit_v'], battery['resistance_ohm']
+def battery_state(battery, power_w, used_ah=0.0):
+    """Loaded voltage and current of the battery delivering a power (no-load voltage after the charge drawn, minus the
+    internal drop)."""
+    E, R = open_circuit_voltage(battery, used_ah), battery['resistance_ohm']
     if R <= 0:
         return {'voltage_v': E, 'current_a': power_w / E}
     disc = E**2 - 4 * R * power_w
@@ -412,8 +473,7 @@ def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
     battery = battery_state(vehicle['battery'], electrical)
     worst = max(states, key=lambda s: s['voltage_v'])
     throttle = worst['voltage_v'] / battery['voltage_v']
-    usable_ah = vehicle['battery']['capacity_mah'] / 1000 * vehicle['battery']['usable_fraction']
-    minutes = usable_ah / battery['current_a'] * 60
+    minutes = endurance_minutes(vehicle['battery'], electrical)
     return {'speed_m_s': V, 'tilt_deg': math.degrees(tilt), 'thrust_per_rotor_n': thrust, 'rpm': point['rpm'],
             'shaft_power_w': sum(q * point['rpm'] * math.pi / 30 for q in shaft), 'electrical_power_w': electrical,
             'battery_current_a': battery['current_a'], 'battery_voltage_v': battery['voltage_v'], 'throttle': throttle,
@@ -483,7 +543,34 @@ def performance(vehicle, spec, speeds=None):
     if failures and not any(r['controllable'] for r in failures):
         notes.append('No single rotor can fail with hover still controllable (available control authority index 0 for every '
                      'failure): an octocopter or a hexacopter with the PPNNPN spin order tolerates failures')
-    return {'summary': summary, 'flight': rows, 'allocation': A.tolist(), 'full_throttle': top, 'failures': failures, 'notes': notes}
+    # steady-loading tones of the hovering vehicle (Gutin) at 10 m in the loudest direction, the rotors uncorrelated: a lower
+    # bound — the unsteady loading (rotor–rotor and rotor–frame interaction, turbulence) and the broadband noise that
+    # dominate measured multirotor noise are not modelled
+    from . import noise
+    c0 = rotor.fluid.speed_of_sound_m_s
+    angles = np.arange(5.0, 180.0, 5.0)
+    levels = []
+    for angle in angles:
+        rows_ = noise.gutin(hover_point['thrust_n'], hover_point['torque_nm'], hover_point['rpm'], rotor.B, 0.8 * rotor.R, NOISE_DISTANCE_M,
+                            float(angle), 5, c0)
+        levels.append((noise.total_level(rows_, weighted=True, sources=n), noise.total_level(rows_, sources=n), float(angle)))
+    loudest = max(levels)
+    summary['hover_steady_loading_noise_dba'] = loudest[0]
+    summary['hover_steady_loading_noise_db'] = loudest[1]
+    summary['hover_noise_angle_deg'] = loudest[2]
+    summary['blade_passing_frequency_hz'] = rotor.B * hover_point['rpm'] / 60
+    curve = []
+    if battery.get('discharge'):  # terminal voltage along the discharge at the hover power
+        for fraction in np.linspace(0.0, min(0.98, battery['usable_fraction'] + 0.1), 41):
+            try:
+                state = battery_state(battery, hover['electrical_power_w'], fraction * battery['capacity_mah'] / 1000)
+            except DroneError:
+                break
+            curve.append({'charge_used_pct': float(fraction * 100), 'terminal_voltage_v': state['voltage_v'],
+                          'no_load_voltage_v': open_circuit_voltage(battery, fraction * battery['capacity_mah'] / 1000),
+                          'current_a': state['current_a']})
+    return {'summary': summary, 'flight': rows, 'allocation': A.tolist(), 'full_throttle': top, 'failures': failures,
+            'battery_curve': curve, 'notes': notes}
 
 
 # ------------------------------------------------------------------ mission
@@ -518,7 +605,8 @@ def _segment(item, index):
 def mission(vehicle, spec, segments, reserve_pct=20.0):
     """Energy over a mission: each segment flown at its trimmed operating point (climb at its rate, cruise at its
     airspeed against a headwind, hover, descent, payload drop), the charge drawn from the battery, its state of charge
-    and the reserve left at landing. The open-circuit voltage is held constant (no discharge curve)."""
+    and the reserve left at landing. With a discharge curve the voltage falls along the mission (the current and the
+    throttle rise, and the cut-off voltage is checked); without one it stays at the open-circuit value."""
     if not isinstance(segments, list) or not 1 <= len(segments) <= 40:
         raise DroneError('A mission needs 1–40 segments')
     if not 0 <= reserve_pct < 100:
@@ -566,16 +654,35 @@ def mission(vehicle, spec, segments, reserve_pct=20.0):
                 raise DroneError(f'Segment {i + 1}: the headwind is not slower than the airspeed')
             duration = seg['distance_m'] / ground_speed if 'distance_m' in seg else seg['duration_s']
             ground = ground_speed * duration
-        charge = point['battery_current_a'] * duration / 3600
+        # the segment's constant electrical power drawn along the discharge curve: the voltage falls, the current rises
+        power = point['electrical_power_w']
+        steps = 12 if battery.get('discharge') else 1
+        charge, lowest, delivered = 0.0, math.inf, True
+        for _ in range(steps):
+            try:  # midpoint rule in the charge drawn
+                start = battery_state(battery, power, used_ah + charge)
+                state = battery_state(battery, power, used_ah + charge + 0.5 * start['current_a'] * duration / steps / 3600)
+                end = battery_state(battery, power, used_ah + charge + state['current_a'] * duration / steps / 3600)
+            except DroneError:
+                delivered = False
+                break
+            charge += state['current_a'] * duration / steps / 3600
+            lowest = min(lowest, end['voltage_v'])
+        if not delivered or not math.isfinite(lowest):
+            lowest = 0.0
+            notes.append(f'Segment {i + 1}: the battery can no longer deliver {power:.4g} W')
+        throttle = point['throttle'] * point['battery_voltage_v'] / lowest if lowest > 0 else math.inf
+        below_cutoff = bool(battery.get('discharge')) and lowest < battery['discharge']['cutoff_v'] * battery['cells']
         used_ah += charge
-        energy_wh += point['electrical_power_w'] * duration / 3600
+        energy_wh += power * duration / 3600
         clock += duration
         distance += ground
         rows.append({'segment': i + 1, 'kind': seg['kind'], 'duration_s': duration, 'distance_m': ground, 'altitude_m': altitude,
                      'mass_kg': current_vehicle['mass_kg'], 'speed_m_s': seg.get('speed_m_s', 0.0),
-                     'electrical_power_w': point['electrical_power_w'], 'battery_current_a': point['battery_current_a'],
-                     'throttle': point['throttle'], 'motor_current_a': point['motor_current_a'], 'charge_used_ah': charge,
-                     'state_of_charge_pct': (1 - used_ah / capacity_ah) * 100, 'feasible': point['feasible']})
+                     'electrical_power_w': power, 'battery_current_a': charge * 3600 / duration if duration > 0 else 0.0,
+                     'battery_voltage_end_v': lowest, 'throttle': throttle, 'motor_current_a': point['motor_current_a'],
+                     'charge_used_ah': charge, 'state_of_charge_pct': (1 - used_ah / capacity_ah) * 100,
+                     'feasible': point['feasible'] and delivered and throttle <= 1.0 and not below_cutoff})
     if abs(altitude) > 1e-6:
         notes.append(f'The mission ends {altitude:+.3g} m from the take-off altitude')
     remaining = (usable_ah - used_ah) / usable_ah * 100
@@ -586,6 +693,7 @@ def mission(vehicle, spec, segments, reserve_pct=20.0):
                'final_state_of_charge_pct': (1 - used_ah / capacity_ah) * 100,
                'max_throttle': max(r['throttle'] for r in flown) if flown else None,
                'max_motor_current_a': max(r['motor_current_a'] for r in flown) if flown else None,
+               'min_battery_voltage_v': min(r['battery_voltage_end_v'] for r in flown) if flown else None,
                'hover_induced_velocity_m_s': v_hover,
                'feasible': float(all(r['feasible'] for r in rows) and remaining >= reserve_pct)}
     if remaining < 0:

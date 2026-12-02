@@ -193,6 +193,62 @@ exact only near hover: away from it the propeller map of Nova and the motor mode
 (well-formed SDF, one motor per joint, spin directions, the masses add up, the fitted law holds the weight at the hover
 speed) but has not run it in Gazebo here.
 
+### Battery discharge curve
+
+The battery can follow the cell discharge model of O. Tremblay, L.-A. Dessaint and A.-I. Dekkiche, *A generic battery
+model for the dynamic simulation of hybrid electric vehicles*, IEEE VPPC 2007. After a charge $it$ drawn, the no-load
+cell voltage is
+
+$$E = E_0 - K\frac{Q}{Q - it} + A\,e^{-B\,it},$$
+
+and the terminal voltage is $E - R\,i$. The parameters follow from three points of the datasheet curve at a current $i$:
+
+- full charge, $V_\text{full}$;
+- end of the exponential zone, $V_\text{exp}$ after $Q_\text{exp}$;
+- end of the nominal zone, $V_\text{nom}$ after $Q_\text{nom}$.
+
+From these points:
+
+- $A = V_\text{full} - V_\text{exp}$ and $B = 3/Q_\text{exp}$;
+- $K = [V_\text{full} - V_\text{nom} + A(e^{-BQ_\text{nom}} - 1)](Q - Q_\text{nom})/Q_\text{nom}$;
+- $E_0 = V_\text{full} + K + Ri - A$.
+
+The defaults are an illustrative LiPo shape (4.2 V full, 4.0 V after 5 %, 3.6 V after 85 % at 0.2 C, cut-off 3.3 V):
+replace them with the cell's datasheet. At constant power the current rises as the voltage falls:
+
+- **endurance** and **range** integrate the charge along the curve;
+- the **mission** integrates each segment (midpoint rule) and reports the voltage at its end, the throttle needed to
+  hold the rotor speed at that voltage, and the cut-off.
+
+The Power section draws the voltage in hover against the charge used. With no curve the voltage stays at the nominal
+value. Tests: the curve passes through the datasheet points and falls monotonically; a hover as long as the computed
+endurance empties the usable charge; along a mission the voltage falls while the current and the throttle rise.
+
+### Propeller noise
+
+The steady-loading tones of the rotors follow Gutin's formula (NACA TM 1195):
+
+$$p_m = \frac{mB\Omega}{2\sqrt2\,\pi c_0 r}\left|T\cos\theta - \frac{Q c_0}{\Omega R_e^2}\right| J_{mB}\!\left(\frac{mB\Omega R_e\sin\theta}{c_0}\right),$$
+
+for the harmonics of the blade-passing frequency, with thrust and torque at $R_e = 0.8R$. The drone performance reports
+the hover level at 10 m in the loudest direction, with the rotors as uncorrelated sources. The *Propeller noise* block
+gives the directivity of one propeller at its operating point. Levels are referred to 20 µPa and A-weighted per
+IEC 61672-1.
+
+The check is independent: the same source integrated in the time domain gives the same harmonics in the far field
+(rotating point forces, Lowson's formula at retarded time). The other checks:
+
+- no tone on the axis;
+- the loudest direction lies behind the disk plane;
+- −6 dB per doubling of distance;
+- +10 log₁₀ n for n rotors;
+- the A-weighting at 100 Hz, 1 kHz and 10 kHz.
+
+**This is a lower bound.** Thickness noise, unsteady loading (rotor–rotor and rotor–frame interaction, turbulence) and
+broadband noise are not modelled, and they dominate measured multirotor noise at the low tip Mach numbers of drones.
+The value serves for the blade-passing frequency, the directivity and the trends with tip speed and blade number, not
+as a certification level.
+
 ### Checks
 
 `backend/tests/test_drone.py`, LQR: the 60° margin with ideal actuators; a higher tuning raises the crossover and lowers
@@ -210,5 +266,5 @@ endurance; translational lift in the forward-flight sweep; coaxial power above t
 
 ### Next
 
-battery discharge curve in the mission; motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; tonal noise; validation against public propeller measurements;
+motor and battery state during the simulation; fixed-wing VTOL; arm and frame modes against the motor frequencies; unsteady-loading and broadband noise; validation against public propeller measurements;
 a controller in the Gazebo export (PX4/ArduPilot SITL bridge).
