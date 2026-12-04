@@ -35,12 +35,15 @@ class DroneServiceError(ValueError):
     pass
 
 
+ACOUSTICS = {'distance_m': 10.0, 'speed_m_s': 0.0, 'tripped': False, 'trailing_edge_thickness_pct': 0.0}
+
+
 def default():
     propeller = rotors.DEFAULTS['propeller']
     return {'propeller': {'source': 'design', 'geometry': copy.deepcopy(propeller['geometry']), 'section': copy.deepcopy(propeller['section'])},
             'motor': copy.deepcopy(BLOCKS['drone_motor']['defaults']), 'battery': copy.deepcopy(BLOCKS['drone_battery']['defaults']),
             'vehicle': copy.deepcopy(BLOCKS['multirotor']['defaults']), 'control': copy.deepcopy(BLOCKS['flight_controller']['defaults']),
-            'scenario': dict(SCENARIO), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
+            'scenario': dict(SCENARIO), 'acoustics': dict(ACOUSTICS), 'speeds_m_s': copy.deepcopy(BLOCKS['drone_performance']['defaults']['speeds_m_s'])}
 
 
 def _section(airfoil):
@@ -99,6 +102,70 @@ def performance(config, canonical=None, airfoil=None):
             'notes': notes + out['notes'],
             'vehicle': {k: vehicle[k] for k in ('configuration', 'label', 'rotors', 'arm_length_m', 'mass_kg', 'mass_breakdown_kg',
                                                  'inertia_kg_m2', 'inertia_estimated')}}
+
+
+def acoustics(config, canonical=None, airfoil=None):
+    """Noise of the vehicle at one flight condition (hover or forward flight at a speed): directivity in the vertical plane
+    through the flight direction, spectrum in the loudest direction and the level against distance. Each rotor by
+    Formulation 1A (tones) and Brooks–Pope–Marcolini (broadband); the rotors added as uncorrelated sources."""
+    from nova.physics import noise
+    a = {**ACOUSTICS, **(config.get('acoustics') or {})}
+    distance, V = float(a['distance_m']), float(a['speed_m_s'])
+    te = float(a['trailing_edge_thickness_pct'] or 0.0)
+    if not 0.5 <= distance <= 1000:
+        raise DroneServiceError('The observer distance must be in 0.5–1000 m')
+    if not 0 <= V <= 60:
+        raise DroneServiceError('The speed must be in 0–60 m/s')
+    if not 0 <= te <= 5:
+        raise DroneServiceError('The trailing-edge thickness must be in 0–5 % of the chord')
+    try:
+        spec, notes = propeller_spec(config, canonical, airfoil)
+        vehicle = _vehicle(config)
+        rotor = drone.Rotor(spec)
+        point = drone._flight_point(vehicle, rotor, V)
+        tilt = math.radians(point['tilt_deg'])
+        V_n, V_t = V * math.sin(tilt), V * math.cos(tilt)
+        field = rotor.field(point['rpm'], V_n, V_t)
+    except (drone.DroneError, ValueError, KeyError) as exc:
+        raise DroneServiceError(str(exc)) from exc
+    n = len(vehicle['rotors'])
+    many = 10 * math.log10(n)
+    directivity, spectra = [], []
+    # angle from the vertical above the vehicle, in the plane of the flight direction; 180° is straight below.
+    # The disk frame is tilted with the vehicle: the observer is placed in the ground frame and turned into it.
+    for theta in range(10, 360, 10):
+        th = math.radians(theta)
+        ground = np.array([math.sin(th), 0.0, math.cos(th)])  # x forward, z up
+        # rotor.field axes: thrust along +z, the hub moving along −x; the disk is tilted nose down by the trim tilt
+        forward = ground[0] * math.cos(tilt) - ground[2] * math.sin(tilt)
+        disk = np.array([-forward, 0.0, ground[0] * math.sin(tilt) + ground[2] * math.cos(tilt)])
+        out = noise.rotor_noise(field, point['rpm'], distance * disk, V_n=V_n, V_t=V_t, harmonics=8, tripped=bool(a['tripped']),
+                                te_thickness_ratio=te / 100, chordwise=10, steps=180, broadband_azimuths=8)
+        directivity.append({'angle_deg': float(theta), 'tonal_dba': out['tonal_dba'] + many, 'broadband_dba': out['broadband_dba'] + many,
+                            'overall_dba': out['overall_dba'] + many, 'overall_db': out['overall_db'] + many})
+        spectra.append(out)
+        if V == 0 and theta >= 180:  # hover is symmetric front to back
+            break
+    loudest = max(range(len(directivity)), key=lambda i: directivity[i]['overall_dba'])
+    peak = spectra[loudest]
+    spectrum = {'tones': [{**{k: r[k] for k in ('harmonic', 'frequency_hz', 'thickness_db', 'loading_db')}, 'spl_db': r['spl_db'] + many}
+                          for r in peak['tones']],
+                'bands': [{'frequency_hz': float(f), 'spl_db': float(v) + many} for f, v in zip(peak['bands_hz'], peak['broadband_db'])],
+                'sources': {k: float(10 * np.log10(np.sum(10 ** (np.asarray(v) / 10)))) + many for k, v in peak['broadband_sources_db'].items()}}
+    top = directivity[loudest]['overall_dba']
+    below = next((r['overall_dba'] for r in directivity if r['angle_deg'] == 180.0), None)
+    by_distance = [{'distance_m': d, 'overall_dba': top - 20 * math.log10(d / distance)} for d in (2, 5, 10, 20, 50, 100, 200, 500)]
+    dominant = max(spectrum['sources'], key=spectrum['sources'].get) if spectrum['sources'] else None
+    values = {'speed_m_s': V, 'rpm': point['rpm'], 'tilt_deg': point['tilt_deg'], 'rotors': n, 'blade_passing_hz': rotor.B * point['rpm'] / 60,
+              'overall_dba': top, 'loudest_angle_deg': directivity[loudest]['angle_deg'], 'below_dba': below,
+              'tonal_dba': max(r['tonal_dba'] for r in directivity), 'broadband_dba': max(r['broadband_dba'] for r in directivity),
+              'distance_m': distance, 'dominant_broadband_source': dominant}
+    notes = notes + [f'{"Hover" if V == 0 else f"Forward flight at {V:g} m/s"}, {point["rpm"]:.0f} rpm: {n} rotors as uncorrelated sources '
+                     f'(+{many:.1f} dB) at the vehicle centre; tones by Formulation 1A (Farassat, NASA TM-2007-214853), broadband '
+                     'self-noise by Brooks, Pope and Marcolini (NASA RP-1218).',
+                     'Level against distance by spherical spreading only (no air absorption or ground reflection). Not modelled: '
+                     'rotor–rotor and rotor–frame interaction, ingested turbulence, motor noise.']
+    return {'values': values, 'directivity': directivity, 'spectrum': spectrum, 'by_distance': by_distance, 'notes': notes}
 
 
 WAYPOINT_KEYS = ('north_m', 'east_m', 'altitude_m', 'yaw_deg')

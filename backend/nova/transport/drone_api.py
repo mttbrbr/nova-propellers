@@ -73,6 +73,15 @@ def drone_performance(simulation_id: str, request: DroneRunRequest):
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.post('/acoustics')
+def drone_acoustics(simulation_id: str, request: DroneRunRequest):
+    _simulation(simulation_id)
+    try:
+        return service.acoustics(_config(simulation_id, request), request.canonical, request.airfoil)
+    except service.DroneServiceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post('/flight')
 def drone_flight(simulation_id: str, request: DroneRunRequest):
     _simulation(simulation_id)

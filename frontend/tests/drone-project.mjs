@@ -22,7 +22,7 @@ try {
   await page.getByRole('dialog', { name: 'What are you designing?' }).getByRole('button', { name: /^Drone/ }).click();
   await shot('drone-type');
   await confirmProjectType(page, 'Drone');
-  for (const name of ['System', 'Rotor', 'Power', 'Structure', 'Dynamics', 'Workflow']) {
+  for (const name of ['System', 'Rotor', 'Power', 'Structure', 'Dynamics', 'Acoustics', 'Workflow']) {
     await rail.getByRole('button', { name, exact: true }).waitFor();
   }
   assert.equal(await rail.getByRole('button', { name: 'Vehicle', exact: true }).count(), 0);  // same sections for every type
@@ -43,7 +43,6 @@ try {
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
   await page.getByText('Hover endurance', { exact: true }).waitFor({ timeout: 90000 });
   await page.getByText('Control authority at hover', { exact: true }).waitFor();
-  await page.getByText(/^Hover noise at /).first().waitFor({ timeout: 10000 });
   await page.getByText('Rotor failure tolerance', { exact: true }).waitFor();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export to Gazebo (SDF)', exact: true }).click();
@@ -68,6 +67,7 @@ try {
   await page.getByText(/^Same scenario, both architectures/).waitFor({ timeout: 120000 });
   await page.getByText('Roll input phase margin', { exact: true }).waitFor();
   await shot('drone-control');
+
   // waypoint scenario: the default square, flown through the reference model with speed feed-forward
   await page.getByRole('group', { name: 'Scenario', exact: true }).getByRole('button', { name: 'Waypoints', exact: true }).click();
   await page.getByLabel('t s 5', { exact: true }).waitFor();
@@ -77,6 +77,11 @@ try {
   await page.getByText('Tracking error (RMS)', { exact: true }).first().waitFor({ timeout: 180000 });
   await page.getByText(/^Ground track \(north against east\)/).first().waitFor();
   await shot('drone-waypoints');
+  await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute noise', exact: true }).click();
+  await page.getByText('Straight below', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText(/^Level against distance/).first().waitFor();
+  await shot('drone-acoustics');
   assert.deepEqual(errors, []);
   console.log('drone project journey passed');
 } finally {

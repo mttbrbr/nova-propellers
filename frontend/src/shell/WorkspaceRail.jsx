@@ -1,30 +1,31 @@
-import { Database, Fan, FlaskConical, Gauge, GitBranch, GitCompareArrows, Settings, Ship, Wrench, Zap } from 'lucide-react';
+import { AudioLines, Database, Fan, FlaskConical, Gauge, GitBranch, GitCompareArrows, Settings, Ship, Wrench, Zap } from 'lucide-react';
 import { IconButton } from '../ui/controls.jsx';
 
-// Every project type has the same six sections, in the same order and with the same icon; only their content changes
+// Every project type has the same seven sections, in the same order and with the same icon; only their content changes
 // (a section without content for a type stays, with a note). The shared workspaces follow.
-export const SECTIONS = ['system', 'design', 'power', 'structure', 'dynamics', 'workflow'];
+export const SECTIONS = ['system', 'design', 'power', 'structure', 'dynamics', 'acoustics', 'workflow'];
 const BASE = {
   system: { label: 'System', icon: Ship },
   design: { label: 'Rotor', icon: Fan },
   power: { label: 'Power', icon: Zap },
   structure: { label: 'Structure', icon: Wrench },
   dynamics: { label: 'Dynamics', icon: Gauge },
+  acoustics: { label: 'Acoustics', icon: AudioLines },
   workflow: { label: 'Workflow', icon: GitBranch },
 };
 // What each section holds for each project type (shown as the tooltip detail and in the section notes).
 export const SECTION_CONTENT = {
   hawt: { system: 'Site and turbine', design: 'Rotor design and analysis', power: 'Drivetrain, power curve and energy',
-    structure: 'Blade, hub, nacelle, tower and foundation', dynamics: 'Control and design loads' },
-  vawt: { system: 'Site and turbine', design: 'Rotor design and analysis', power: 'Energy', structure: 'Blades and struts', dynamics: 'Control and loads' },
+    structure: 'Blade, hub, nacelle, tower and foundation', dynamics: 'Control and design loads', acoustics: 'Rotor noise at the receptors' },
+  vawt: { system: 'Site and turbine', design: 'Rotor design and analysis', power: 'Energy', structure: 'Blades and struts', dynamics: 'Control and loads', acoustics: 'Rotor noise' },
   marine: { system: 'Hull: resistance and interaction', design: 'Propeller design and analysis', power: 'Propulsion and engine',
-    structure: 'Propeller blade', dynamics: 'Wake field and cavitation' },
+    structure: 'Propeller blade', dynamics: 'Wake field and cavitation', acoustics: 'Underwater radiated noise' },
   propeller: { system: 'Requirements', design: 'Propeller design and analysis', power: 'Motor', structure: 'Propeller blade',
-    dynamics: 'Installation and inflow' },
+    dynamics: 'Installation and inflow', acoustics: 'Propeller noise: tones and broadband' },
   drone: { system: 'Vehicle: layout, masses, performance', design: 'Propeller design and analysis', power: 'Motor and battery',
-    structure: 'Propeller blade', dynamics: 'Flight control' },
+    structure: 'Propeller blade', dynamics: 'Flight control', acoustics: 'Vehicle noise in hover and forward flight' },
   workflow: { system: 'Not used in a free workflow', design: 'Rotor design and analysis', power: 'Not used in a free workflow',
-    structure: 'Structure of the open version', dynamics: 'Not used in a free workflow' },
+    structure: 'Structure of the open version', dynamics: 'Not used in a free workflow', acoustics: 'Not used in a free workflow' },
 };
 const SHARED = [
   { id: 'comparisons', label: 'Comparisons', icon: GitCompareArrows, detail: 'Compare runs across projects' },

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { confirmProjectType } from './helpers.mjs';
 
-// A marine project: the same six sections as every type; the propeller run in Rotor creates the version, then the
+// A marine project: the same seven sections as every type; the propeller run in Rotor creates the version, then the
 // hull (System), the propulsion with the B-series comparison and the optimisation workflow (Power), the wake (Dynamics).
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium',
   headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -17,7 +17,7 @@ try {
   if (!await control.isVisible()) await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await control.click();
   await confirmProjectType(page, 'Marine propeller');
-  for (const name of ['System', 'Rotor', 'Power', 'Structure', 'Dynamics', 'Workflow']) await rail.getByRole('button', { name, exact: true }).waitFor();
+  for (const name of ['System', 'Rotor', 'Power', 'Structure', 'Dynamics', 'Acoustics', 'Workflow']) await rail.getByRole('button', { name, exact: true }).waitFor();
   await page.getByText(/run the propeller\s+in the Rotor section/).waitFor();
 
   await rail.getByRole('button', { name: 'Rotor', exact: true }).click();

@@ -288,7 +288,8 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   effect of one rotor (Cheeseman–Bennett).
 - Done: rotor–rotor interference in forward flight (skewed vortex-cylinder wakes, Coleman et al. 1945).
 - Done: fixed-wing VTOL of the lift + cruise kind (quadplane block and template).
-- Next: VTOL page in the Drone project (mockup first), tilt-rotor and tail-sitter VTOLs; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
+- Done: Acoustics as the seventh common section (drone vehicle noise in hover and forward flight; propeller noise).
+- Next: wind-turbine and underwater noise in Acoustics; VTOL page in the Drone project (mockup first), tilt-rotor and tail-sitter VTOLs; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
   measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation

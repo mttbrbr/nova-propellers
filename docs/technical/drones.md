@@ -411,3 +411,19 @@ lift rotors are stopped.
 Tests (`backend/tests/test_vtol.py`): at the best-range point of the polar the induced and zero-lift drags are equal and
 $L/D = \tfrac12\sqrt{\pi e A\!R/C_{D0}}$; the stall speed; the quadplane outflies the quadcopter it is built on; the template
 runs. Not modelled: tilt-rotor and tail-sitter VTOLs, the transition dynamics, the wing structure.
+
+
+## Acoustics section
+
+Every project type has an **Acoustics** section in the rail (the seventh common section). For a drone it computes the
+vehicle at one flight condition, hover or forward flight trimmed as in the performance
+(`POST /api/v2/simulations/{id}/drone/acoustics`, `nova.application.drone.acoustics`):
+
+- each rotor by Formulation 1A (tones) and Brooks–Pope–Marcolini (broadband), with the disk tilted by the trim;
+- the rotors as uncorrelated sources at the vehicle centre ($+10\log_{10} n$);
+- directivity on a circle in the vertical plane through the flight direction (0° above, 180° below; half the circle in
+  hover, which is symmetric front to back), the spectrum in the loudest direction and its broadband sources;
+- the level against distance by spherical spreading only (no air absorption, no ground reflection).
+
+For an air propeller the section shows the noise of the installation run (the operating point and shaft angle of the
+Dynamics section). Wind turbines and marine propellers show the section empty, with a note, until their models arrive.

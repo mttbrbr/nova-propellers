@@ -68,7 +68,7 @@ async function post(endpoint, body) {
 }
 
 // The System, Power and Dynamics sections: their own pages for drone and marine projects, a note for the others.
-const SECTION_PHASES = ['system', 'power', 'dynamics'];
+const SECTION_PHASES = ['system', 'power', 'dynamics', 'acoustics'];
 const PROJECT_TYPES_KEY = 'nova.projectTypes';
 function readProjectTypes() {
   try { return JSON.parse(localStorage.getItem(PROJECT_TYPES_KEY) || '{}') || {}; } catch { return {}; }
@@ -691,9 +691,9 @@ function App() {
   else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     onOpenWorkflow={openWorkflow} />;
-  else if (SECTION_PHASES.includes(phase) && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+  else if (SECTION_PHASES.includes(phase) && phase !== 'acoustics' && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} onOpenWorkflow={openWorkflow} />;
-  else if (SECTION_PHASES.includes(phase) && (projectType === 'hawt' || projectType === 'vawt')) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
+  else if (SECTION_PHASES.includes(phase) && phase !== 'acoustics' && (projectType === 'hawt' || projectType === 'vawt')) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} onOpenWorkflow={openWorkflow} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'propeller') body = <PropellerWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} />;

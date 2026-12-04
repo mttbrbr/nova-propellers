@@ -4,9 +4,10 @@ import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Metric, Notice, SelectField } from '../ui/controls.jsx';
 import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Air-propeller project sections: System = requirements (thrust at flight speeds, limits), Power = motor and supply,
-// Dynamics = installation (flow at an angle to the shaft, noise). The blade is the one of the Rotor section.
+// Dynamics = installation (flow at an angle to the shaft), Acoustics = its noise (same run). The blade is the one of the Rotor section.
 
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
@@ -44,7 +45,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
     const saved = await request(`/v2/simulations/${simulation.id}/propeller`, { config, expected_revision: record.revision ?? null }, 'PUT');
     setRecord(saved); return saved;
   };
-  const run = { system: 'requirements', power: 'motor', dynamics: 'installation' }[view];
+  const run = { system: 'requirements', power: 'motor', dynamics: 'installation', acoustics: 'installation' }[view];
   const act = async () => {
     setBusy(true); setError('');
     try {
@@ -79,13 +80,14 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       <p className="m-0 text-xs text-nv-muted">A constant voltage (bench supply or battery at nominal voltage); the discharge curve is in the Drone projects.</p>
     </Group>
   </> : <>
-    <Group title="Installation" summary={`${formatValue(inst.shaft_angle_deg, 2)}° to the flow`} defaultOpen>
+    <Group title="Installation" summary={`${formatValue(inst.shaft_angle_deg, 2)}° to the flow`} defaultOpen={view === 'dynamics'}>
       <NumberInput label="Shaft angle to the flow" unit="°" value={inst.shaft_angle_deg} onChange={(x) => set('installation', 'shaft_angle_deg', x)} />
       <SelectField label="At the point" value={inst.point || points[points.length - 1]?.name || ''} onChange={(x) => set('installation', 'point', x)}
         options={points.map((p) => [p.name, p.name])} />
       <p className="m-0 text-xs text-nv-muted">A tilted shaft (an aircraft at incidence, a tilted rotor) loads each blade once per revolution.</p>
     </Group>
-    <Group title="Noise" summary={`at ${formatValue(inst.noise_distance_m, 3)} m`}>
+    {view === 'acoustics' && <>
+    <Group title="Noise" summary={`at ${formatValue(inst.noise_distance_m, 3)} m`} defaultOpen>
       <NumberInput label="Observer distance" unit="m" value={inst.noise_distance_m} onChange={(x) => set('installation', 'noise_distance_m', x)} />
       <NumberInput label="Trailing edge thickness" unit="% c" value={inst.trailing_edge_thickness_pct ?? 0}
         onChange={(x) => set('installation', 'trailing_edge_thickness_pct', x)} />
@@ -94,6 +96,7 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       <p className="m-0 text-xs text-nv-muted">Tones from the blade thickness and loads; broadband noise of the blade sections. A trailing edge
         thicker than zero adds its vortex-shedding hum.</p>
     </Group>
+    </>}
   </>;
 
   let centre, side;
@@ -130,36 +133,36 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       <LineChart title="Thrust against throttle" unit="N" xLabel="throttle" xDomain={[0.3, 1]} xTicks={ticks(0.3, 1)} legend
         series={curves.map((c, i) => ({ id: `u${i}`, label: `${formatValue(c.speed_m_s, 3)} m/s`, color: PALETTE[i % PALETTE.length], points: c.rows.map((r) => ({ x: r.throttle, y: r.thrust_n })) }))} />
     </div> : <p className="m-0 text-[13px] text-nv-muted">Compute what the motor and the propeller deliver together, from part to full throttle.</p>;
-  } else {
+  } else if (view === 'dynamics') {
     const v = out?.values;
     const rot = out?.rotation || [];
     centre = out ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Blade thrust, once per revolution" value={`±${formatValue(v.blade_thrust_1p_pct, 3)}`} unit="%" sub={`${v.point}, ${formatValue(v.shaft_angle_deg, 2)}° to the flow`} />
         <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 4)} unit="Hz" sub={`${formatValue(v.rpm, 4)} rpm`} />
+        <Metric label="Thrust" value={formatValue(v.thrust_n, 3)} unit="N" sub="mean over the revolution" />
+      </dl>
+      <LineChart title="Blade thrust around the revolution" unit="N" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 180, 360]}
+        series={[{ id: 'b', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })) }]} />
+    </> : <p className="m-0 text-[13px] text-nv-muted">Solve the propeller at an angle to the flow for the once-per-revolution load.</p>;
+  } else {
+    const v = out?.values;
+    centre = out ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Noise, loudest direction" value={formatValue(v.overall_dba, 3)} unit="dBA"
           sub={`${formatValue(v.loudest_angle_deg, 3)}° from the axis, ${formatValue(v.noise_distance_m, 3)} m`} />
         <Metric label="Tones" value={formatValue(v.tonal_dba, 3)} unit="dBA" sub={`broadband ${formatValue(v.broadband_dba, 3)} dBA`} />
+        <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 4)} unit="Hz" sub={`${formatValue(v.rpm, 4)} rpm`} />
+        <Metric label="Operating point" value={v.point} sub={`${formatValue(v.shaft_angle_deg, 2)}° to the flow`} />
       </dl>
-      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
-        <LineChart title="Blade thrust around the revolution" unit="N" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 180, 360]}
-          series={[{ id: 'b', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })) }]} />
-        <LineChart title="Noise directivity" unit="dBA" xLabel="angle °" xDomain={[0, 180]} xTicks={[0, 90, 180]} legend
-          series={[{ id: 'all', label: 'total', color: ORANGE, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.overall_dba })) },
-            { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.tonal_dba })) },
-            { id: 'bb', label: 'broadband', color: VIOLET, dashed: true, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.broadband_dba })) }]} />
-        <LineChart title={`Spectrum at ${formatValue(v.loudest_angle_deg, 3)}°`} unit="dB" xLabel="Hz" xDomain={[Math.log10(20), Math.log10(20000)]}
-          xTicks={[2, 3, 4]} formatXTick={(x) => ({ 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} legend digits={3}
-          series={[{ id: 'bands', label: 'one-third octave', color: VIOLET, points: out.spectrum.bands.filter((b) => b.spl_db > -20).map((b) => ({ x: Math.log10(b.frequency_hz), y: b.spl_db })) },
-            { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: out.spectrum.tones.filter((t) => t.spl_db > -20).map((t) => ({ x: Math.log10(t.frequency_hz), y: t.spl_db })) }]} />
-      </div>
-    </> : <p className="m-0 text-[13px] text-nv-muted">Solve the propeller at an angle to the flow for the once-per-revolution load and the noise.</p>;
+      <NoiseCharts directivity={out.directivity} spectrum={out.spectrum} angle={v.loudest_angle_deg} />
+    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the noise of the propeller at the chosen operating point.</p>;
   }
-  side = out?.notes ? <Notes notes={out.notes} /> : <p className="m-0 text-xs text-nv-muted">The blade comes from the Rotor section of this version
+  side = out?.notes ? <>{view === 'acoustics' && <SourceTable sources={out.spectrum?.sources} />}<Notes notes={out.notes} /></> : <p className="m-0 text-xs text-nv-muted">The blade comes from the Rotor section of this version
     {canonical?.diameter_m ? ` (Ø ${formatValue(canonical.diameter_m * 1000, 3)} mm, ${canonical.blades} blades)` : ''}.</p>;
 
-  const titles = { system: 'System · requirements', power: 'Power · motor', dynamics: 'Dynamics · installation and inflow' };
-  const labels = { requirements: 'Check requirements', motor: 'Compute motor map', installation: 'Solve installation' };
+  const titles = { system: 'System · requirements', power: 'Power · motor', dynamics: 'Dynamics · installation and inflow', acoustics: 'Acoustics · propeller noise' };
+  const labels = { requirements: 'Check requirements', motor: 'Compute motor map', installation: view === 'acoustics' ? 'Compute noise' : 'Solve installation' };
   return <SectionLayout
     header={<SectionHeader title={titles[view]} context={context} kind="propeller" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={null} runLabel={labels[run]} onRun={act} />}

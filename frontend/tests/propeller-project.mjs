@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { confirmProjectType } from './helpers.mjs';
 
 // An air-propeller project: the blade designed and run in Rotor creates the version, then the requirements (System),
-// the motor map (Power) and the installation at an angle to the flow (Dynamics).
+// the motor map (Power), the installation at an angle to the flow (Dynamics) and its noise (Acoustics).
 const browser = await chromium.launch({ executablePath: process.env.NOVA_CHROMIUM_PATH === 'managed' ? undefined : process.env.NOVA_CHROMIUM_PATH || '/usr/bin/chromium',
   headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
@@ -36,9 +36,12 @@ try {
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: 'Solve installation', exact: true }).click();
   await page.getByText('Blade thrust, once per revolution', { exact: true }).waitFor({ timeout: 60000 });
-  await page.getByText('Noise, loudest direction', { exact: true }).waitFor({ timeout: 10000 });
-  await page.getByText(/^Spectrum at /).first().waitFor({ timeout: 10000 });
   await shot('propeller-dynamics');
+  await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute noise', exact: true }).click();
+  await page.getByText('Noise, loudest direction', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText(/^Spectrum at /).first().waitFor({ timeout: 10000 });
+  await shot('propeller-acoustics');
   assert.deepEqual(errors, []);
   console.log('propeller project journey passed');
 } finally {

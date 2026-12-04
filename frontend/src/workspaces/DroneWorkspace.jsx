@@ -4,6 +4,7 @@ import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
 import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
 // and its closed-loop flight. The propeller is the one of the Propeller (Design) section, or a parametric one.
@@ -121,6 +122,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [gazebo, setGazebo] = useState(null);
   const [flight, setFlight] = useState(null);
   const [compare, setCompare] = useState(false);
+  const [acoustics, setAcoustics] = useState(null);
 
   const load = useCallback(async () => {
     if (!simulation?.id) return;
@@ -153,7 +155,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     setBusy(true); setError('');
     try {
       if (dirty || record.revision == null) await save();
-      if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
+      if (kind === 'acoustics') setAcoustics(await request(`/v2/simulations/${simulation.id}/drone/acoustics`, body));
+      else if (kind === 'flight') setFlight(await request(`/v2/simulations/${simulation.id}/drone/flight`, { ...body, compare }));
       else setPerformance(await request(`/v2/simulations/${simulation.id}/drone/performance`, body));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
@@ -178,7 +181,25 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const summary = performance?.summary;
   const masses = performance?.vehicle?.mass_breakdown_kg;
   const parametric = p.source === 'parametric';
-  const runKind = view === 'control' ? 'flight' : 'performance';
+  const runKind = view === 'control' ? 'flight' : view === 'acoustics' ? 'acoustics' : 'performance';
+  const ac = config.acoustics || { distance_m: 10, speed_m_s: 0, tripped: false, trailing_edge_thickness_pct: 0 };
+  const setAc = (key, value) => setConfig((cfg) => ({ ...cfg, acoustics: { ...ac, [key]: value } }));
+
+  const acousticsSheet = <>
+    <Group title="Flight condition" summary={ac.speed_m_s ? `forward flight at ${formatValue(ac.speed_m_s, 3)} m/s` : 'hover'} defaultOpen>
+      <NumberInput label="Airspeed" unit="m/s" value={ac.speed_m_s} onChange={(x) => setAc('speed_m_s', x ?? 0)} />
+      <p className="m-0 text-xs text-nv-muted">0 for hover; in forward flight the vehicle is trimmed (tilt, rotor speed) as in the performance.</p>
+    </Group>
+    <Group title="Observer" summary={`${formatValue(ac.distance_m, 3)} m from the vehicle`} defaultOpen>
+      <NumberInput label="Distance" unit="m" value={ac.distance_m} onChange={(x) => setAc('distance_m', x)} />
+      <p className="m-0 text-xs text-nv-muted">Observers on a circle in the vertical plane through the flight direction: 0° above, 180° below.</p>
+    </Group>
+    <Group title="Blade surface" summary={`${ac.tripped ? 'tripped' : 'natural'} · trailing edge ${formatValue(ac.trailing_edge_thickness_pct, 2)} % c`}>
+      <NumberInput label="Trailing edge thickness" unit="% c" value={ac.trailing_edge_thickness_pct} onChange={(x) => setAc('trailing_edge_thickness_pct', x ?? 0)} />
+      <SelectField label="Boundary layer" value={ac.tripped ? 'tripped' : 'natural'} onChange={(x) => setAc('tripped', x === 'tripped')}
+        options={[['natural', 'Natural transition'], ['tripped', 'Tripped (rough)']]} />
+    </Group>
+  </>;
 
   const vehicleSheet = <>
     <Group title="Layout" summary={CONFIGURATIONS.find(([id]) => id === v.configuration)?.[1]} defaultOpen>
@@ -333,7 +354,18 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
 
   const margins = flight?.margins;
   const metrics = flight?.metrics;
-  const centre = view === 'control'
+  const av = acoustics?.values;
+  const centre = view === 'acoustics'
+    ? (acoustics ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Noise, loudest direction" value={formatValue(av.overall_dba, 3)} unit="dBA" sub={`${formatValue(av.loudest_angle_deg, 3)}° from above, ${formatValue(av.distance_m, 3)} m`} />
+        <Metric label="Straight below" value={av.below_dba == null ? '—' : formatValue(av.below_dba, 3)} unit="dBA" sub={`${av.rotors} rotors`} />
+        <Metric label="Tones" value={formatValue(av.tonal_dba, 3)} unit="dBA" sub={`blade passing ${formatValue(av.blade_passing_hz, 4)} Hz`} />
+        <Metric label="Broadband" value={formatValue(av.broadband_dba, 3)} unit="dBA" sub={av.speed_m_s ? `${formatValue(av.speed_m_s, 3)} m/s · tilt ${formatValue(av.tilt_deg, 2)}°` : `hover · ${formatValue(av.rpm, 4)} rpm`} />
+      </dl>
+      <NoiseCharts directivity={acoustics.directivity} spectrum={acoustics.spectrum} angle={av.loudest_angle_deg} angleLabel="from above °" byDistance={acoustics.by_distance} />
+    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the noise of the vehicle in hover or in forward flight.</p>)
+    : view === 'control'
     ? (flight ? <>
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label={flight.architecture === 'lqr' ? 'Roll input phase margin' : 'Roll rate phase margin'} value={formatValue(margins.roll_rate_phase_margin_deg, 3)} unit="°" sub={`at ${formatValue(margins.roll_rate_crossover_hz, 3)} Hz`} />
@@ -360,13 +392,13 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       {performanceCharts(performance)}
     </> : <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance and forward flight.</p>);
 
-  const notes = (view === 'control' ? flight?.notes : performance?.notes) || [];
-  const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control' };
+  const notes = (view === 'control' ? flight?.notes : view === 'acoustics' ? acoustics?.notes : performance?.notes) || [];
+  const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control', acoustics: 'Acoustics · vehicle noise' };
   return <SectionLayout
     header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
-      runLabel={runKind === 'flight' ? 'Simulate' : 'Compute performance'} onRun={() => act(runKind)} />}
-    sheet={view === 'vehicle' ? vehicleSheet : view === 'propulsion' ? propulsionSheet : controlSheet}
+      runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} />}
+    sheet={view === 'vehicle' ? vehicleSheet : view === 'propulsion' ? propulsionSheet : view === 'acoustics' ? acousticsSheet : controlSheet}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>
         <div className="grid place-items-center rounded-lg border border-nv-line bg-nv-chrome p-3"><TopView configuration={v.configuration} /></div>
@@ -376,11 +408,11 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
             Q = {formatValue(gazebo.constants.moment_constant, 3)} T; motors on {gazebo.constants.command_topic} (rad/s).</span>}
         </div>}
         <p className="m-0 text-xs text-nv-muted">Nose up; orange rotors turn counter-clockwise seen from above, cyan clockwise; dashed: the lower rotor of a coaxial pair.</p>
-        {masses && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+        {view !== 'acoustics' && masses && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Mass breakdown</span>
           {Object.entries(masses).map(([k, x]) => <span key={k} className="flex justify-between text-nv-muted">{k}<span className="font-mono text-nv-ink">{formatValue(x * 1000, 4)} g</span></span>)}
         </div>}
-        {summary?.rotor_failures_controllable != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+        {view !== 'acoustics' && summary?.rotor_failures_controllable != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Rotor failure tolerance</span>
           <span className="text-nv-muted">{summary.rotor_failures_controllable} of {summary.rotors} single failures keep hover controllable</span>
           <span className="flex flex-wrap gap-1.5">{(performance.failures || []).map((r) => <span key={r.failed_rotor}
@@ -388,7 +420,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
             title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
           <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
         </div>}
-        {summary?.frame_modes && <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${summary.frame_modes_in_band ? 'border-nv-warn/50' : 'border-nv-line'}`}>
+        {view !== 'acoustics' && summary?.frame_modes && <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${summary.frame_modes_in_band ? 'border-nv-warn/50' : 'border-nv-line'}`}>
           <span className="font-medium text-nv-ink-strong">Frame modes</span>
           {summary.frame_modes.slice(0, 6).map((r, i) => <span key={i} className="flex justify-between text-nv-muted">{r.kind}, {r.pattern}
             <span className={`font-mono ${r.in_band ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{formatValue(r.frequency_hz, 3)} Hz</span></span>)}
@@ -396,7 +428,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
           <span className="flex justify-between text-nv-muted">arm root at full thrust<span className="font-mono text-nv-ink">{formatValue(summary.arm_root_stress_mpa, 3)} MPa · {formatValue(summary.arm_tip_deflection_mm, 2)} mm{summary.arm_safety_factor != null ? ` · SF ${formatValue(summary.arm_safety_factor, 2)}` : ''}</span></span>
           <span className="text-xs text-nv-muted">Free vehicle: rigid body, tube arms, motors above the arm tips. Highlighted modes lie in a rotor band.</span>
         </div>}
-        {summary?.vortex_ring_descent_m_s && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+        {view !== 'acoustics' && summary?.vortex_ring_descent_m_s && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Descent and ground</span>
           <span className="flex justify-between text-nv-muted">vortex-ring state, vertical<span className="font-mono text-nv-ink">{formatValue(summary.vortex_ring_descent_m_s[0], 2)}–{formatValue(summary.vortex_ring_descent_m_s[1], 2)} m/s</span></span>
           {summary.ground_effect.filter((r) => [0.5, 1, 2].includes(r.height_over_radius)).map((r) => <span key={r.height_over_radius} className="flex justify-between text-nv-muted">
@@ -404,15 +436,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
           <span className="text-xs text-nv-muted">Descend vertically slower than the lower bound, or with forward speed (Johnson, NASA TP-2005-213477).
             Ground effect of one rotor (Cheeseman–Bennett); heights of the rotor above the ground.</span>
         </div>}
-        {summary?.hover_noise_dba != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-          <span className="font-medium text-nv-ink-strong">Hover noise at {formatValue(summary.noise_distance_m, 3)} m</span>
-          <span className="flex justify-between text-nv-muted">loudest direction<span className="font-mono text-nv-ink">{formatValue(summary.hover_noise_dba, 3)} dBA · {formatValue(summary.hover_noise_angle_deg, 3)}°</span></span>
-          <span className="flex justify-between text-nv-muted">tones<span className="font-mono text-nv-ink">{formatValue(summary.hover_tonal_dba, 3)} dBA · {formatValue(summary.blade_passing_frequency_hz, 3)} Hz</span></span>
-          <span className="flex justify-between text-nv-muted">broadband<span className="font-mono text-nv-ink">{formatValue(summary.hover_broadband_dba, 3)} dBA</span></span>
-          <span className="text-xs text-nv-muted">Rotors uncorrelated; tones from blade thickness and loading, broadband self-noise of the blade
-            sections. Rotor–rotor and rotor–frame interaction are not modelled.</span>
-        </div>}
-        {summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+        {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
+        {view !== 'acoustics' && summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Control authority at hover</span>
           <span className="flex justify-between text-nv-muted">roll<span className="font-mono text-nv-ink">{formatValue(summary.max_roll_moment_nm, 3)} N·m</span></span>
           <span className="flex justify-between text-nv-muted">pitch<span className="font-mono text-nv-ink">{formatValue(summary.max_pitch_moment_nm, 3)} N·m</span></span>

@@ -514,3 +514,20 @@ def test_vortex_ring_band_and_ground_effect():
     assert rows[3.0]['thrust_gain_pct'] < rows[0.5]['thrust_gain_pct']
     out = drone.performance(drone.vehicle_record(FRAME, MOTOR, BATTERY), SPEC, [0.0])['summary']
     assert out['vortex_ring_descent_m_s'][0] == pytest.approx(0.45 * out['hover_induced_velocity_m_s'])
+
+
+def test_vehicle_acoustics_service():
+    """Hover is symmetric front to back (half the circle); forward flight sweeps the whole circle; four uncorrelated rotors
+    add 6 dB to one; the level falls 6 dB per doubling of distance."""
+    from nova.application import drone as service
+    c = service.default()
+    c['propeller']['source'] = 'parametric'
+    hover = service.acoustics(c)
+    assert hover['directivity'][-1]['angle_deg'] == 180.0 and hover['values']['rotors'] == 4
+    d = {r['distance_m']: r['overall_dba'] for r in hover['by_distance']}
+    assert d[20] == pytest.approx(d[10] - 20 * math.log10(2))
+    c['acoustics'] = {**c['acoustics'], 'speed_m_s': 10.0}
+    cruise = service.acoustics(c)
+    assert cruise['directivity'][-1]['angle_deg'] == 350.0 and cruise['values']['tilt_deg'] > 0
+    with pytest.raises(service.DroneServiceError):
+        service.acoustics({**c, 'acoustics': {'distance_m': 0.1}})

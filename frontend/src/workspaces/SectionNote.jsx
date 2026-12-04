@@ -24,7 +24,7 @@ export default function SectionNote({ projectType = 'propeller', section, onOpen
   const templates = (TEMPLATES[projectType] || {})[section] || [];
   const free = projectType === 'workflow';
   return <div className="mx-auto mt-16 flex w-full max-w-2xl flex-col gap-4 p-6">
-    <h2 className="m-0 text-lg font-semibold text-nv-ink-strong">{{ system: 'System', power: 'Power', dynamics: 'Dynamics' }[section]} · {content}</h2>
+    <h2 className="m-0 text-lg font-semibold text-nv-ink-strong">{{ system: 'System', power: 'Power', dynamics: 'Dynamics', acoustics: 'Acoustics' }[section]} · {content}</h2>
     <p className="m-0 text-[13px] leading-relaxed text-nv-muted">
       {free ? 'A free-workflow project has no guided sections: build the study in the Workflow section.'
         : 'This section does not have its own page for this project type yet. Every project type keeps the same sections in the same order, so it stays here; '
