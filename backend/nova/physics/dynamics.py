@@ -42,7 +42,6 @@ from . import coupled, modal, rotors
 from .axial import _state
 from .sections import lift_slope, zero_lift_angle
 
-
 INDUCTION_TSR = (0.5, 1.5)  # tip-speed ratios between which the BEMT induction fades in (parked / idling rotor)
 
 

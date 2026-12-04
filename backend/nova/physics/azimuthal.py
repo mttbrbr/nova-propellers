@@ -31,7 +31,7 @@ import math
 import numpy as np
 
 from . import wake as upstream
-from .axial import EPS, _flow, _solve_points
+from .axial import _flow, _solve_points
 from .corrections import AxialCorrections
 from .sections import lift_slope, zero_lift_angle
 

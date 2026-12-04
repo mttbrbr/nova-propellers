@@ -1,9 +1,6 @@
 """Composite layup: classical lamination theory, components, equivalence with the thin-wall layup, CalculiX deck."""
 import copy
-import math
 import unittest
-
-import numpy as np
 
 from nova.blocks import engine, fem
 from nova.physics import blade_shell, rotors

@@ -276,8 +276,10 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    // The design sheet keeps every stage at hand, so the preview follows edits in any of them.
-    if (!stageIds.includes(phase) || rotorFamily !== 'propeller' || geometryStamp === geometryKey) return undefined;
+    // The design sheet keeps every stage at hand, so the preview follows edits in any of them; the drone and propeller
+    // sections use the blade too, so a project opened straight into one of them (e.g. back from an optimisation) gets it.
+    const bladeSections = SECTION_PHASES.includes(phase) || phase === 'structure';
+    if (!(stageIds.includes(phase) || bladeSections) || rotorFamily !== 'propeller' || geometryStamp === geometryKey) return undefined;
     const timer = window.setTimeout(() => generatePreview(payload, geometryKey), geometryStamp ? 350 : 0);
     return () => window.clearTimeout(timer);
     // The geometry key captures every field that changes the generated blade.
@@ -685,7 +687,12 @@ function App() {
   })} />;
   // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
-  else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} />;
+  else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} onApplied={async (out) => {
+    // reopen the version holding the optimum (a new one when the run version was locked) and its section
+    const projectId = workbench.current?.projectId();
+    if (projectId) await workbench.current.openProjectById(projectId, out.simulation_id);
+    go(out.origin.view);
+  }} />;
   else if (phase === 'structure' && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view="structure" canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     onOpenWorkflow={openWorkflow} />;

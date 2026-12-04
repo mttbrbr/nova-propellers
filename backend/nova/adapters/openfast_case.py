@@ -379,7 +379,7 @@ Nova blade: span from the blade root, straight blade, no sweep or curvature.
 
 
 def _airfoil(name, reynolds, cl, cd):
-    table = '\n'.join(f'{a:10.2f} {l:10.5f} {d:10.5f}' for a, l, d in zip(GRID_DEG, cl, cd))
+    table = '\n'.join(f'{a:10.2f} {lift:10.5f} {d:10.5f}' for a, lift, d in zip(GRID_DEG, cl, cd))
     return f"""! ------------ AirfoilInfo v1.01.x Input File ----------------------------------
 ! {name}: Nova polar evaluated at Re = {reynolds:.4g}; columns Alpha, Cl, Cd (no pitching moment).
 ! ------------------------------------------------------------------------------
@@ -416,7 +416,6 @@ def _elastodyn(blades, tip, hub, rpm, pitch, hub_record, nacelle, tower, blade, 
     outputs = ''.join(f'"{name}"\n' for name in ED_OUTPUTS)
     hub_cm, tilt = hub_record['cm_downwind_m'], nacelle['shaft_tilt_deg']
     tower_top = tower['base_height_m'] + tower['height_m']
-    row = lambda value, key, text: f'{value}   {key}  - {text}'  # noqa: E731
     return f"""------- ELASTODYN for OpenFAST INPUT FILE -------------------------------------------
 Nova flexible rotor: prescribed rotor speed, blade and tower modes from the supplied distributions.
 ---------------------- SIMULATION CONTROL --------------------------------------

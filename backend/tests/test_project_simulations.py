@@ -95,6 +95,7 @@ class ProjectSimulationTests(unittest.TestCase):
 
     def test_viterna_extends_the_polar_only_beyond_the_samples(self):
         import numpy as np
+
         from nova.core.polars import PolarProvider, ViternaPolar
         base = PolarProvider(self.asset['points'], self.asset['mach'], self.asset['ncrit'])
         extended = ViternaPolar(base)

@@ -75,16 +75,6 @@ def lifetime_damage(damage, duration_s, *, lifetime_years=20.0, occurrence=1.0, 
     return damage * seconds / duration_s
 
 
-def histogram(cycles, bins=10):
-    if not cycles:
-        return []
-    ranges = np.array([c[0] for c in cycles])
-    counts = np.array([c[2] for c in cycles])
-    edges = np.linspace(0.0, ranges.max() * (1 + 1e-12) if ranges.max() > 0 else 1.0, bins + 1)
-    index = np.clip(np.searchsorted(edges, ranges, side='right') - 1, 0, bins - 1)
-    return [{'range_from': float(edges[i]), 'range_to': float(edges[i + 1]), 'cycles': float(counts[index == i].sum())} for i in range(bins)]
-
-
 def statistics(x, *, m, duration_s, frequency_hz=1.0):
     x = np.asarray(x, float)
     if not np.all(np.isfinite(x)):

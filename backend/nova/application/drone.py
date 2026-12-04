@@ -396,3 +396,28 @@ def gazebo_world(config, canonical=None, airfoil=None, name='nova_drone'):
                      'PX4 or ArduPilot connects there. Not run in Gazebo by Nova: open the world with gz sim.']
     return {'sdf': text, 'constants': constants, 'notes': notes, 'filename': f'{name}.sdf'}
 
+
+
+def apply_optimum(config, block_settings, spec):
+    """The drone record with the optimum of its workflow: motor, battery and vehicle settings; the battery mass follows a
+    new capacity at the pack's specific energy (as in the optimisation); the propeller geometry when it is parametric."""
+    from nova.application import optimum
+
+    def battery(cfg, path, value):
+        b = cfg.setdefault('battery', {})
+        if path == 'capacity_mah' and b.get('mass_kg') and b.get('capacity_mah'):
+            b['mass_kg'] = float(b['mass_kg']) * float(value) / float(b['capacity_mah'])
+        optimum.set_path(b, path, value)
+    config, applied, skipped = optimum.apply_settings(config, block_settings, {'battery': battery, 'motor': 'motor', 'vehicle': 'vehicle'})
+    changes, notes = {}, []
+    propeller = config.get('propeller') or {}
+    if spec:
+        current = propeller_spec(config)[0] if propeller.get('source') == 'parametric' else None
+        found = optimum.spec_changes(current or {}, spec, ('geometry',)) if current else {}
+        if propeller.get('source') == 'parametric':
+            for path, value in found.items():
+                optimum.set_path(config['propeller'], path, value)
+                applied.append(f'propeller.{path}')
+        elif spec.get('geometry'):
+            notes.append('The propeller of the Propeller section is not changed: its blade is edited there.')
+    return {'config': config, 'applied': applied, 'skipped': skipped, 'spec_changes': changes, 'notes': notes}

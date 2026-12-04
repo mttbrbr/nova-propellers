@@ -7,8 +7,7 @@ curve (Cp–λ for turbines, K_T/K_Q/η–J for propellers) in one immutable run
 import copy
 
 from nova.core.data import content_hash
-from nova.physics import rotors
-from nova.physics import azimuthal
+from nova.physics import azimuthal, rotors
 from nova.physics import wake as upstream
 
 SPEC_KEYS = {'kind', 'fluid', 'section', 'geometry', 'operating', 'method', 'corrections', 'marine', 'azimuth_tubes', 'curve', 'requirements', 'upstream_wake', 'inflow'}

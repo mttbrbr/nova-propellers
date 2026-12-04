@@ -68,6 +68,20 @@ try {
   await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByLabel('Kv', { exact: true }).waitFor();
 
+  // Optimise from the section, run the workflow, apply the optimum: back in Power the battery has the optimised capacity
+  await page.getByRole('button', { name: 'Optimise', exact: true }).click();
+  await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
+  const apply = page.getByRole('button', { name: 'Apply optimum to Drone', exact: true });
+  await apply.waitFor({ timeout: 180000 });
+  const applied = page.waitForResponse((r) => r.url().endsWith('/drone/apply') && r.request().method() === 'POST');
+  await apply.click();
+  const optimum = await (await applied).json();
+  assert.ok(optimum.applied.includes('battery.capacity_mah'), JSON.stringify(optimum.applied));
+  await page.getByLabel('Kv', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: /^Battery/ }).first().click();
+  assert.equal(Number(await page.getByLabel('Capacity', { exact: true }).inputValue()).toFixed(0), optimum.config.battery.capacity_mah.toFixed(0));
+  await shot('drone-optimum-applied');
+
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: /^Scenario/ }).click();
   await page.getByLabel('Duration', { exact: true }).fill('3');

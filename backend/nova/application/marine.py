@@ -106,3 +106,17 @@ def workflow(spec, config, objective='design_brake_power_w'):
              edge('optimiser', 'spec', 'propulsion', 'spec'), edge('propulsion', 'values', 'report', 'a'),
              edge('propulsion', 'table', 'report', 'b')]
     return {'schema_version': 2, 'kind': 'blocks', 'name': 'Marine propulsion optimisation', 'nodes': nodes, 'edges': edges}
+
+
+def apply_optimum(spec, config, block_settings, optimum_spec):
+    """The marine record with the optimum of its workflow: hull and propulsion settings in the record, the propeller
+    geometry as changes to the version's rotor (applied in the Design flow)."""
+    from nova.application import optimum
+
+    def propulsion(cfg, path, value):
+        if path == 'resistance' or path.startswith('resistance.'):
+            optimum.set_path(cfg.setdefault('hull', {}), path, value)
+        else:
+            optimum.set_path(cfg.setdefault('propulsion', {}), path, value)
+    config, applied, skipped = optimum.apply_settings(config, block_settings, {'hull': 'hull', 'propulsion': propulsion})
+    return {'config': config, 'applied': applied, 'skipped': skipped, 'spec_changes': optimum.spec_changes(spec, optimum_spec), 'notes': []}

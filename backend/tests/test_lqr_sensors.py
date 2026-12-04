@@ -163,7 +163,8 @@ class SimpleTuning(unittest.TestCase):
     def test_one_knob_and_the_gust_preview(self):
         smooth, tight = self._design(0.2), self._design(0.9)
         self.assertEqual(smooth['table']['tuning_mode'], 'goal')
-        speed = lambda out: out['table']['weights']['state_weights']['rotor_speed']['max']
+        def speed(out):
+            return out['table']['weights']['state_weights']['rotor_speed']['max']
         self.assertAlmostEqual(speed(smooth) / speed(tight), 10 ** 1.4, delta=1e-9)
         a, b = smooth['values'], tight['values']
         self.assertLess(b['preview_speed_error_pct'], a['preview_speed_error_pct'])  # tighter regulation

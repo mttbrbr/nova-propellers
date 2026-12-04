@@ -191,12 +191,45 @@ def clone_simulation(simulation_id: str, request: CloneRequest):
         name=request.name or stored['name'][:115] + ' Copy', configuration=copy.deepcopy(stored['configuration'])))
 
 
+# Records of the project sections kept per simulation (version): a new version starts with a copy of them.
+SECTION_RECORDS = ('drone', 'marine', 'wind', 'propeller_sections', 'structure')
+
+
+def copy_section_records(source_id, target):
+    for kind in SECTION_RECORDS:
+        found = next((r for r in library.list_records(kind) if r.get('simulation_id') == source_id), None)
+        if found:
+            library.save(kind, {'project_id': target.get('project_id'), 'simulation_id': target['id'], 'version': target.get('version'),
+                                'config': copy.deepcopy(found['config'])})
+
+
 @router.post('/simulations/{simulation_id}/new-version')
 def new_version(simulation_id: str):
-    """Copy a version, geometry and conditions included, as its next patch (4.3.0 -> 4.3.1), editable again."""
+    """Copy a version, geometry and conditions included, as its next patch (4.3.0 -> 4.3.1), editable again, with the
+    settings of its sections."""
+    return next_version(simulation_id)
+
+
+def next_version(simulation_id, configuration=None):
     stored = simulation(simulation_id)
-    return save_simulation(TypedSimulationRequest(project_id=stored['project_id'], kind=stored['kind'],
-        name=stored['name'], configuration=copy.deepcopy(stored['configuration'])), base_version=stored.get('version'))
+    created = save_simulation(TypedSimulationRequest(project_id=stored['project_id'], kind=stored['kind'],
+        name=stored['name'], configuration=copy.deepcopy(configuration or stored['configuration'])), base_version=stored.get('version'))
+    copy_section_records(simulation_id, created)
+    return created
+
+
+def adopt_rotor_changes(simulation_id, changes):
+    """The rotor version with the given changes (dotted paths of its specification): the version itself while it has not
+    been run, else a new version (its geometry is locked once run). Returns the simulation that holds the changes."""
+    from nova.application.optimum import set_path
+    stored = simulation(simulation_id)
+    configuration = copy.deepcopy(stored['configuration'])
+    for path, value in changes.items():
+        set_path(configuration['spec'], path, value)
+    if library.simulation_locked(simulation_id):
+        return next_version(simulation_id, configuration)
+    return save_simulation(TypedSimulationRequest(id=simulation_id, project_id=stored['project_id'], kind=stored['kind'],
+        name=stored['name'], configuration=configuration, expected_revision=stored['revision']))
 
 
 @router.post('/simulations/{simulation_id}/run')

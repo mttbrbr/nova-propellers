@@ -5,10 +5,12 @@ import * as THREE from 'three';
 
 // A simple 3-D picture of a drone: central body, arms, motors, propeller disks and, for a quadplane, the wing and the
 // pusher. Scene axes: y up, −z forward (nose), x right. Sizes in metres scaled so the vehicle spans about 2 units.
-// `rotorColors` (one CSS colour per rotor) tints the disks with a value of the open view; otherwise the spin direction.
+// Every disk has its own colour (ROTOR_COLORS, by rotor index), the same as the rotor's series in the charts and its row
+// in the tables, so a rotor is found at a glance in the picture and in the plots.
 
 const ORANGE = '#FF8533';
-const CYAN = '#4CC9F0';
+export const ROTOR_COLORS = ['#FF8533', '#4CC9F0', '#B49CFB', '#7BD88F', '#F2C14E', '#E86A92', '#5FB0B7', '#C9A27E'];
+export const rotorColor = (i) => ROTOR_COLORS[i % ROTOR_COLORS.length];
 
 function Controls() {
   const { camera, gl } = useThree();
@@ -38,7 +40,7 @@ function Rod({ from, to, radius, color }) {
   </mesh>;
 }
 
-export default function DroneViewport({ rotors, armLength, propellerDiameter, wing, rotorColors }) {
+export default function DroneViewport({ rotors, armLength, propellerDiameter, wing }) {
   const span = Math.max(2 * armLength + propellerDiameter, wing ? wing.span_m : 0, 0.1);
   const k = 2 / span;
   const R = propellerDiameter / 2 * k;
@@ -55,7 +57,7 @@ export default function DroneViewport({ rotors, armLength, propellerDiameter, wi
     {rotors.map((r, i) => {
       // body axes x forward, y right → scene −z forward, x right
       const p = [r.position_m[1] * k, (r.level === 'lower' ? -0.09 : 0.06), -r.position_m[0] * k];
-      const color = rotorColors?.[i] || (r.spin > 0 ? ORANGE : CYAN);
+      const color = rotorColor(i);
       return <group key={i}>
         {r.level !== 'lower' && <Rod from={[0, 0, 0]} to={[p[0], 0, p[2]]} radius={0.018} color="#3a424e" />}
         <mesh position={[p[0], p[1] - 0.03, p[2]]}><cylinderGeometry args={[0.035, 0.035, 0.06, 16]} /><meshStandardMaterial color="#2b3037" /></mesh>

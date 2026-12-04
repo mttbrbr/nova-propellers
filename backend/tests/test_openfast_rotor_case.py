@@ -5,12 +5,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 from fastapi.testclient import TestClient
 
 import database
 from main import app
-import numpy as np
-
 from nova.adapters import openfast_structure as structure
 from nova.adapters.openfast_case import CaseError, write_case, write_rigid_case
 from nova.blocks import engine, templates

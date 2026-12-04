@@ -71,7 +71,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       const template = await request('/v1/blocks/templates/lcoe_optimization');
       const workflow = template.workflow || template;
       workflow.nodes = workflow.nodes.map((n) => n.type === `rotor_${spec.kind}` ? { ...n, config: { ...n.config, geometry: spec.geometry, section: spec.section } } : n);
-      onOpenWorkflow?.(template);
+      onOpenWorkflow?.({ ...template, origin: { section: 'wind', simulation_id: simulation.id, view, label: 'Wind turbine' } });
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
 

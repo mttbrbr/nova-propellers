@@ -37,6 +37,25 @@ class DroneApi(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
+    def test_optimum_of_the_workflow_back_in_the_section(self):
+        """Optimise from the section, run the workflow, apply the optimum: the section reads the optimised settings."""
+        saved = self.call('put', self.base, {'config': self.call('get', self.base)['config']})
+        workflow = self.call('post', f'{self.base}/workflow', {'canonical': CANONICAL})
+        for n in workflow['nodes']:
+            if n['type'] == 'design_optimizer':
+                n['config']['max_evaluations'] = 12
+        run = self.call('post', '/api/v1/blocks/run', {'workflow': workflow})
+        optimiser = next(b['outputs'] for b in run['blocks'].values() if 'block_settings' in (b.get('outputs') or {}))
+        best = optimiser['block_settings']['battery']['capacity_mah']
+        before = saved['config']['battery']
+        out = self.call('post', f'{self.base}/apply', {'block_settings': optimiser['block_settings'], 'spec': optimiser['spec']})
+        self.assertIn('battery.capacity_mah', out['applied'])
+        after = self.call('get', self.base)['config']['battery']
+        self.assertAlmostEqual(after['capacity_mah'], best)
+        if before.get('mass_kg'):  # the mass follows the capacity at the pack's specific energy
+            self.assertAlmostEqual(after['mass_kg'] / after['capacity_mah'], before['mass_kg'] / before['capacity_mah'])
+        self.assertEqual(out['record']['revision'], saved['revision'] + 1)
+
     def test_save_and_reload_the_configuration(self):
         record = self.call('get', self.base)
         self.assertIsNone(record['revision'])

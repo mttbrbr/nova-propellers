@@ -82,7 +82,7 @@ class StructureApi(unittest.TestCase):
         self.assertEqual(len(preview['walls']), 160)
         owners = {layer['component'] for layer in preview['stack']}
         self.assertTrue({'Spar cap', 'Outer skin', 'Inner skin'} <= owners)
-        self.assertAlmostEqual(sum(l['thickness_m'] for l in preview['stack']), preview['point']['thickness_m'])
+        self.assertAlmostEqual(sum(layer['thickness_m'] for layer in preview['stack']), preview['point']['thickness_m'])
         self.assertAlmostEqual(sum(preview['mass_by_material'].values()), preview['mass_kg'], delta=1e-6 * preview['mass_kg'])
         cap = next(c for c in preview['span']['components'] if c['name'] == 'Spar cap')
         self.assertEqual(len(cap['thickness_m']), len(preview['span']['fraction']))

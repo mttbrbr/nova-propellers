@@ -58,13 +58,6 @@ def set_path(spec, path, value):
     return spec
 
 
-def get_path(spec, path):
-    value = spec
-    for part in path.split('.'):
-        value = value.get(part) if isinstance(value, dict) else None
-    return value
-
-
 def _number(value, label):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise BlockError(f'{label} must be a finite number')

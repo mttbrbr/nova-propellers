@@ -58,6 +58,35 @@ class MarineApi(unittest.TestCase):
         self.assertGreaterEqual(best['design_keller_margin'], -1e-6)
         start = self.call('post', f'{self.base}/propulsion', {})['values']['design_brake_power_w']
         self.assertLessEqual(best['design_brake_power_w'], start * 1.0001)
+        # the optimum back in the sections: the pitch ratio is a change to the version's rotor (Design flow)
+        optimiser = out['blocks']['optimiser']['outputs']
+        applied = self.call('post', f'{self.base}/apply', {'block_settings': optimiser['block_settings'], 'spec': optimiser['spec']})
+        self.assertAlmostEqual(applied['spec_changes']['geometry.pitch_ratio'], optimiser['spec']['geometry']['pitch_ratio'])
+        self.assertTrue(all(k.startswith(('geometry.', 'operating.')) for k in applied['spec_changes']))
+        stored = self.call('get', f"/api/v2/simulations/{applied['simulation_id']}")
+        self.assertAlmostEqual(stored['configuration']['spec']['geometry']['pitch_ratio'], optimiser['spec']['geometry']['pitch_ratio'])
+        self.assertEqual(self.call('get', f"/api/v2/simulations/{applied['simulation_id']}/marine")['revision'], applied['record']['revision'])
+
+    def test_a_run_version_gets_the_optimum_as_a_new_version(self):
+        config = self.call('get', self.base)['config']
+        config['propulsion']['design_speed_m_s'] = 6.1
+        self.call('put', self.base, {'config': config})
+        self.call('post', f"/api/v2/simulations/{self.simulation['id']}/run", {})
+        self.assertTrue(self.call('get', f"/api/v2/simulations/{self.simulation['id']}")['locked'])
+        spec = self.call('get', f"/api/v2/simulations/{self.simulation['id']}")['configuration']['spec']
+        best = {**spec, 'geometry': {**spec['geometry'], 'pitch_ratio': spec['geometry']['pitch_ratio'] + 0.05}}
+        out = self.call('post', f'{self.base}/apply', {'block_settings': {'propulsion': {'design_speed_m_s': 6.4}}, 'spec': best})
+        self.assertTrue(out['new_version'])
+        moved = self.call('get', f"/api/v2/simulations/{out['simulation_id']}")
+        self.assertAlmostEqual(moved['configuration']['spec']['geometry']['pitch_ratio'], best['geometry']['pitch_ratio'])
+        self.assertEqual(self.call('get', f"/api/v2/simulations/{out['simulation_id']}/marine")['config']['propulsion']['design_speed_m_s'], 6.4)
+        # the run version keeps its geometry and its settings
+        self.assertAlmostEqual(self.call('get', f"/api/v2/simulations/{self.simulation['id']}")['configuration']['spec']['geometry']['pitch_ratio'],
+                               spec['geometry']['pitch_ratio'])
+        self.assertEqual(self.call('get', self.base)['config']['propulsion']['design_speed_m_s'], 6.1)
+        # a plain new version starts with the settings of the sections
+        copy = self.call('post', f"/api/v2/simulations/{self.simulation['id']}/new-version", {})
+        self.assertEqual(self.call('get', f"/api/v2/simulations/{copy['id']}/marine")['config']['propulsion']['design_speed_m_s'], 6.1)
 
     def test_other_kinds_and_project_deletion(self):
         other = self.call('post', '/api/v2/simulations', {'project_id': self.project['id'], 'name': 'hawt', 'kind': 'rotor',

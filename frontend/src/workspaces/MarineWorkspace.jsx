@@ -73,7 +73,11 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   };
   const optimise = async () => {
     setBusy(true); setError('');
-    try { onOpenWorkflow?.(await request(`/v2/simulations/${simulation.id}/marine/workflow`, { config })); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try {
+      if (dirty || record.revision == null) await save();  // the optimum is applied to the saved settings
+      const workflow = await request(`/v2/simulations/${simulation.id}/marine/workflow`, { config });
+      onOpenWorkflow?.({ ...workflow, origin: { section: 'marine', simulation_id: simulation.id, view, label: 'Marine' } });
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
 
   const resistance = h.resistance || [];

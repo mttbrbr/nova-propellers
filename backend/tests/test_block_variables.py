@@ -1,6 +1,5 @@
 """Optimiser variables on downstream block settings and planform control points."""
 import copy
-import math
 import unittest
 
 import numpy as np

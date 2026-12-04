@@ -386,6 +386,7 @@ def lqr_controller(node, args):
     """LQR state feedback (optionally with integral action and a Kalman observer: LQG), one design per linear-model point,
     gain-scheduled on the wind-speed signal when there are several points."""
     from nova.physics import control_design as cd
+
     from .catalog import BLOCKS
     own = node.get('config', {})
     config = {**BLOCKS['lqr_controller']['defaults'], **own}
@@ -578,7 +579,8 @@ def _gust_preview(chain, controller, linear, preview, command_signals, estimates
     gust = [V + wind_field.eog(float(t), V, start_s=start, rotor_diameter_m=diameter, hub_height_m=hub) for t in times]
     wind = {'element': 'source', 'output': names['wind'], 'kind': 'table', 'times': times.tolist(), 'values': gust}
     replaced = [e for e in chain if e.get('element') not in PLANTS and _writes(e) & commands]
-    keep = lambda e: e.get('element') not in ('wind_field', 'lidar') and not (e.get('element') == 'source' and e.get('output') == names['wind'])
+    def keep(e):
+        return e.get('element') not in ('wind_field', 'lidar') and not (e.get('element') == 'source' and e.get('output') == names['wind'])
 
     def run(elements):
         elements = copy.deepcopy(elements)
@@ -617,6 +619,7 @@ def abl_wind(node, args):
     """Atmospheric boundary-layer inflow as a control element (hub-height and rotor-averaged speed signals, and the 3-D
     field sampled by the aeroelastic turbine and the LiDAR)."""
     from nova.physics import wind_field
+
     from .catalog import BLOCKS
     config = {**BLOCKS['abl_wind']['defaults'], **node.get('config', {})}
     radius = None
@@ -691,6 +694,7 @@ def load_cases(node, args, cancelled=None):
     the factored extremes, and the power gives the energy yield of the dynamic simulations."""
     from nova.physics import extremes as ex
     from nova.physics import fatigue as ft
+
     from .catalog import BLOCKS
     config = {**BLOCKS['load_cases']['defaults'], **node.get('config', {})}
     elements = list(args.get('dynamics') or [])

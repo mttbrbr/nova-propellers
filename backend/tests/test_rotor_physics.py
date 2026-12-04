@@ -3,10 +3,14 @@ import unittest
 
 import numpy as np
 
-from nova.physics import rotors
+from nova.physics import rotors, wake
 from nova.physics.axial import AxialRotor, solve_axial
-from nova.physics import wake
-from nova.physics.corrections import AxialCorrections, VerticalCorrections, du_selig_augmentation, turbine_axial_induction
+from nova.physics.corrections import (
+    AxialCorrections,
+    VerticalCorrections,
+    du_selig_augmentation,
+    turbine_axial_induction,
+)
 from nova.physics.fluids import PRESETS, fluid_from
 from nova.physics.sections import GRID_DEG, SectionPolar
 from nova.physics.vawt import METHODS, VerticalRotor, _inverse_thrust, solve_vertical

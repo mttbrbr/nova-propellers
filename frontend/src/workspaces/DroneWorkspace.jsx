@@ -4,7 +4,7 @@ import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
 import { Notes, NumberInput, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
-import DroneViewport from '../ui/DroneViewport.jsx';
+import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
@@ -67,7 +67,7 @@ function flightCharts(result) {
   const track = result.scenario?.kind === 'waypoints' && s.east_ref;
   const span = track ? Math.max(1, ...s.east.map(Math.abs), ...s.east_ref.map(Math.abs)) : 1;
   const trackDomain = [-Math.ceil(span * 1.1), Math.ceil(span * 1.1)];
-  const motors = Array.from({ length: result.rotors }, (_, i) => line(`motor_${i + 1}`, [ORANGE, CYAN, VIOLET, '#7BD88F', '#F2C14E', '#E86A92', '#9AA3AE', '#5FB0B7'][i % 8], `motor ${i + 1}`));
+  const motors = Array.from({ length: result.rotors }, (_, i) => line(`motor_${i + 1}`, rotorColor(i), `motor ${i + 1}`));
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
     <LineChart title="Position" unit="m" xLabel="time s" xDomain={[0, end]} xTicks={ticks} legend
       series={[line('north', ORANGE, 'north'), line('north_ref', '#9AA3AE', 'north ref', true), line('east', CYAN, 'east'),
@@ -129,6 +129,10 @@ function aerodynamicsCharts(result) {
     <LineChart title="Power against speed: total and rotor–rotor interference" unit="W" xLabel="speed m/s" xDomain={[0, top]} xTicks={[0, top / 2, top]} legend
       series={[{ id: 'p', label: 'total', color: ORANGE, points: rows.map((r) => ({ x: r.speed_m_s, y: r.electrical_power_w })) },
         { id: 'i', label: 'interference', color: CYAN, dashed: true, points: rows.map((r) => ({ x: r.speed_m_s, y: r.interference_power_w })) }]} />
+    {rows[0]?.interference_downwash_m_s && <LineChart title="Extra downwash of each rotor against speed" unit="m/s" xLabel="speed m/s" xDomain={[0, top]}
+      xTicks={[0, top / 2, top]} legend
+      series={rows[0].interference_downwash_m_s.map((_, i) => ({ id: `r${i}`, label: `rotor ${i + 1}`, color: rotorColor(i),
+        points: rows.map((r) => ({ x: r.speed_m_s, y: r.interference_downwash_m_s[i] })) }))} />}
     {ground.length > 1 && <LineChart title="Ground effect: thrust gain at constant power" unit="%" xLabel="height / radius" xDomain={[0.5, 3]} xTicks={[0.5, 1, 2, 3]}
       series={[{ id: 'g', color: VIOLET, points: ground.map((r) => ({ x: r.height_over_radius, y: r.thrust_gain_pct })) }]} />}
   </div>;
@@ -164,12 +168,6 @@ function campbell(summary) {
       { id: 'm', label: 'full throttle', color: '#8a93a0', dashed: true, points: [{ x: max, y: 0 }, { x: max, y: fmax }] },
       ...modes.map((m, i) => ({ id: `f${i}`, label: i ? undefined : 'frame modes', color: m.in_band ? ORANGE : '#c9ced6', points: [{ x: 0, y: m.frequency_hz }, { x: top, y: m.frequency_hz }] }))]} />;
 }
-
-const downwashColor = (value, peak) => {
-  if (!peak) return null;
-  const t = Math.max(-1, Math.min(1, value / peak));
-  return t >= 0 ? `hsl(24, 100%, ${70 - 35 * t}%)` : `hsl(195, 85%, ${70 + 25 * t}%)`;
-};
 
 export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow }) {
   const view = { system: 'vehicle', power: 'propulsion', dynamics: 'control' }[section] || section;
@@ -236,7 +234,11 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   };
   const optimise = async () => {
     setBusy(true); setError('');
-    try { onOpenWorkflow?.(await request(`/v2/simulations/${simulation.id}/drone/workflow`, body)); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try {
+      if (dirty || record.revision == null) await save();  // the optimum is applied to the saved settings
+      const workflow = await request(`/v2/simulations/${simulation.id}/drone/workflow`, body);
+      onOpenWorkflow?.({ ...workflow, origin: { section: 'drone', simulation_id: simulation.id, view: section, label: 'Drone' } });
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   const v = config.vehicle, m = config.motor, b = config.battery, c = config.control, sc = config.scenario, p = config.propeller;
   const waypoints = sc.kind === 'waypoints';
@@ -494,11 +496,11 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
 
   const card = (title, rows, note, warn) => <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${warn ? 'border-nv-warn/50' : 'border-nv-line'}`}>
     <span className="font-medium text-nv-ink-strong">{title}</span>
-    {rows.map(([label, value, hot]) => <span key={label} className="flex justify-between gap-3 text-nv-muted">{label}<span className={`font-mono ${hot ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{value}</span></span>)}
+    {rows.map(([label, value, hot, swatch]) => <span key={label} className="flex justify-between gap-3 text-nv-muted">
+      <span className="flex items-center gap-2">{swatch && <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: swatch }} />}{label}</span><span className={`font-mono ${hot ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{value}</span></span>)}
     {note && <span className="text-xs text-nv-muted">{note}</span>}
   </div>;
   const worst = performance ? performance.flight.reduce((a, r) => (r.interference_power_w > (a?.interference_power_w ?? -Infinity) ? r : a), null) : null;
-  const peakDownwash = worst ? Math.max(...worst.interference_downwash_m_s.map(Math.abs), 1e-9) : 0;
   const lensView = lens === 'cruise' && !vtolOut ? 'performance' : lens;
   const sheetViews = [['performance', 'Performance'], ['aerodynamics', 'Aerodynamics'], ...(vtolOut ? [['cruise', 'Cruise (wing)']] : [])];
   const vehicleCentre = !performance ? <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance, forward flight and the aerodynamics.</p>
@@ -535,12 +537,11 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const viewport = <div className="aspect-square w-full shrink-0 overflow-hidden rounded-lg border border-nv-line">
     <DroneViewport rotors={performance?.vehicle?.rotors || layoutRotors(v.configuration, v.arm_length_m)} armLength={v.arm_length_m}
       propellerDiameter={(designGeometry && !parametric ? designGeometry.diameter_m : p.geometry.diameter_m) || 0.25}
-      wing={w.enabled ? w : null}
-      rotorColors={view === 'vehicle' && lensView === 'aerodynamics' && worst ? worst.interference_downwash_m_s.map((x) => downwashColor(x, peakDownwash)) : null} />
+      wing={w.enabled ? w : null} />
   </div>;
   const vehicleLinked = !performance ? null : lensView === 'aerodynamics' && worst ? card(`Extra downwash per rotor at ${formatValue(worst.speed_m_s, 3)} m/s`,
-    worst.interference_downwash_m_s.map((x, i) => [`rotor ${i + 1}${performance.vehicle.rotors[i].position_m[0] < 0 ? ' (rear)' : ' (front)'}`, `${x >= 0 ? '+' : ''}${formatValue(x, 2)} m/s`, x > 0]),
-    'Orange disks fly in the wakes of the others (more power), cyan in their upwash. Skewed vortex-cylinder wakes (Coleman et al. 1945).')
+    worst.interference_downwash_m_s.map((x, i) => [`rotor ${i + 1}${performance.vehicle.rotors[i].position_m[0] < 0 ? ' (rear)' : ' (front)'}`, `${x >= 0 ? '+' : ''}${formatValue(x, 2)} m/s`, x > 0, rotorColor(i)]),
+    'Positive: the rotor flies in the wakes of the others (more power); negative: in their upwash. Colours as the disks in the 3-D view. Skewed vortex-cylinder wakes (Coleman et al. 1945).')
     : lensView === 'cruise' && vtolOut ? card('Quadplane', [['all-up mass', `${formatValue(vtolOut.summary.mass_kg, 3)} kg`], ['hover throttle', `${formatValue(vtolOut.summary.hover_throttle * 100, 3)} %`],
       ['cruise power', `${formatValue(vtolOut.summary.cruise_power_w, 3)} W`], ['best range speed', `${formatValue(vtolOut.summary.best_range_speed_m_s, 3)} m/s`]])
     : <>
@@ -579,7 +580,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       side={<>
         {runCard}
         {viewport}
-        <p className="m-0 text-xs text-nv-muted">Drag to turn. Nose marked orange; disks orange counter-clockwise, cyan clockwise{view === 'vehicle' && lensView === 'aerodynamics' ? ' — here coloured by the extra downwash' : ''}.</p>
+        <p className="m-0 text-xs text-nv-muted">Drag to turn. Nose marked orange; each disk has the colour of its rotor in the charts and tables.</p>
         {structure ? (summary?.frame_modes ? card('Arm at full thrust', [['root stress', `${formatValue(summary.arm_root_stress_mpa, 3)} MPa`], ['tip deflection', `${formatValue(summary.arm_tip_deflection_mm, 3)} mm`],
           ['blade passing', `${formatValue(summary.blade_passing_frequency_hz, 3)}–${formatValue(summary.blade_passing_max_hz, 3)} Hz`]],
           'Free vehicle: Euler–Bernoulli space frame with a rigid body; highlighted modes lie in a rotor band.', summary.frame_modes_in_band > 0) : null) : vehicleLinked}

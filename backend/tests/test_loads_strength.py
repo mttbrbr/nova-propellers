@@ -6,7 +6,7 @@ import numpy as np
 
 from nova.blocks import control as control_blocks
 from nova.blocks import engine, fem
-from nova.physics import control, fatigue, rotors, strength
+from nova.physics import fatigue, rotors, strength
 
 
 class Rainflow(unittest.TestCase):
@@ -104,7 +104,7 @@ class DesignLoadCases(unittest.TestCase):
 
 class LaminateStrength(unittest.TestCase):
     def test_unidirectional_first_ply_failure_is_the_fibre_strength(self):
-        from nova.physics.layup import LIBRARY, Layup, Laminate
+        from nova.physics.layup import LIBRARY, Laminate, Layup
         layup = Layup({'components': [{'region': 'shell', 'plies': [{'material': 'glass_ud', 'thickness_m': 1e-3}]}]})
         lam = Laminate()
         Q, rho = layup.plies['glass_ud']
@@ -175,9 +175,11 @@ class LaminateStrength(unittest.TestCase):
 
 class StandstillCases(unittest.TestCase):
     def test_parked_and_idling_on_the_aeroelastic_model(self):
-        import sys, os
+        import os
+        import sys
         sys.path.insert(0, os.path.dirname(__file__))
         from test_dynamics import _aoc
+
         from nova.physics import wind_field
         self.assertAlmostEqual(wind_field.iec_sigma(40.0, 'B', 'EWM'), 4.4)
         spec, parts = _aoc()

@@ -3,11 +3,11 @@ import math
 import unittest
 
 import numpy as np
+from test_dynamics import _aoc
 
 from nova.blocks import control as control_blocks
-from nova.physics import control, dynamics, wind_field as wf
-
-from test_dynamics import _aoc
+from nova.physics import control, dynamics
+from nova.physics import wind_field as wf
 
 BASE = {'hub_speed_m_s': 12.0, 'hub_height_m': 90.0, 'width_m': 52.0, 'grid_points': 5, 'duration_s': 600.0, 'dt_s': 0.25}
 

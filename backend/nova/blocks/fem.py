@@ -198,6 +198,7 @@ def modes_outputs(found, mesh, modal_input=None):
 def blade_strength(node, args):
     """Static strength and stiffness of the blade under factored operating and parked extreme loads."""
     from nova.physics import strength
+
     from .catalog import BLOCKS
     config = {**BLOCKS['blade_strength']['defaults'], **node.get('config', {})}
     spec = rotors.merged(args['spec'])

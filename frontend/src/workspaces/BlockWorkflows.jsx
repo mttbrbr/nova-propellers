@@ -111,8 +111,8 @@ const toFlow = (workflow, specs) => ({
   edges: workflow.edges.map((e) => ({ id: `${e.source}.${e.source_port}-${e.target}.${e.target_port}`, source: e.source, sourceHandle: e.source_port,
     target: e.target, targetHandle: e.target_port, style: { stroke: typeColor[specs[workflow.nodes.find((n) => n.id === e.source)?.type]?.outputs.find((p) => p.name === e.source_port)?.type] || '#3A424E', strokeWidth: 1.6 } })),
 });
-const fromFlow = (nodes, edges, name) => ({
-  schema_version: 2, kind: 'blocks', name,
+const fromFlow = (nodes, edges, name, origin) => ({
+  schema_version: 2, kind: 'blocks', name, ...(origin ? { origin } : {}),
   nodes: nodes.map((n) => ({ id: n.id, type: n.data.type, config: n.data.config, position: { x: Math.round(n.position.x), y: Math.round(n.position.y) } })),
   edges: edges.map((e) => ({ source: e.source, source_port: e.sourceHandle, target: e.target, target_port: e.targetHandle })),
 });
@@ -188,7 +188,11 @@ function SettingsCard({ canvas, node, viewport, children }) {
   </div>;
 }
 
-function BlockEditor({ seed = null, onOpenSettings = null }) {
+// A workflow opened from a section (Optimise) carries its origin {section, simulation_id, view, label}: after a run, the
+// optimum of the optimiser can be applied back to that section (its record and, for a rotor change, the version).
+const SUBGRAPH_OUTPUT = (result) => Object.entries(result?.blocks || {}).find(([, b]) => b.status === 'succeeded' && b.outputs?.block_settings);
+
+function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
   const flow = useReactFlow();
   const viewport = useViewport();
   const canvas = useRef(null);
@@ -210,12 +214,13 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
   const [integrations, setIntegrations] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [origin, setOrigin] = useState(null);
   const specs = useMemo(() => Object.fromEntries((catalog?.blocks || []).map((b) => [b.type, b])), [catalog]);
 
   const load = useCallback((workflow, savedRecord = null) => {
     const loaded = toFlow(workflow, specs);
     setNodes(loaded.nodes); setEdges(loaded.edges); setName(savedRecord?.name || workflow.name || 'Block workflow');
-    setRecord(savedRecord); setResult(null); setSelected(null); setPanel(null); setPalette(null);
+    setRecord(savedRecord); setResult(null); setSelected(null); setPanel(null); setPalette(null); setOrigin(workflow.origin || null);
     setTimeout(() => flow.fitView({ padding: 0.2, duration: 200 }), 30);
   }, [specs, setNodes, setEdges, flow]);
   useEffect(() => {
@@ -230,7 +235,15 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
   }, [catalog, templates, seed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!message) return undefined; const t = setTimeout(() => setMessage(''), 3500); return () => clearTimeout(t); }, [message]);
 
-  const workflow = () => fromFlow(nodes, edges, name);
+  const workflow = () => fromFlow(nodes, edges, name, origin);
+  const optimum = SUBGRAPH_OUTPUT(result);
+  const applyOptimum = () => act(async () => {
+    const [, block] = optimum;
+    const out = await request(`/v2/simulations/${origin.simulation_id}/${origin.section}/apply`, { block_settings: block.outputs.block_settings, spec: block.outputs.spec });
+    const changed = [...out.applied, ...Object.keys(out.spec_changes)];
+    setMessage(changed.length ? `Applied to ${origin.label}: ${changed.join(', ')}` : 'The optimum equals the current settings');
+    await onApplied?.({ ...out, origin });
+  });
   const act = async (task) => { setBusy(true); setError(''); try { await task(); } catch (e) { setError(e.message); } finally { setBusy(false); } };
   const addBlock = (type, position) => {
     let index = 1;
@@ -371,7 +384,13 @@ function BlockEditor({ seed = null, onOpenSettings = null }) {
 
     {palette && catalog && <BlockSearch palette={palette} blocks={catalog.blocks} onChange={setPalette} onPick={(type) => addBlock(type, palette.flow)} onClose={() => setPalette(null)} bounds={canvas.current?.getBoundingClientRect()} />}
 
-    {panel === 'results' && result && <div role="region" aria-label="Run summary" className="absolute bottom-16 right-3.5 z-20 max-h-[70%] w-[380px] overflow-y-auto rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-4 shadow-2xl shadow-black/60"><RunSummary result={result} onOpenModes={setModesFor} /></div>}
+    {panel === 'results' && result && <div role="region" aria-label="Run summary" className="absolute bottom-16 right-3.5 z-20 max-h-[70%] w-[380px] overflow-y-auto rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-4 shadow-2xl shadow-black/60">
+      {origin && optimum && <div className="mb-4 flex flex-col gap-2 rounded-lg border border-nv-accent/50 p-3 text-[12.5px] text-nv-reference">
+        <span>Optimum of <span className="font-mono">{optimum[0]}</span> for the {origin.label} section of this version{Object.keys(optimum[1].outputs.block_settings).length ? '' : ' (rotor geometry)'}.</span>
+        <Button variant="primary" className="self-start" disabled={busy} onClick={applyOptimum}>Apply optimum to {origin.label}</Button>
+        <span className="text-xs text-nv-muted">Settings go to the section; rotor changes to the version, or to a new version if this one has been run.</span>
+      </div>}
+      <RunSummary result={result} onOpenModes={setModesFor} /></div>}
     {modesFor && result && focusOf(result.blocks[modesFor]) === 'modes' && <ModesView result={result} blockId={modesFor} onBlock={setModesFor} onClose={() => setModesFor(null)} />}
     {modesFor && result && focusOf(result.blocks[modesFor]) === 'controller' && <ControllerView result={result} blockId={modesFor}
       config={nodes.find((n) => n.id === modesFor)?.data.config || {}} onConfig={(config) => setNodes((list) => list.map((n) => n.id === modesFor ? { ...n, data: { ...n.data, config } } : n))}

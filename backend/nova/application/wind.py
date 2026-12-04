@@ -345,3 +345,11 @@ def acoustics(spec, config):
     return {'values': values, 'spectrum': {'bands': [{'frequency_hz': float(f), 'spl_db': float(v) + 6.0} for f, v in zip(broadband.BANDS_HZ, total)],
                                            'tones': [], 'sources': {k: float(v) for k, v in src.items()}},
             'around': around, 'by_distance': by_distance, 'notes': notes}
+
+
+def apply_optimum(spec, config, block_settings, optimum_spec):
+    """The optimum of the LCOE workflow: the rotor changes go to the version's rotor (Design flow); the site and power
+    settings of the record are unchanged (the template has its own economics blocks)."""
+    from nova.application import optimum
+    return {'config': config, 'applied': [], 'skipped': [f'{b}:{p}' for b, s in (block_settings or {}).items() for p in s],
+            'spec_changes': optimum.spec_changes(spec, optimum_spec), 'notes': []}

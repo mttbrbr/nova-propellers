@@ -191,7 +191,8 @@ def run(spec, config, aero_run):
         results['mass_by_material'] = {k[11:-3]: v for k, v in layup_values.items() if k.startswith('blade_mass_') and k != 'blade_mass_kg'}
         strength = fem.blade_strength({'config': (config.get('analysis') or {}).get('strength') or {}},
                                       {'spec': spec, 'blade': blade, 'layup': layup_record})
-        finite = lambda row: {k: (v if not isinstance(v, float) or math.isfinite(v) else None) for k, v in row.items()}
+        def finite(row):
+            return {k: v if not isinstance(v, float) or math.isfinite(v) else None for k, v in row.items()}
         results['strength'] = {'rows': [finite(r) for r in strength['table']['rows']], 'values': finite(strength['values']),
                                'notes': strength['notes']}
         for key in ('reserve_factor', 'strain_reserve_factor', 'ply_reserve_factor', 'buckling_reserve_factor'):
@@ -371,8 +372,8 @@ def size_layup(spec, layup, *, reserve=1.0, buckling=1.0, frequency_margin=0.2, 
         c['thickness_scale'] = _as_table(c.get('thickness_scale', 1.0), float(c.get('span_start', 0.0)), float(c.get('span_end', 1.0)))
     _, rotor, _ = rotors.build(spec)
     hub, tip = float(rotor.hub_radius_m), float(rotor.tip_radius_m)
-    base = lambda c: sum((p['thickness_m'] if not isinstance(p['thickness_m'], list) else max(v for _, v in p['thickness_m'])) * p.get('count', 1)
-                         for p in c['plies'])  # noqa: E731
+    def base(c):
+        return sum((p['thickness_m'] if not isinstance(p['thickness_m'], list) else max(v for _, v in p['thickness_m'])) * p.get('count', 1) for p in c['plies'])
     history = []
 
     def evaluate():
