@@ -23,8 +23,10 @@ export function NoiseCharts({ directivity, spectrum, angle, angleLabel = 'angle 
       xTicks={[2, 3, 4]} formatXTick={(x) => DECADES[x] ?? x} legend digits={3}
       series={[{ id: 'bands', label: 'one-third octave', color: VIOLET, points: spectrum.bands.filter((b) => b.spl_db > -20).map((b) => ({ x: Math.log10(b.frequency_hz), y: b.spl_db })) },
         { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: spectrum.tones.filter((t) => t.spl_db > -20).map((t) => ({ x: Math.log10(t.frequency_hz), y: t.spl_db })) }]} />
-    {byDistance && <LineChart title="Level against distance, loudest direction" unit="dBA" xLabel="m" xDomain={[Math.log10(2), Math.log10(500)]}
-      xTicks={[1, 2]} formatXTick={(x) => DECADES[x] ?? x} digits={3}
+    {byDistance && <LineChart title="Level against distance, loudest direction" unit="dBA" xLabel="m"
+      xDomain={[Math.log10(byDistance[0].distance_m), Math.log10(byDistance[byDistance.length - 1].distance_m)]}
+      xTicks={[1, 2, 3].filter((x) => x >= Math.log10(byDistance[0].distance_m) - 1e-9 && x <= Math.log10(byDistance[byDistance.length - 1].distance_m) + 1e-9)}
+      formatXTick={(x) => DECADES[x] ?? (x === 3 ? '1000' : x)} digits={3}
       series={[{ id: 'd', color: ORANGE, points: byDistance.map((r) => ({ x: Math.log10(r.distance_m), y: r.overall_dba })) }]} />}
   </div>;
 }

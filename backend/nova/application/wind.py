@@ -35,7 +35,9 @@ def default():
                      'shear_exponent': 0.14, 'air_density_kg_m3': 1.225, 'turbine_class': 'III', 'turbulence_category': 'A'},
             'power': {'rated_power_w': 10000.0, 'cut_in_m_s': 3.0, 'cut_out_m_s': 25.0, 'rpm_min': 0.0, 'rpm_max': None,
                       'mechanical_efficiency': 0.96, 'generator_efficiency': 0.96, 'availability': 0.97, 'losses': 0.05,
-                      'capital_cost': None, 'opex_per_year': None, 'discount_rate': 0.06, 'lifetime_years': 20}}
+                      'capital_cost': None, 'opex_per_year': None, 'discount_rate': 0.06, 'lifetime_years': 20},
+            'acoustics': {'wind_speed_m_s': 8.0, 'tripped': False, 'trailing_edge_thickness_pct': 0.0,
+                          'receptor_distances_m': [100, 200, 300, 500, 800]}}
 
 
 def _number(group, key, low, high, name=None):
@@ -265,3 +267,81 @@ def dynamics(spec, config, cancelled=None):
     if margin is not None and margin < 45:
         notes.append(f'Pitch-loop phase margin {margin:.0f}° below 45°: lower the bandwidth or raise the damping')
     return {'values': values, 'series': series[::stride], 'notes': notes}
+
+
+ACOUSTICS = {'wind_speed_m_s': 8.0, 'tripped': False, 'trailing_edge_thickness_pct': 0.0, 'receptor_distances_m': [100, 200, 300, 500, 800]}
+
+
+def acoustics(spec, config):
+    """Broadband self-noise of a HAWT rotor (Brooks, Pope and Marcolini, NASA RP-1218) at one wind speed and the design
+    tip-speed ratio: the apparent sound power level as in IEC 61400-11 (microphone on the ground downwind at
+    R₀ = H + D/2, L_WA = L_Aeq − 6 + 10 log₁₀(4π R₁²)), the spectrum and its sources there, the level around the turbine
+    on the ground and against distance (spherical spreading over the hemisphere, ground reflection +6 dB on a hard board,
+    no air absorption). The low-frequency rotor tones (blade passing well below 20 Hz) are not computed."""
+    from nova.physics import broadband
+    spec = _turbine_spec(spec)
+    if spec['kind'] != 'hawt':
+        raise WindServiceError('Noise is available for horizontal-axis turbines; the VAWT model is planned')
+    a = {**ACOUSTICS, **(config.get('acoustics') or {})}
+    s = {**default()['site'], **(config.get('site') or {})}
+    V = _number(a, 'wind_speed_m_s', 2.0, 30.0, 'Wind speed')
+    te = _number(a, 'trailing_edge_thickness_pct', 0.0, 5.0, 'Trailing-edge thickness')
+    H = _number(s, 'hub_height_m', 1.0, 300.0, 'Hub height')
+    rho = float(s.get('air_density_kg_m3') or 1.225)
+    tsr = float(spec['operating'].get('tip_speed_ratio') or spec['geometry'].get('design_tsr') or 7.0)
+    spec['operating'] = {**spec['operating'], 'velocity_m_s': V, 'tip_speed_ratio': tsr}
+    spec['fluid'] = {**spec.get('fluid', {}), 'density_kg_m3': rho}
+    try:
+        result = rotors.analyze(spec)
+    except ValueError as exc:
+        raise WindServiceError(str(exc)) from exc
+    st = [x for x in result['stations'] if x.get('solved', True)]
+    R = float(spec['geometry']['radius_m'])
+    B = int(spec['geometry']['blades'])
+    rpm = tsr * V / R * 30 / math.pi
+    r = np.array([x['radius_m'] for x in st])
+    edges = np.concatenate([[r[0] - 0.5 * (r[1] - r[0])], 0.5 * (r[1:] + r[:-1]), [min(R, r[-1] + 0.5 * (r[-1] - r[-2]))]])
+    alpha = np.array([x['alpha_deg'] for x in st])
+    # zero-lift angle from the local lift slope (thin aerofoil, 2π per radian): α₀ = α − c_l / 2π
+    alpha0 = alpha - np.degrees(np.array([x['cl'] for x in st]) / (2 * math.pi))
+    sections = {'r': r, 'dr': np.diff(edges), 'chord': np.array([x['chord_m'] for x in st]),
+                'pitch': np.radians(np.array([x['phi_deg'] for x in st]) - alpha),
+                'W': np.array([x['relative_velocity_m_s'] for x in st])[:, None], 'alpha_geo': alpha[:, None],
+                'alpha_aero': (alpha - alpha0)[:, None]}
+    tripped = bool(a.get('tripped'))
+
+    def at(observer):
+        total, sources = broadband.rotor_spectrum(sections, observer, rpm, B, tripped=tripped, te_thickness_ratio=te / 100, azimuths=16)
+        return total, sources
+
+    # rotor frame: axis z along the wind (downwind), x up, y across; the observer on the ground at a horizontal
+    # distance d in the direction β from downwind is at (−H, d sin β, d cos β) from the hub; +6 dB for the ground board
+    R0 = H + R
+    ref = np.array([-H, 0.0, R0])
+    total, sources = at(ref)
+    level = broadband.overall(total, weighted=True) + 6.0
+    slant = float(np.linalg.norm(ref))
+    sound_power = level - 6.0 + 10 * math.log10(4 * math.pi * slant**2)
+    around = []
+    for beta in range(0, 361, 30):
+        b = math.radians(beta)
+        t, _ = at(np.array([-H, R0 * math.sin(b), R0 * math.cos(b)]))
+        around.append({'angle_deg': float(beta), 'overall_dba': broadband.overall(t, weighted=True) + 6.0})
+    by_distance = [{'distance_m': float(d), 'overall_dba': sound_power - 10 * math.log10(2 * math.pi * (d**2 + H**2))}
+                   for d in a.get('receptor_distances_m') or ACOUSTICS['receptor_distances_m']]
+    src = {k: broadband.overall(v, weighted=True) + 6.0 for k, v in sources.items()}
+    dominant = max(src, key=src.get) if src else None
+    values = {'wind_speed_m_s': V, 'rpm': rpm, 'tip_speed_ratio': tsr, 'tip_speed_m_s': tsr * V, 'reference_distance_m': R0,
+              'reference_level_dba': level, 'sound_power_dba': sound_power, 'dominant_source': dominant,
+              'blade_passing_hz': B * rpm / 60}
+    notes = [f'{V:g} m/s at the hub, λ = {tsr:g}, {rpm:.1f} rpm: broadband self-noise of the blade sections by Brooks, Pope and '
+             'Marcolini (NASA RP-1218) from the BEMT loading; tip vortex with a square tip.',
+             f'IEC 61400-11 position: on the ground {R0:.0f} m downwind (hub height + radius), hard board (+6 dB); apparent sound '
+             'power L_WA = L_Aeq − 6 + 10 log₁₀(4π R₁²).',
+             *(['Laminar vortex shedding dominates with a natural boundary layer; on a real rotor the turbulent inflow and the blade '
+                'roughness often trip it: the tripped boundary layer gives the other bound.'] if dominant == 'laminar_shedding' else []),
+             'Not modelled: inflow-turbulence noise (often the largest source at low frequency on large rotors), the tower '
+             'passage, air absorption and the terrain; the zero-lift angle from a 2π lift slope.']
+    return {'values': values, 'spectrum': {'bands': [{'frequency_hz': float(f), 'spl_db': float(v) + 6.0} for f, v in zip(broadband.BANDS_HZ, total)],
+                                           'tones': [], 'sources': {k: float(v) for k, v in src.items()}},
+            'around': around, 'by_distance': by_distance, 'notes': notes}

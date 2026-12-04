@@ -95,3 +95,20 @@ Tests: `backend/tests/test_propeller_sections.py`:
 
 The browser journeys `tests/wind-project.mjs` and `tests/propeller-project.mjs` run the three sections of each type.
 
+
+
+## Acoustics (HAWT)
+
+`POST /api/v2/simulations/{id}/wind/acoustics`, `nova.application.wind.acoustics`. The rotor of the version at a wind
+speed and its design tip-speed ratio, solved by the BEMT; each blade section radiates the broadband self-noise of Brooks,
+Pope and Marcolini (NASA RP-1218: turbulent boundary layer at the trailing edge, separation, laminar vortex shedding,
+trailing-edge bluntness, tip vortex), summed over the azimuth with the Doppler factor (`nova.physics.broadband`).
+
+- Position of IEC 61400-11: on the ground downwind at $R_0 = H + D/2$, on a hard board (+6 dB).
+- Apparent sound power $L_{WA} = L_{Aeq} - 6 + 10\log_{10}(4\pi R_1^2)$, $R_1$ the slant distance from the hub.
+- Level around the turbine on the ground at $R_0$, and against distance by hemispherical spreading.
+- Not modelled: inflow-turbulence noise, tower passage, air absorption, terrain; the zero-lift angle uses a $2\pi$ slope.
+
+Tests (`backend/tests/test_wind_acoustics.py`): the IEC position and the sound-power relation, the level falls with
+distance, the pattern is periodic around the turbine, the sound power grows with the wind speed (about the fifth power
+of the flow speed), VAWT refused. VAWT noise is planned.

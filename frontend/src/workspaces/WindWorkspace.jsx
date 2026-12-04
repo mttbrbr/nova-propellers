@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
-import { Metric, Notice, Segmented } from '../ui/controls.jsx';
+import { Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
 import { Group, Notes, NumberInput, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Wind-turbine project sections (HAWT and VAWT): System = site and turbine, Power = drivetrain, power curve, energy and
 // cost, Dynamics = pitch control through rated (HAWT). The rotor is the one of the version (Rotor section).
@@ -28,6 +29,7 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
   const [site, setSite] = useState(null);
   const [power, setPower] = useState(null);
   const [dynamics, setDynamics] = useState(null);
+  const [noise, setNoise] = useState(null);
 
   const load = useCallback(async () => {
     if (!simulation?.id || !turbine) return;
@@ -53,13 +55,13 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     const saved = await request(`/v2/simulations/${simulation.id}/wind`, { config, expected_revision: record.revision ?? null }, 'PUT');
     setRecord(saved); return saved;
   };
-  const run = view === 'dynamics' ? 'dynamics' : view === 'power' ? 'power' : 'site';
+  const run = view === 'acoustics' ? 'acoustics' : view === 'dynamics' ? 'dynamics' : view === 'power' ? 'power' : 'site';
   const act = async () => {
     setBusy(true); setError('');
     try {
       if (dirty || record.revision == null) await save();
       const out = await request(`/v2/simulations/${simulation.id}/wind/${run}`, { config });
-      ({ site: setSite, power: setPower, dynamics: setDynamics })[run](out);
+      ({ site: setSite, power: setPower, dynamics: setDynamics, acoustics: setNoise })[run](out);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   // Optimise: the LCOE optimisation template with this version's rotor (any of its values can be a variable).
@@ -73,7 +75,18 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
 
-  const sheet = view === 'system' ? <>
+  const ac = config.acoustics || { wind_speed_m_s: 8, tripped: false, trailing_edge_thickness_pct: 0 };
+  const sheet = view === 'acoustics' ? <>
+    <Group title="Operating point" summary={`${formatValue(ac.wind_speed_m_s, 3)} m/s at the hub`} defaultOpen>
+      <NumberInput label="Wind speed at hub" unit="m/s" value={ac.wind_speed_m_s} onChange={(x) => set('acoustics', 'wind_speed_m_s', x)} />
+      <p className="m-0 text-xs text-nv-muted">At the design tip-speed ratio of the Rotor section; the hub height is the one of the site (System).</p>
+    </Group>
+    <Group title="Blade surface" summary={`${ac.tripped ? 'tripped' : 'natural'} · trailing edge ${formatValue(ac.trailing_edge_thickness_pct, 2)} % c`} defaultOpen>
+      <NumberInput label="Trailing edge thickness" unit="% c" value={ac.trailing_edge_thickness_pct} onChange={(x) => set('acoustics', 'trailing_edge_thickness_pct', x ?? 0)} />
+      <SelectField label="Boundary layer" value={ac.tripped ? 'tripped' : 'natural'} onChange={(x) => set('acoustics', 'tripped', x === 'tripped')}
+        options={[['natural', 'Natural transition'], ['tripped', 'Tripped (rough)']]} />
+    </Group>
+  </> : view === 'system' ? <>
     <Group title="Site" summary={`Weibull A ${formatValue(s.weibull_a_m_s, 3)} · k ${formatValue(s.weibull_k, 2)}`} defaultOpen>
       <NumberInput label="Weibull scale A" unit="m/s" value={s.weibull_a_m_s} onChange={(x) => set('site', 'weibull_a_m_s', x)} />
       <NumberInput label="Weibull shape k" unit="" value={s.weibull_k} onChange={(x) => set('site', 'weibull_k', x)} />
@@ -208,7 +221,21 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     </> : <p className="m-0 text-[13px] text-nv-muted">Simulate the wind step through rated for the controller response and its margins.</p>;
   }
 
-  const result = { system: site, power, dynamics }[view];
+  if (view === 'acoustics') {
+    const v = noise?.values;
+    centre = noise ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Apparent sound power" value={formatValue(v.sound_power_dba, 3)} unit="dBA" sub="L_WA, IEC 61400-11" />
+        <Metric label="At the IEC position" value={formatValue(v.reference_level_dba, 3)} unit="dBA" sub={`ground, ${formatValue(v.reference_distance_m, 3)} m downwind`} />
+        <Metric label="Tip speed" value={formatValue(v.tip_speed_m_s, 3)} unit="m/s" sub={`${formatValue(v.rpm, 3)} rpm · λ ${formatValue(v.tip_speed_ratio, 2)}`} />
+        <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 2)} unit="Hz" sub={`main source: ${(v.dominant_source || '—').replaceAll('_', ' ')}`} />
+      </dl>
+      <NoiseCharts angleLabel="from downwind °" angle={0}
+        directivity={noise.around.map((r) => ({ angle_deg: r.angle_deg, overall_dba: r.overall_dba, broadband_dba: r.overall_dba, tonal_dba: -100 }))}
+        spectrum={noise.spectrum} byDistance={noise.by_distance.map((r) => ({ distance_m: Math.max(r.distance_m, 2), overall_dba: r.overall_dba }))} />
+    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the noise of the rotor at a wind speed.</p>;
+  }
+  const result = { system: site, power, dynamics, acoustics: noise }[view];
   const side = result ? <>
     {view === 'dynamics' && result.values && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
       <span className="font-medium text-nv-ink-strong">Pitch PI</span>
@@ -217,12 +244,13 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
       <span className="flex justify-between text-nv-muted">∂Q/∂β<span className="font-mono text-nv-ink">{formatValue(result.values.dQ_dpitch_nm_per_deg, 3)} N·m/°</span></span>
       <span className="flex justify-between text-nv-muted">inertia<span className="font-mono text-nv-ink">{formatValue(result.values.rotor_inertia_kg_m2, 3)} kg·m²</span></span>
     </div>}
+    {view === 'acoustics' && <SourceTable sources={result.spectrum.sources} />}
     <Notes notes={result.notes} />
   </> : <p className="m-0 text-xs text-nv-muted">Rotor of this version: {spec.kind.toUpperCase()}, R {formatValue(spec.geometry?.radius_m, 3)} m,
     {' '}{spec.geometry?.blades} blades (Rotor section).</p>;
 
-  const titles = { system: 'System · site and turbine', power: 'Power · drivetrain, power curve and energy', dynamics: 'Dynamics · control through rated' };
-  const labels = { site: 'Compute site', power: 'Compute power curve', dynamics: 'Simulate' };
+  const titles = { acoustics: 'Acoustics · rotor noise', system: 'System · site and turbine', power: 'Power · drivetrain, power curve and energy', dynamics: 'Dynamics · control through rated' };
+  const labels = { acoustics: 'Compute noise', site: 'Compute site', power: 'Compute power curve', dynamics: 'Simulate' };
   return <SectionLayout
     header={<SectionHeader title={titles[view]} context={context} kind={spec.kind} busy={busy || (view === 'dynamics' && !hawt)} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow && hawt ? optimise : null}

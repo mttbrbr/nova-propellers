@@ -86,3 +86,8 @@ def wind_power(simulation_id: str, request: WindRunRequest):
 @router.post('/dynamics')
 def wind_dynamics(simulation_id: str, request: WindRunRequest):
     return _run(simulation_id, request, service.dynamics)
+
+
+@router.post('/acoustics')
+def wind_acoustics(simulation_id: str, request: WindRunRequest):
+    return _run(simulation_id, request, service.acoustics)

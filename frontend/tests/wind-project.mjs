@@ -38,6 +38,11 @@ try {
   await page.getByText('Pitch-loop phase margin', { exact: true }).waitFor({ timeout: 120000 });
   await page.getByText('Pitch PI', { exact: true }).waitFor();
   await shot('wind-dynamics');
+  await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute noise', exact: true }).click();
+  await page.getByText('Apparent sound power', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText(/^Spectrum at /).first().waitFor();
+  await shot('wind-acoustics');
   await page.getByRole('button', { name: 'Optimise', exact: true }).click();
   await page.getByText('Design optimiser', { exact: true }).first().waitFor({ timeout: 30000 }).catch(() => page.locator('.react-flow__node').first().waitFor());
   assert.deepEqual(errors, []);
