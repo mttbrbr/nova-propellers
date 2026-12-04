@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from nova.physics import drone, drone_dynamics
+from nova.physics import drone, drone_dynamics, vtol
 
 _MODELS = {}  # vehicle + propeller → tables (the propeller map takes a few seconds)
 
@@ -53,7 +53,7 @@ def performance(config, args):
     out = drone.performance(args['vehicle'], args['spec'], speeds)
     notes = ['Rotor: blade-element momentum with Glauert forward-flight momentum per annulus and swirl (equal to the axial '
              'BEMT in hover); motor: constant Kv, R, I₀; battery: open-circuit voltage minus internal drop; trim: thrust '
-             'tilted against weight, body drag and rotor H-forces, no rotor–rotor interference in forward flight. Hover noise at '
+             'tilted against weight, body drag and rotor H-forces; rotor–rotor interference from skewed vortex-cylinder wakes (Coleman et al. 1945). Hover noise at '
              '10 m in the loudest direction, the rotors uncorrelated: tones from blade thickness and loading (Formulation 1A) and '
              'broadband self-noise of the blade sections (Brooks–Pope–Marcolini); rotor–rotor and rotor–frame interaction and '
              'ingested turbulence are not modelled.',
@@ -198,3 +198,18 @@ def propeller_noise(node, args):
              + (', bluntness' if float(config.get('trailing_edge_thickness_pct', 0.0)) > 0 else '') + '). Not modelled: the turbulence '
              'ingested by the propeller and the interaction with the airframe.']
     return {'table': {'kind': 'directivity', 'rows': rows}, 'values': values, 'notes': notes}
+
+
+def quadplane(node, args):
+    """Lift + cruise VTOL: the multirotor of the vehicle port with a wing and a pusher."""
+    config = node.get('config', {})
+    try:
+        wing = vtol.wing_record(config)
+        out = vtol.performance(args['vehicle'], args['spec'], wing, config.get('speeds_m_s'), float(config.get('hover_s', 60.0)),
+                               float(config.get('reserve_pct', 20.0)))
+    except (drone.DroneError, vtol.VTOLError) as exc:
+        raise DroneBlockError(str(exc)) from exc
+    notes = ['Quadplane: cruise on the wing with the parabolic drag polar (Anderson, Introduction to Flight; Raymer) and the lift '
+             'rotors stopped; hover on the multirotor with the wing and pusher mass; transitions counted at the hover power.',
+             *out['notes']]
+    return {'table': {'kind': 'vtol_cruise', 'rows': out['cruise']}, 'values': out['summary'], 'notes': notes}

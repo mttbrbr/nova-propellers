@@ -286,8 +286,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   bands, arm root stress and safety factor.
 - Done: vortex-ring state boundary (Johnson, NASA TP-2005-213477) in the performance and the mission descents; ground
   effect of one rotor (Cheeseman–Bennett).
-- Next: rotor–rotor interference in forward flight; fixed-wing VTOL (proposal and mockup
-  first); rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
+- Done: rotor–rotor interference in forward flight (skewed vortex-cylinder wakes, Coleman et al. 1945).
+- Done: fixed-wing VTOL of the lift + cruise kind (quadplane block and template).
+- Next: VTOL page in the Drone project (mockup first), tilt-rotor and tail-sitter VTOLs; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
   measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation

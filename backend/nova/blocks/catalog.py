@@ -397,6 +397,17 @@ BLOCKS = {
                                {'kind': 'cruise', 'speed_m_s': 10.0, 'distance_m': 2000.0, 'headwind_m_s': -3.0},
                                {'kind': 'descent', 'height_m': 40.0, 'rate_m_s': 1.0}],
                   'reserve_pct': 20.0}),
+    'quadplane': dict(
+        family='specific', category='Drone', label='Fixed-wing VTOL (quadplane)',
+        description='Lift + cruise VTOL: the multirotor lifts it, a wing carries it in cruise with a pusher propeller and the lift '
+                    'rotors stopped. Parabolic drag polar from C_D0, Oswald factor and aspect ratio; stall speed from C_L,max; '
+                    'cruise power, endurance and range against speed, hover with the wing on board, and the range of a mission with '
+                    'hover, two transitions and a reserve, compared with the multirotor alone.',
+        inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')],
+        outputs=[port('table', 'table'), port('values', 'record')],
+        defaults={'span_m': 2.0, 'area_m2': 0.4, 'cd0': 0.03, 'oswald': 0.8, 'cl_max': 1.3, 'stopped_rotor_drag_area_m2': 0.004,
+                  'wing_mass_kg': 0.6, 'pusher_mass_kg': 0.15, 'propeller_efficiency': 0.7, 'motor_efficiency': 0.85,
+                  'transition_s': 15.0, 'hover_s': 60.0, 'reserve_pct': 20.0, 'speeds_m_s': None}),
     'propeller_noise': dict(
         family='specific', category='Drone', label='Propeller noise',
         description='Noise of an air propeller at its operating point over the directions at a distance: tones from the blade '

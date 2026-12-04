@@ -35,7 +35,7 @@ import math
 import numpy as np
 from scipy.optimize import brentq, linprog
 
-from . import rotors
+from . import rotors, vortex_wake
 from .axial import _coefficients
 
 G = 9.80665
@@ -506,9 +506,14 @@ def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
     if coaxial:
         ideal = thrust * math.sqrt(thrust / (2 * rho * rotor.area))
         extra = (COAXIAL_INTERFERENCE - 1) * 2 * ideal  # the pair's induced-power increase, carried by the lower rotor
+    omega = point['rpm'] * math.pi / 30
+    # interference between the rotors' wakes (skewed vortex cylinders): extra induced power T Δv_i on each rotor
+    mutual = vortex_wake.interference([r['position_m'] for r in vehicle['rotors']], rotor.R, thrust, rho,
+                               V * math.sin(tilt) + climb * math.cos(tilt), V * math.cos(tilt) - climb * math.sin(tilt)) \
+        if n > 1 else {'extra_downwash_m_s': [0.0] * n, 'interference_power_w': 0.0}
     shaft = []
-    for r in vehicle['rotors']:
-        shaft.append(torque + (extra / (point['rpm'] * math.pi / 30) if r['level'] == 'lower' else 0.0))
+    for r, dv in zip(vehicle['rotors'], mutual['extra_downwash_m_s']):
+        shaft.append(torque + ((extra if r['level'] == 'lower' else 0.0) + thrust * dv) / omega)
     motor = vehicle['motor']
     states = [motor_state(motor, point['rpm'], q) for q in shaft]
     electrical = sum(s['electrical_power_w'] for s in states) / vehicle['esc_efficiency'] + vehicle['avionics_power_w']
@@ -522,6 +527,7 @@ def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
             'motor_current_a': max(s['current_a'] for s in states), 'motor_efficiency': worst['motor_efficiency'],
             'endurance_min': minutes, 'range_km': V * minutes * 60 / 1000, 'advance_ratio': point['advance_ratio'],
             'h_force_n': point['h_force_n'], 'tip_mach': point['tip_mach'], 'body_drag_n': body_drag,
+            'interference_power_w': mutual['interference_power_w'], 'interference_downwash_m_s': mutual['extra_downwash_m_s'],
             'feasible': throttle <= 1.0 and max(s['current_a'] for s in states) <= motor['max_current_a']}
 
 
@@ -682,6 +688,18 @@ def performance(vehicle, spec, speeds=None):
         'rotor_failures_controllable': sum(r['controllable'] for r in failures) if failures else None,
         'rotor_failure_authority_min': min(r['acai'] for r in failures) if failures else None,
     }
+    positions = [r['position_m'] for r in vehicle['rotors']]
+    if any(0 < math.dist(a[:2], b[:2]) < 2 * rotor.R for a in positions for b in positions):
+        notes.append('Neighbouring propeller disks overlap: their interference is not modelled (it needs the overlapping-rotor '
+                     'aerodynamics); lengthen the arms or use smaller propellers')
+    shares = [(r['interference_power_w'] / r['electrical_power_w'], r['speed_m_s']) for r in rows if r['speed_m_s'] > 0]
+    if shares:
+        share, at = max(shares)
+        summary['interference_power_pct_max'] = 100 * share
+        summary['interference_speed_m_s'] = at
+        if share > 0.01:
+            notes.append(f'Rotor–rotor interference: the rear rotors fly in the front rotors\' wakes, up to {100 * share:.1f} % of the '
+                         f'power at {at:g} m/s (skewed vortex-cylinder wakes, Coleman et al. 1945)')
     if hover['throttle'] > 0.75:
         notes.append(f'Hover throttle {hover["throttle"]:.0%}: little margin for control and gusts (aim for 40–60 %)')
     if summary['thrust_to_weight'] < 1.5:

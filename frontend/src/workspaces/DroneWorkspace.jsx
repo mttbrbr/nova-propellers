@@ -47,7 +47,9 @@ function performanceCharts(result) {
   const top = Math.max(...rows.map((r) => r.speed_m_s), 1);
   const ticks = [0, top / 2, top];
   return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
-    <LineChart title="Electrical power" unit="W" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} series={[{ id: 'p', color: ORANGE, points: points('electrical_power_w') }]} />
+    <LineChart title="Electrical power" unit="W" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend
+      series={[{ id: 'p', label: 'total', color: ORANGE, points: points('electrical_power_w') },
+        { id: 'i', label: 'rotor–rotor interference', color: CYAN, dashed: true, points: points('interference_power_w') }]} />
     <LineChart title="Endurance" unit="min" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} series={[{ id: 'e', color: CYAN, points: points('endurance_min') }]} />
     <LineChart title="Range" unit="km" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} series={[{ id: 'r', color: VIOLET, points: points('range_km') }]} />
     <LineChart title="Throttle and tilt" unit="% / °" xLabel="speed m/s" xDomain={[0, top]} xTicks={ticks} legend

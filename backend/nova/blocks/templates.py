@@ -517,6 +517,26 @@ TEMPLATES['drone_delivery_mission'] = {
     ],
 }
 
+TEMPLATES['drone_quadplane'] = {
+    'name': 'Fixed-wing VTOL: quadplane range against the multirotor',
+    'description': 'The quadcopter of the performance template with a 2 m wing and a pusher: stall speed, cruise power, '
+                   'endurance and range against speed, and the range of a mission with a minute of hover and two transitions, '
+                   'compared with the quadcopter alone.',
+    'nodes': [
+        _node('propeller', 'rotor_propeller', {}, 0, 0),
+        _node('motor', 'drone_motor', {}, 0, 160),
+        _node('battery', 'drone_battery', {}, 0, 320),
+        _node('vehicle', 'multirotor', {}, 300, 220),
+        _node('quadplane', 'quadplane', {}, 600, 100),
+        _node('report', 'report', {'title': 'Quadplane'}, 900, 100),
+    ],
+    'edges': [
+        _edge('motor', 'motor', 'vehicle', 'motor'), _edge('battery', 'battery', 'vehicle', 'battery'),
+        _edge('vehicle', 'vehicle', 'quadplane', 'vehicle'), _edge('propeller', 'spec', 'quadplane', 'spec'),
+        _edge('quadplane', 'values', 'report', 'a'), _edge('quadplane', 'table', 'report', 'b'),
+    ],
+}
+
 TEMPLATES['drone_flight_control'] = {
     'name': 'Quadcopter: flight control, position step and gust',
     'description': 'The quadcopter of the performance template in closed loop: cascade flight controller with gains from loop '

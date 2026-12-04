@@ -208,6 +208,21 @@ radius to three radii. The interaction of neighbouring rotors near the ground is
 Tests (`backend/tests/test_drone.py`): the vertical band −1.5 to −0.45 $v_h$; it narrows with edgewise speed and is gone
 at 0.95 $v_h$; +6.7 % thrust at one radius; the effect fades with height.
 
+### Rotor–rotor interference
+
+In forward flight the rear rotors fly in the wakes of the front ones. Each wake is a skewed cylinder of vortex rings
+parallel to the disk (Coleman, Feingold and Stempin, NACA ARR L5E10, 1945), carried away at the skew angle
+$\tan\chi = V_t/(V_n + v)$ with Glauert's induced velocity $v$. The velocity at the other disks is integrated by the
+Biot–Savart law (`backend/nova/physics/vortex_wake.py`); the ring strength is set so that the mean downwash over the
+rotor's own disk is $v$. The extra downwash $\Delta v_i$ costs $T\,\Delta v_i$ of induced power on rotor $i$ (an upwash
+saves it); it is added to the shaft power of every flight point and shown on the power chart. Not modelled: overlapping
+disks (a note says so), the trim asymmetry between front and rear rotors, wake contraction and roll-up.
+
+Tests (`backend/tests/test_vortex_wake.py`): on the axis of a straight wake the closed form
+$\tfrac{\gamma}{2}(1 + z/\sqrt{z^2+R^2})$ within 2.5 %; across the disk the downwash gradient $\tan(\chi/2)$ of Coleman
+et al. within 3 %; on a quadcopter a slight upwash in hover, downwash on the rear rotors and upwash on the front ones in
+cruise, and a fading cost with longer arms. On the default quadcopter it costs up to about 2 % of the power at 10 m/s.
+
 ### Frame modes
 
 The whole vehicle is also solved as a free space frame (`backend/nova/physics/frame.py`):
@@ -376,3 +391,23 @@ endurance; translational lift in the forward-flight sweep; coaxial power above t
 
 motor and battery state during the simulation; fixed-wing VTOL; frame (plate) modes; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise measurements;
 a controller in the Gazebo export (PX4/ArduPilot SITL bridge).
+
+
+## Fixed-wing VTOL (quadplane)
+
+`backend/nova/physics/vtol.py`, workflow block **Fixed-wing VTOL (quadplane)** and template *Fixed-wing VTOL: quadplane
+range against the multirotor*. The lift + cruise kind: the multirotor of the vehicle port takes off, hovers and lands
+with the wing and the pusher on board; in cruise the wing carries the weight, a pusher propeller overcomes the drag and the
+lift rotors are stopped.
+
+- Drag polar $C_D = C_{D0} + \Delta C_{D0} + C_L^2/(\pi e A\!R)$, with $\Delta C_{D0}$ the drag area of the stopped rotors,
+  booms and pusher over the wing area (J. D. Anderson, *Introduction to Flight*, ch. 6; D. P. Raymer, *Aircraft Design: A
+  Conceptual Approach*, ch. 12).
+- Level flight: $L = W$; pusher electrical power $DV/(\eta_p\,\eta_m\,\eta_{ESC})$ plus the avionics.
+- Stall speed from $C_{L,max}$; cruise speeds below 1.2 × stall are not used for the best speeds.
+- Mission: the hover time and two transitions at the multirotor hover power (an upper bound: the wing unloads the rotors as
+  it accelerates), then cruise at the best-range speed down to the reserve. The multirotor alone is reported alongside.
+
+Tests (`backend/tests/test_vtol.py`): at the best-range point of the polar the induced and zero-lift drags are equal and
+$L/D = \tfrac12\sqrt{\pi e A\!R/C_{D0}}$; the stall speed; the quadplane outflies the quadcopter it is built on; the template
+runs. Not modelled: tilt-rotor and tail-sitter VTOLs, the transition dynamics, the wing structure.
