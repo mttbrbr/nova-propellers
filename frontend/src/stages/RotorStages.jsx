@@ -5,7 +5,7 @@ import { formatValue, niceTicks } from '../lib/blade.js';
 import StageLayout, { StageTitle } from '../shell/StageLayout.jsx';
 import LineChart from '../ui/LineChart.jsx';
 import UpstreamWake from './UpstreamWake.jsx';
-import { Button, Disclosure, Field, KeyValue, Metric, Notice, Section, Segmented, SelectField, buttonClass } from '../ui/controls.jsx';
+import { Button, Disclosure, Field, KeyValue, Metric, Notice, Section, SelectField, buttonClass } from '../ui/controls.jsx';
 
 // The rotor family is chosen once, at the start of the Design flow; every stage
 // then shows only the inputs, corrections and results that apply to it.
@@ -16,14 +16,6 @@ export const familyLabel = Object.fromEntries(families);
 const turbine = (kind) => kind === 'hawt' || kind === 'vawt';
 const fmt = (value, digits = 4) => value == null || Number.isNaN(value) ? '—' : formatValue(value, digits);
 const GRAVITY = 9.80665;
-
-export function FamilySelector({ value, onChange, disabled }) {
-  return <div className="flex flex-col gap-1.5">
-    <span className="text-[13px] text-nv-muted">Rotor type</span>
-    <Segmented label="Rotor type" value={value} onChange={onChange} disabled={disabled} size="sm"
-      options={families.map(([id, label]) => [id, label.replace(' propeller', '')])} />
-  </div>;
-}
 
 export const requirementDefaults = {
   hawt: { rated_power_w: 10000, rated_wind_m_s: 11, expected_cp: 0.42, drivetrain_efficiency: 0.92, design_tsr: 7 },
@@ -79,7 +71,7 @@ function applySizing(kind, spec, sized) {
 const round = (value) => Number(value.toPrecision(4));
 const ticksFor = (lo, hi) => { const t = niceTicks(lo, hi, 4).filter((v) => v >= lo - 1e-9 && v <= hi + 1e-9); return t.length >= 2 ? t : [lo, hi]; };
 
-export function RotorSizingStage({ family, onFamily, familyLocked, spec, setSpec, catalog, projectName, onProjectName, onContinue }) {
+export function RotorSizingStage({ family, spec, setSpec, catalog, projectName, onProjectName, onContinue }) {
   const fluid = catalog.fluid_properties[spec.fluid.preset] || catalog.fluid_properties.air;
   const req = { ...requirementDefaults[family], ...(spec.requirements || {}) };
   const sized = sizeRotor(family, req, fluid);
@@ -104,7 +96,6 @@ export function RotorSizingStage({ family, onFamily, familyLocked, spec, setSpec
       <StageTitle title="Sizing" detail={`${familyLabel[family]}: requirements give the first main dimensions.`} />
       <Section title="Project">
         <Field label="Name" ariaLabel="Project name" text value={projectName} onChange={onProjectName} />
-        <FamilySelector value={family} onChange={onFamily} disabled={familyLocked} />
       </Section>
       <Section title="Requirements">
         <SelectField label="Fluid" value={spec.fluid.preset} options={catalog.fluids.filter((f) => family === 'marine' ? f !== 'air' : true).map((f) => [f, f.replace('_', ' ')])}

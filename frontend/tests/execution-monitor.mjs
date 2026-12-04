@@ -26,6 +26,8 @@ try {
   await openProject(page, project.id);
   const context = page.locator('[aria-label="Project and simulation context"]');
   await context.getByText('Saved', { exact: true }).waitFor();
+  // the Run in the header runs the rotor: it is shown in the Rotor section only
+  await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Rotor', exact: true }).click();
   let submissions = 0;
   let failedPolls = 0;
   let resumedPolls = 0;

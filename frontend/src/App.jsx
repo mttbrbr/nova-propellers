@@ -554,7 +554,7 @@ function App() {
 
   // Keyboard shortcuts; handlers are read through a ref so the listener is installed once.
   const shortcuts = useRef({});
-  useEffect(() => { shortcuts.current = { handleRun, handleSave, go, phase, setStation, station }; });
+  useEffect(() => { shortcuts.current = { handleRun, handleSave, go, phase, designViews, setStation, station }; });
   useEffect(() => {
     const onKey = (event) => {
       const actions = shortcuts.current;
@@ -563,7 +563,7 @@ function App() {
       if (event.key === 'F11') { event.preventDefault(); toggleFullscreen().catch(() => {}); }
       else if ((event.ctrlKey || event.metaKey) && event.key === ',') { event.preventDefault(); actions.go('settings'); }
       else if (workflowScreen && (event.ctrlKey || event.metaKey) && ['enter', 's'].includes(event.key.toLowerCase())) return;
-      else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); actions.handleRun(); }
+      else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { if (actions.designViews.includes(actions.phase)) { event.preventDefault(); actions.handleRun(); } }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); actions.handleSave(); }
       else if (event.altKey && ['1', '2', '3', '4'].includes(event.key)) { event.preventDefault(); actions.go(stageIds[Number(event.key) - 1]); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') { event.preventDefault(); window.dispatchEvent(new Event('nova:open-project-picker')); }
@@ -591,15 +591,14 @@ function App() {
   // ---- Design workspace: every stage mounted in the design sheet --------------
   const rotorMode = rotorFamily !== 'propeller';
   const stageElements = rotorMode ? (rotorSpec ? {
-    sizing: <RotorSizingStage family={rotorFamily} onFamily={chooseFamily} spec={rotorSpec} setSpec={setRotorSpec} catalog={rotorCatalog}
+    sizing: <RotorSizingStage family={rotorFamily} spec={rotorSpec} setSpec={setRotorSpec} catalog={rotorCatalog}
       projectName={inputs.project_name} onProjectName={(v) => set('project_name', v)} onContinue={() => go('geometry')} />,
     geometry: <RotorGeometryStage family={rotorFamily} spec={rotorSpec} setSpec={setRotorSpec} catalog={rotorCatalog} onContinue={() => go('analysis')} />,
     analysis: <RotorAnalysisStage family={rotorFamily} spec={rotorSpec} setSpec={setRotorSpec} catalog={rotorCatalog} onRun={handleRun} runDisabled={runDisabled || runActive} />,
     results: <RotorResultsStage family={rotorFamily} run={rotorRun} stale={rotorStale}
       runs={(workspaceContext?.simulationRuns || []).filter((r) => r.simulation_kind === 'rotor')} onRun={handleRun} runDisabled={runDisabled || runActive} onNavigate={go} />,
   } : null) : {
-    sizing: <SizingStage inputs={inputs} set={set} sizing={sizing} onEstimate={estimate} busy={busy} onContinue={() => go('geometry')}
-      family={rotorFamily} onFamily={chooseFamily} />,
+    sizing: <SizingStage inputs={inputs} set={set} sizing={sizing} onEstimate={estimate} busy={busy} onContinue={() => go('geometry')} />,
     geometry: <GeometryStage g={{
       inputs, set, airfoils, coordinateAirfoils, bezier, setBezier, laguerre, setLaguerre, designMode, setDesignMode, setBezierPointCount,
       useAirfoilLoft, setUseAirfoilLoft, bezierProfileAssignments, setBezierProfileAssignments, laguerreProfileAssignments, updateLaguerreProfileStation,
@@ -723,7 +722,7 @@ function App() {
 
   return <div className="flex min-h-screen flex-col bg-nv-canvas text-nv-ink xl:h-screen xl:overflow-hidden">
     <AppHeader context={workspaceContext} projectSlot={slotRef('projectSelector')} simulationSlot={slotRef('simulationSelector')} manageSlot={slotRef('manage')} menuSlot={slotRef('menu')}
-      onSave={handleSave} saveDisabled={runDisabled} run={runActive ? nativeRun : null} onRun={handleRun} onCancel={handleCancel} runDisabled={runDisabled}
+      onSave={handleSave} saveDisabled={runDisabled} run={runActive ? nativeRun : null} onRun={designViews.includes(phase) ? handleRun : null} onCancel={handleCancel} runDisabled={runDisabled}
       onNewProject={newProject} onCloseProject={resetProject} onOpenSettings={() => go('settings')} onToggleFullscreen={() => toggleFullscreen().catch(() => {})} projectActionsDisabled={busy || Boolean(workspaceContext?.busy)} />
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <WorkspaceRail workspace={workspace} onSelect={go} projectType={projectType} />

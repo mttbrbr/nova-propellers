@@ -62,7 +62,7 @@ export default function AppHeader({ context, projectSlot, simulationSlot, manage
       </Popover>
       {running
         ? <Button variant="secondary" className="ml-1.5" onClick={onCancel} disabled={run.state === 'cancelling'}><Square size={13} aria-hidden="true" />Cancel</Button>
-        : <Button variant="primary" className="ml-1.5" aria-label="Run simulation" aria-keyshortcuts="Control+Enter" title="Run simulation · Ctrl+Enter" disabled={runDisabled} onClick={onRun}>
+        : onRun && <Button variant="primary" className="ml-1.5" aria-label="Run simulation" aria-keyshortcuts="Control+Enter" title="Run simulation · Ctrl+Enter" disabled={runDisabled} onClick={onRun}>
           <Play size={14} fill="currentColor" aria-hidden="true" />Run</Button>}
     </div>
   </header>;

@@ -231,7 +231,8 @@ try {
   verifyOtherScope = true;
   await barrier(otherScopePolled, 'study polling after project switch');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: 'Run simulation', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('button', { name: 'Run simulation', exact: true }).count(), 0);  // the header Run is for the Rotor section
   assert.equal(cancelRequested, true, 'A study must remain cancellable after leaving its workspace and changing project');
   assert.deepEqual(errors, []);
   console.log('Project context, three independent configurations, repeated runs, model coherence, historical results and reopen passed.');

@@ -19,10 +19,9 @@ try {
     await title.click();
     if (await title.getAttribute('aria-expanded') !== 'true') await title.click();
   } }) };
-  const family = (name) => page.getByRole('group', { name: 'Rotor type' }).getByRole('button', { name, exact: true }).click();
   const correctionBoxes = async () => page.getByRole('combobox', { name: /^Correction / }).evaluateAll((items) => items.map((i) => i.getAttribute('aria-label')));
 
-  // The app opens on the Library: start a new project (its type preselects the family; Sizing can still change it).
+  // The app opens on the Library: start a new project (its type fixes the rotor family).
   const projectAction = async (name) => {
     const control = page.getByRole('button', { name, exact: true });
     if (!await control.isVisible()) await page.getByRole('button', { name: 'More actions', exact: true }).click();
@@ -44,7 +43,6 @@ try {
     await page.getByRole('textbox', { name: 'Project name' }).fill(`${name} ${stamp}`);
   };
   await newProject('Wind turbine \\(horizontal', 'Rotor families HAWT');
-  await family('HAWT');
   await page.getByRole('spinbutton', { name: 'Rated power' }).fill('20000');
   await page.getByRole('button', { name: 'Apply to geometry' }).click();
   await page.getByRole('button', { name: /Continue to Geometry/ }).click();

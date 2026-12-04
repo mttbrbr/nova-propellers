@@ -12,9 +12,8 @@ try {
 
   // Design: a different section for each station along the span.
   await page.getByRole('button', { name: 'New project' }).click();
-  await confirmProjectType(page);
+  await confirmProjectType(page, 'Wind turbine \\(horizontal');
   await page.getByRole('textbox', { name: 'Project name' }).fill(`Span sections ${Date.now()}`);
-  await page.getByRole('group', { name: 'Rotor type' }).getByRole('button', { name: 'HAWT', exact: true }).click();
   await page.getByRole('button', { name: /Continue to Geometry/ }).click();
   await page.getByRole('img', { name: /Chord in c\/R/ }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: /Sections along the span/ }).click();
