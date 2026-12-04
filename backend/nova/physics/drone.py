@@ -170,7 +170,7 @@ class Rotor:
         self.psi = (np.arange(AZIMUTHS) + 0.5) / AZIMUTHS * 2 * math.pi
         self.spec = spec
 
-    def _elements(self, omega, V_n, V_t, v, swirl):
+    def _elements(self, omega, V_n, V_t, v, swirl, detail=False):
         r = self.r[:, None]
         psi = (self.psi if V_t else np.array([0.0]))[None, :]  # axial flow: every azimuth is the same
         U_T = omega * r * (1 - swirl)[:, None] + V_t * np.sin(psi)
@@ -185,6 +185,8 @@ class Rotor:
         q = 0.5 * self.rho * W**2 * chord
         normal = q * (cl * np.cos(phi) - cd * np.sin(phi))       # along the thrust, per metre of one blade
         drag = q * (cl * np.sin(phi) + cd * np.cos(phi))         # in the plane, opposing the rotation
+        if detail:
+            return {'normal': normal, 'drag': drag, 'W': W, 'alpha': alpha, 'phi': phi}
         return normal, drag, np.max(np.asarray(mach))
 
     def _tip_loss(self, omega, V_n, v):
@@ -204,6 +206,27 @@ class Rotor:
             raise DroneError('Rotor speed must be positive')
         if V_t > 0.6 * omega * self.R:
             raise DroneError('Edgewise speed too high for the blade-element model (advance ratio above 0.6)')
+        v, swirl = self._inflow(omega, V_n, V_t)
+        normal, drag, mach = self._elements(omega, V_n, V_t, v, swirl)
+        r = self.r
+        tip_speed = omega * self.R
+        psi = (self.psi if V_t else np.array([0.0]))[None, :]
+        nodes = np.concatenate([[self.hub], r, [self.R]])
+        pad = lambda f: np.concatenate([[0.0], f, [0.0]])  # noqa: E731
+        integrate = lambda f: float(np.trapezoid(pad(f), nodes))  # noqa: E731
+        thrust = self.B * integrate(normal.mean(axis=1))
+        torque = self.B * integrate((drag * r[:, None]).mean(axis=1))
+        h_force = self.B * integrate((drag * np.sin(psi)).mean(axis=1))
+        roll = self.B * integrate((normal * r[:, None] * np.sin(psi)).mean(axis=1))
+        pitch = -self.B * integrate((normal * r[:, None] * np.cos(psi)).mean(axis=1))
+        power = torque * omega
+        induced = float(np.trapezoid(pad(v * r), nodes) * 2 / (self.R**2 - self.hub**2))
+        return {'rpm': float(rpm), 'thrust_n': thrust, 'torque_nm': torque, 'power_w': power, 'h_force_n': h_force,
+                'roll_moment_nm': roll, 'pitch_moment_nm': pitch, 'induced_velocity_m_s': induced,
+                'advance_ratio': V_t / tip_speed, 'tip_mach': float(mach)}
+
+    def _inflow(self, omega, V_n, V_t):
+        """Induced velocity and swirl of each annulus: blade-element loads against the momentum of the annulus."""
         r = self.r
         tip_speed = omega * self.R
         lo = np.full_like(r, -0.5 * max(V_n, 0.0))
@@ -222,22 +245,38 @@ class Rotor:
             # angular momentum of the slipstream: B·dF_t = 4π r² ρ F Ω a' U (U the mass-flow velocity)
             target = self.B * drag.mean(axis=1) / np.maximum(4 * math.pi * r**2 * self.rho * F * omega * through, 1e-12)
             swirl = swirl + 0.5 * (np.clip(target, 0.0, 0.5) - swirl)
-        v = 0.5 * (lo + hi)
-        normal, drag, mach = self._elements(omega, V_n, V_t, v, swirl)
-        psi = (self.psi if V_t else np.array([0.0]))[None, :]
-        nodes = np.concatenate([[self.hub], r, [self.R]])
-        pad = lambda f: np.concatenate([[0.0], f, [0.0]])  # noqa: E731
-        integrate = lambda f: float(np.trapezoid(pad(f), nodes))  # noqa: E731
-        thrust = self.B * integrate(normal.mean(axis=1))
-        torque = self.B * integrate((drag * r[:, None]).mean(axis=1))
-        h_force = self.B * integrate((drag * np.sin(psi)).mean(axis=1))
-        roll = self.B * integrate((normal * r[:, None] * np.sin(psi)).mean(axis=1))
-        pitch = -self.B * integrate((normal * r[:, None] * np.cos(psi)).mean(axis=1))
-        power = torque * omega
-        induced = float(np.trapezoid(pad(v * r), nodes) * 2 / (self.R**2 - self.hub**2))
-        return {'rpm': float(rpm), 'thrust_n': thrust, 'torque_nm': torque, 'power_w': power, 'h_force_n': h_force,
-                'roll_moment_nm': roll, 'pitch_moment_nm': pitch, 'induced_velocity_m_s': induced,
-                'advance_ratio': V_t / tip_speed, 'tip_mach': float(mach)}
+        return 0.5 * (lo + hi), swirl
+
+    def field(self, rpm, V_n=0.0, V_t=0.0):
+        """The blade elements at an operating point, for the noise models: radius, width, chord, pitch of the chord to
+        the disk plane, thickness ratio, and on the azimuth grid ``psi`` the relative speed, the geometric angle of
+        attack and the angle from zero lift (degrees), and the sectional forces per metre (along the thrust, and in the
+        plane against the rotation)."""
+        omega = rpm * math.pi / 30
+        if omega <= 0:
+            raise DroneError('Rotor speed must be positive')
+        v, swirl = self._inflow(omega, V_n, V_t)
+        d = self._elements(omega, V_n, V_t, v, swirl, detail=True)
+        nodes = np.concatenate([[self.hub], 0.5 * (self.r[1:] + self.r[:-1]), [self.R]])
+        section = self.rotor.section
+        if hasattr(section, 'positions'):
+            tc = np.interp(self.r / self.R, section.positions, [p.thickness for p in section.polars])
+        else:
+            tc = np.full_like(self.r, float(section.thickness))
+        # zero-lift angle of each element's section at its Reynolds number
+        W = d['W']
+        reynolds = self.rho * W.mean(axis=1) * self.chord / self.fluid.viscosity_pa_s
+        grid = np.linspace(-15.0, 15.0, 121)
+        alpha0 = np.empty_like(self.r)
+        for i in range(len(self.r)):
+            cl = np.asarray(self.rotor.section(grid, np.full_like(grid, reynolds[i]), np.full_like(grid, self.r[i]))[0], dtype=float)
+            j = np.flatnonzero((cl[:-1] <= 0) & (cl[1:] > 0))
+            alpha0[i] = grid[j[0]] - cl[j[0]] * (grid[j[0] + 1] - grid[j[0]]) / (cl[j[0] + 1] - cl[j[0]]) if len(j) else 0.0
+        return {'r': self.r, 'dr': np.diff(nodes), 'nodes': nodes, 'chord': self.chord, 'pitch': self.theta, 'thickness_ratio': tc,
+                'psi': self.psi if V_t else np.array([0.0]), 'W': W, 'alpha_geo': d['alpha'], 'alpha_aero': d['alpha'] - alpha0[:, None],
+                'normal': d['normal'], 'drag': d['drag'], 'blades': self.B, 'tip_radius': self.R,
+                'speed_of_sound': self.fluid.speed_of_sound_m_s, 'density': self.rho,
+                'kinematic_viscosity': self.fluid.viscosity_pa_s / self.rho}
 
     def for_thrust(self, thrust_n, V_n=0.0, V_t=0.0, rpm_max=None, guess=None):
         """Rotor speed that gives a thrust (bracketed root of the thrust–speed curve)."""
@@ -486,6 +525,89 @@ def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
             'feasible': throttle <= 1.0 and max(s['current_a'] for s in states) <= motor['max_current_a']}
 
 
+def frame_structure(vehicle, tube, hover_rpm, max_rpm, blades, max_thrust_n, max_torque_nm, propeller_diameter_m, propeller_mass_kg,
+                    modes=8):
+    """Free-free modes of the vehicle as a frame (rigid body, tube arms, motors above the arm tips) against the rotor
+    speed (1P) and blade passing between hover and full throttle, and the arm root stress and tip deflection at full
+    thrust (each arm a cantilever from the body)."""
+    from . import frame
+    L = float(vehicle['arm_length_m'])
+    root = float(tube.get('root_radius_m') or 0.25 * L)
+    height = float(tube.get('motor_height_m', 0.02) if tube.get('motor_height_m') is not None else 0.02)
+    try:
+        A, second, _ = frame.tube_section(tube['outer_diameter_m'], tube['wall_m'])
+        rho, E = float(tube['density_kg_m3']), float(tube['E_pa'])
+    except (KeyError, TypeError, frame.FrameError) as exc:
+        raise DroneError(f'Arm tube: {exc}') from exc
+    n = len(vehicle['rotors'])
+    positions = [r['position_m'] for r in vehicle['rotors']]
+    arms = len({(round(p[0], 9), round(p[1], 9)) for p in positions})
+    m_motor = float(vehicle['motor']['mass_kg'])
+    arm_mass = arms * rho * A * (L - root)
+    body = vehicle['mass_kg'] - n * (m_motor + propeller_mass_kg) - arm_mass
+    if body <= 0:
+        raise DroneError(f'The arms ({arm_mass:.3g} kg) weigh more than the frame mass leaves for the body: check the tube or the frame mass')
+    radius = 0.3 * L  # the body as a solid sphere, as in the inertia estimate
+    body_inertia = [0.4 * body * radius**2] * 3
+    # motor as a cylinder 14 mm in radius and 30 mm tall; propeller as a rod of its diameter, averaged over its turning
+    r_m, h_m, D = 0.014, 0.03, float(propeller_diameter_m)
+    lateral = m_motor * (3 * r_m**2 + h_m**2) / 12 + propeller_mass_kg * D**2 / 24
+    tip_inertia = [lateral, lateral, m_motor * r_m**2 / 2 + propeller_mass_kg * D**2 / 12]
+    try:
+        model, tips = frame.multirotor(positions, L, tube, body, body_inertia, m_motor + propeller_mass_kg, tip_inertia, height, root)
+        freqs, shapes = model.modes(modes)
+    except frame.FrameError as exc:
+        raise DroneError(str(exc)) from exc
+    one_p = (hover_rpm / 60, max_rpm / 60)
+    passing = (blades * hover_rpm / 60, blades * max_rpm / 60)
+    rows = []
+    for k, f in enumerate(freqs):
+        kind, pattern, share = frame.classify(model, tips, shapes[:, k])
+        band = 'rotor speed' if one_p[0] <= f <= one_p[1] else 'blade passing' if passing[0] <= f <= passing[1] else None
+        rows.append({'frequency_hz': float(f), 'kind': kind, 'pattern': pattern, 'energy_share': share, 'in_band': band})
+    free = L - root
+    coaxial = max(sum(1 for p in positions if (round(p[0], 9), round(p[1], 9)) == key) for key in
+                  {(round(p[0], 9), round(p[1], 9)) for p in positions})
+    moment_out, moment_in = coaxial * max_thrust_n * free, coaxial * max_torque_nm
+    stress = math.hypot(moment_out, moment_in) * float(tube['outer_diameter_m']) / 2 / second
+    summary = {'frame_first_mode_hz': rows[0]['frequency_hz'] if rows else None,
+               'frame_modes_in_band': sum(1 for r in rows if r['in_band']),
+               'arm_root_stress_mpa': stress / 1e6, 'arm_tip_deflection_mm': coaxial * max_thrust_n * free**3 / (3 * E * second) * 1e3,
+               'blade_passing_max_hz': passing[1]}
+    if tube.get('strength_pa'):
+        summary['arm_safety_factor'] = float(tube['strength_pa']) / stress
+    notes = []
+    for band, limits in (('rotor speed', one_p), ('blade passing', passing)):
+        inside = [r['frequency_hz'] for r in rows if r['in_band'] == band]
+        if inside:
+            notes.append(f'Frame: {len(inside)} of the first {len(rows)} modes ({min(inside):.0f}–{max(inside):.0f} Hz) lie in the band of the '
+                         f'{band} ({limits[0]:.0f}–{limits[1]:.0f} Hz)')
+    if summary.get('arm_safety_factor') is not None and summary['arm_safety_factor'] < 2:
+        notes.append(f'Arm root stress at full thrust {summary["arm_root_stress_mpa"]:.0f} MPa: safety factor {summary["arm_safety_factor"]:.2f} '
+                     'on the tube strength')
+    return {'summary': summary, 'modes': rows, 'notes': notes}
+
+
+def hover_noise(rotor, rpm, rotors_count=1, distance_m=None, angles=(15, 35, 55, 75, 90, 105, 125, 145, 165)):
+    """Hover noise of the vehicle in the loudest direction: tones (Formulation 1A) and broadband self-noise (BPM) of one
+    rotor, then the rotors added as uncorrelated sources. A coarse sweep, cheap enough for the optimisers."""
+    from . import noise
+    distance = float(distance_m or NOISE_DISTANCE_M)
+    field = rotor.field(rpm)
+    rows = []
+    for angle in angles:
+        th = math.radians(angle)
+        out = noise.rotor_noise(field, rpm, distance * np.array([math.sin(th), 0.0, math.cos(th)]), harmonics=8, chordwise=10, steps=180,
+                                broadband_azimuths=8)
+        rows.append((out['overall_dba'], float(angle), out))
+    level, angle, out = max(rows, key=lambda r: r[0])
+    many = 10 * math.log10(max(int(rotors_count), 1))
+    tonal = max(rows, key=lambda r: r[2]['tonal_dba'])
+    return {'hover_noise_dba': level + many, 'hover_noise_db': out['overall_db'] + many, 'hover_noise_angle_deg': angle,
+            'hover_tonal_dba': tonal[2]['tonal_dba'] + many, 'hover_tonal_angle_deg': tonal[1],
+            'hover_broadband_dba': max(r[2]['broadband_dba'] for r in rows) + many, 'noise_distance_m': distance}
+
+
 def performance(vehicle, spec, speeds=None):
     """Hover, full-throttle margins, forward-flight sweep, endurance and range, control allocation and authority."""
     rotor = Rotor(spec)
@@ -557,21 +679,15 @@ def performance(vehicle, spec, speeds=None):
         elif vibration['arm_frequency_margin_pct'] < 15:
             notes.append(f'Arm bending at {vibration["arm_frequency_hz"]:.0f} Hz is within {vibration["arm_frequency_margin_pct"]:.0f} % of a '
                          'rotor excitation (rotor speed or blade passing)')
-    # steady-loading tones of the hovering vehicle (Gutin) at 10 m in the loudest direction, the rotors uncorrelated: a lower
-    # bound — the unsteady loading (rotor–rotor and rotor–frame interaction, turbulence) and the broadband noise that
-    # dominate measured multirotor noise are not modelled
-    from . import noise
-    c0 = rotor.fluid.speed_of_sound_m_s
-    angles = np.arange(5.0, 180.0, 5.0)
-    levels = []
-    for angle in angles:
-        rows_ = noise.gutin(hover_point['thrust_n'], hover_point['torque_nm'], hover_point['rpm'], rotor.B, 0.8 * rotor.R, NOISE_DISTANCE_M,
-                            float(angle), 5, c0)
-        levels.append((noise.total_level(rows_, weighted=True, sources=n), noise.total_level(rows_, sources=n), float(angle)))
-    loudest = max(levels)
-    summary['hover_steady_loading_noise_dba'] = loudest[0]
-    summary['hover_steady_loading_noise_db'] = loudest[1]
-    summary['hover_noise_angle_deg'] = loudest[2]
+        structure = frame_structure(vehicle, vehicle['arm_tube'], hover['rpm'], top['rpm'], rotor.B, top['thrust_n'], top['torque_nm'],
+                                    rotor.diameter, vehicle['mass_breakdown_kg'].get('propellers', 0.0) / n)
+        summary.update(structure['summary'])
+        summary['frame_modes'] = structure['modes']
+        notes.extend(structure['notes'])
+    # hover noise at 10 m: each rotor's tones (thickness and loading, Formulation 1A) and broadband self-noise (BPM) over
+    # the directions from the thrust axis, the rotors uncorrelated; the interaction of the rotors with each other and with
+    # the frame, and the turbulence ingested, are not modelled
+    summary.update(hover_noise(rotor, hover_point['rpm'], n))
     summary['blade_passing_frequency_hz'] = rotor.B * hover_point['rpm'] / 60
     curve = []
     if battery.get('discharge'):  # terminal voltage along the discharge at the hover power
@@ -738,7 +854,8 @@ def cantilever_tip_mass_frequency(ei_nm2, mass_per_length_kg_m, length_m, tip_ma
 
 
 def arm_vibration(vehicle, tube, hover_rpm, max_rpm, blades):
-    """First bending frequency of an arm (a round tube clamped at the frame, the motor and propeller at its end) against
+    """First bending frequency of an arm (a round tube clamped into the body at its root radius, by default a quarter of
+    the arm length, the motor and propeller at its end) against
     the rotor speed (1P) between hover and full throttle and the blade-passing frequency at hover. `tube`: outer diameter,
     wall thickness, Young modulus and density."""
     try:
@@ -751,7 +868,7 @@ def arm_vibration(vehicle, tube, hover_rpm, max_rpm, blades):
     d = D - 2 * t
     second_moment = math.pi * (D**4 - d**4) / 64
     area = math.pi * (D**2 - d**2) / 4
-    length = float(vehicle['arm_length_m'])
+    length = float(vehicle['arm_length_m']) - float(tube.get('root_radius_m') or 0.25 * float(vehicle['arm_length_m']))
     n = len(vehicle['rotors'])
     tip = vehicle['motor']['mass_kg'] + vehicle['mass_breakdown_kg'].get('propellers', 0.0) / n
     f = cantilever_tip_mass_frequency(E * second_moment, rho * area, length, tip)

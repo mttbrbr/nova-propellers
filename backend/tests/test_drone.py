@@ -474,3 +474,29 @@ def test_arm_vibration_against_the_rotor_band():
     assert soft['summary']['arm_in_rotor_band'] == 1.0 and any('Arm bending' in n for n in soft['notes'])
     assert stiff['summary']['arm_frequency_hz'] > stiff['summary']['rotor_frequency_max_hz']
     assert stiff['summary']['arm_in_rotor_band'] == 0.0 and stiff['summary']['arm_frequency_margin_pct'] > 0
+
+
+def test_frame_modes_against_the_cantilever_and_trends():
+    """With a body far heavier than the arms and the motor on the arm axis, every arm is a cantilever with a tip mass;
+    a lighter body raises the collective mode; a stiffer tube raises every mode."""
+    from nova.physics import frame
+    tube = {'outer_diameter_m': 0.016, 'wall_m': 0.001, 'E_pa': 70e9, 'density_kg_m3': 1600.0}
+    A, second, _ = frame.tube_section(0.016, 0.001)
+    P = [r['position_m'] for r in drone.layout('quad_x', 0.25)]
+    model, _ = frame.multirotor(P, 0.25, tube, 1e6, [1e6] * 3, 0.1, [0, 0, 0], 0.0, 0.05)
+    f, _ = model.modes(4)
+    assert f[0] == pytest.approx(drone.cantilever_tip_mass_frequency(70e9 * second, 1600 * A, 0.2, 0.1), rel=1e-3)
+    light, tips = frame.multirotor(P, 0.25, tube, 0.5, [0.005] * 3, 0.1, [0, 0, 0], 0.0, 0.05)
+    fl, shapes = light.modes(8)
+    collective = [fl[k] for k in range(8) if frame.classify(light, tips, shapes[:, k])[:2] == ('arm bending out of plane', 'collective')]
+    assert collective and collective[0] > f[0] * 1.05
+    stiff, _ = frame.multirotor(P, 0.25, {**tube, 'outer_diameter_m': 0.03, 'wall_m': 0.002}, 0.5, [0.005] * 3, 0.1, [0, 0, 0], 0.0, 0.05)
+    assert stiff.modes(1)[0][0] > fl[0]
+
+
+def test_frame_in_the_performance():
+    tube = {'outer_diameter_m': 0.016, 'wall_m': 0.001, 'E_pa': 70e9, 'density_kg_m3': 1600.0, 'strength_pa': 600e6}
+    out = drone.performance(drone.vehicle_record({**FRAME, 'arm_tube': tube}, MOTOR, BATTERY), SPEC, [0.0])
+    s = out['summary']
+    assert len(s['frame_modes']) == 8 and s['frame_first_mode_hz'] > 0 and s['arm_safety_factor'] > 1
+    assert s['frame_modes_in_band'] == sum(1 for r in s['frame_modes'] if r['in_band'])

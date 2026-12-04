@@ -43,6 +43,7 @@ try {
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
   await page.getByText('Hover endurance', { exact: true }).waitFor({ timeout: 90000 });
   await page.getByText('Control authority at hover', { exact: true }).waitFor();
+  await page.getByText(/^Hover noise at /).first().waitFor({ timeout: 10000 });
   await page.getByText('Rotor failure tolerance', { exact: true }).waitFor();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export to Gazebo (SDF)', exact: true }).click();

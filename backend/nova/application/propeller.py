@@ -8,10 +8,13 @@ Each requirement point is solved with the propeller model of the drone projects 
 Glauert in edgewise flow) at the speed through the disk, and the brushless motor of constant Kv, R and I₀: rotor speed,
 shaft power, the motor current and voltage, the propeller and overall efficiencies, the thrust available at full
 voltage and the tip Mach number. The installation solves the propeller with the flow at an angle to the shaft (resolved
-around the azimuth) for the blade thrust once per revolution, and gives Gutin's steady-loading tones.
+around the azimuth) for the blade thrust once per revolution, and the noise: tones from thickness and loading
+(Formulation 1A) and the broadband self-noise of the blade sections (BPM), over the directions at a distance.
 """
 import copy
 import math
+
+import numpy as np
 
 from nova.blocks.catalog import BLOCKS
 from nova.physics import drone, noise, rotors
@@ -29,7 +32,8 @@ def default():
                              'max_diameter_m': None, 'tip_mach_limit': 0.6},
             'motor': {**{k: motor[k] for k in ('kv_rpm_per_v', 'resistance_ohm', 'no_load_current_a', 'max_current_a', 'mass_kg')},
                       'supply_voltage_v': 14.8},
-            'installation': {'shaft_angle_deg': 10.0, 'point': 'Cruise', 'noise_distance_m': 10.0}}
+            'installation': {'shaft_angle_deg': 10.0, 'point': 'Cruise', 'noise_distance_m': 10.0, 'trailing_edge_thickness_pct': 0.0,
+                             'tripped': False}}
 
 
 def _propeller(spec):
@@ -149,20 +153,47 @@ def installation(spec, config):
     blade = [r['blade_thrust_n'] for r in result['rotation']]
     mean = sum(blade) / len(blade)
     distance = float(inst.get('noise_distance_m') or 10.0)
-    c0 = rotor.fluid.speed_of_sound_m_s
-    tones = []
-    for theta in range(5, 180, 5):
-        harmonics = noise.gutin(chosen['thrust_n'], chosen['shaft_power_w'] / (chosen['rpm'] * math.pi / 30), chosen['rpm'], rotor.B,
-                                0.8 * rotor.R, distance, float(theta), 5, c0)
-        tones.append({'angle_deg': float(theta), 'spl_db': noise.total_level(harmonics), 'spl_dba': noise.total_level(harmonics, weighted=True)})
-    loudest = max(tones, key=lambda r: r['spl_dba'])
+    if not 0.5 <= distance <= 1000:
+        raise PropellerServiceError('The noise distance must be in 0.5–1000 m')
+    te = float(inst.get('trailing_edge_thickness_pct') or 0.0)
+    if not 0 <= te <= 5:
+        raise PropellerServiceError('The trailing-edge thickness must be in 0–5 % of the chord')
+    tripped = bool(inst.get('tripped', False))
+    V = chosen['speed_m_s']
+    V_n, V_t = V * math.cos(math.radians(angle)), V * math.sin(math.radians(angle))
+    try:
+        field = rotor.field(chosen['rpm'], V_n, V_t)
+    except drone.DroneError as exc:
+        raise PropellerServiceError(str(exc)) from exc
+    # observers in the plane of the shaft and the flow, on the side the disk moves toward (the vehicle moves along −x)
+    directivity, spectra = [], []
+    for theta in range(10, 180, 10):
+        th = math.radians(theta)
+        out = noise.rotor_noise(field, chosen['rpm'], distance * np.array([-math.sin(th), 0.0, math.cos(th)]), V_n=V_n, V_t=V_t,
+                                tripped=tripped, te_thickness_ratio=te / 100, chordwise=12, steps=240, broadband_azimuths=12)
+        directivity.append({'angle_deg': float(theta), 'tonal_dba': out['tonal_dba'], 'broadband_dba': out['broadband_dba'],
+                            'overall_dba': out['overall_dba'], 'overall_db': out['overall_db']})
+        spectra.append(out)
+    loudest = max(range(len(directivity)), key=lambda i: directivity[i]['overall_dba'])
+    peak = spectra[loudest]
+    spectrum = {'tones': [{k: r[k] for k in ('harmonic', 'frequency_hz', 'spl_db', 'thickness_db', 'loading_db')} for r in peak['tones']],
+                'bands': [{'frequency_hz': float(f), 'spl_db': float(v)} for f, v in zip(peak['bands_hz'], peak['broadband_db'])],
+                'sources': {k: float(10 * np.log10(np.sum(10 ** (np.asarray(v) / 10)))) for k, v in peak['broadband_sources_db'].items()}}
     values = {'point': chosen['name'], 'shaft_angle_deg': angle, 'rpm': chosen['rpm'],
               'blade_thrust_1p_pct': (max(blade) - min(blade)) / (2 * abs(mean)) * 100 if mean else None,
               'thrust_n': result['performance']['thrust_n'], 'blade_passing_hz': rotor.B * chosen['rpm'] / 60,
-              'steady_loading_spl_db': loudest['spl_db'], 'steady_loading_spl_dba': loudest['spl_dba'], 'loudest_angle_deg': loudest['angle_deg'],
+              'overall_dba': directivity[loudest]['overall_dba'], 'loudest_angle_deg': directivity[loudest]['angle_deg'],
+              'tonal_dba': max(r['tonal_dba'] for r in directivity), 'broadband_dba': max(r['broadband_dba'] for r in directivity),
               'noise_distance_m': distance}
+    dominant = max(spectrum['sources'], key=spectrum['sources'].get) if spectrum['sources'] else None
     notes = [f'{chosen["name"]} at {chosen["rpm"]:.0f} rpm with the flow {angle:g}° off the shaft: each annulus solved around the '
              'revolution (quasi-steady), the blade thrust once per revolution.',
-             f'Tones: Gutin\'s steady loading at {distance:g} m, a lower bound (no unsteady-loading or broadband noise).',
+             f'Noise at {distance:g} m in the plane of the shaft and the flow: tones from the blade thickness and the loads around the '
+             'revolution (Formulation 1A of Farassat, NASA TM-2007-214853), broadband self-noise of the blade sections (Brooks, Pope '
+             'and Marcolini, NASA RP-1218)'
+             + (f', mostly {dominant.replace("_", " ")} in the loudest direction' if dominant else '') + '. Not modelled: the turbulence '
+             'ingested by the propeller and the interaction with the airframe.',
+             *(['Laminar vortex shedding is often weaker on a rotor than on an isolated aerofoil, because the inflow is turbulent: '
+                'the tripped boundary layer gives the other bound.'] if dominant == 'laminar_shedding' and not tripped else []),
              *result.get('warnings', [])]
-    return {'values': values, 'rotation': result['rotation'], 'directivity': tones, 'notes': notes}
+    return {'values': values, 'rotation': result['rotation'], 'directivity': directivity, 'spectrum': spectrum, 'notes': notes}

@@ -279,8 +279,15 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   (Gutin, checked against the time-domain rotating force) in the performance and as a block.
 - Done: arm vibration (cantilever with the motor at its end, exact frequency) against the rotor band; stresses of solid
   propeller blades and the stress amplitude of a marine blade in the wake (Structure).
-- Next: fixed-wing VTOL; frame (plate) modes; unsteady-loading and broadband
-  noise; validation against public propeller measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
+- Done: rotor noise — tones from blade thickness and steady and unsteady loading (Formulation 1A of Farassat, checked
+  against Garrick–Watkins and Formulation 1) and broadband self-noise (Brooks–Pope–Marcolini, checked against the
+  predictions of NASA RP-1218) in the hover performance, the air-propeller installation page and the noise block.
+- Done: frame modes of the free vehicle (space-frame elements, rigid body, motors above the arms) against the rotor
+  bands, arm root stress and safety factor.
+- Next: aerodynamics (ground effect,
+  vortex ring state in descent, rotor–rotor interference in forward flight); fixed-wing VTOL (proposal and mockup
+  first); rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
+  measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation
 

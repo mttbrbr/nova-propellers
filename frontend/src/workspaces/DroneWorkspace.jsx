@@ -214,6 +214,11 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <NumberInput label="Wall" unit="mm" scale={1e-3} value={v.arm_tube.wall_m} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, wall_m: x })} />
         <NumberInput label="Young's modulus" unit="GPa" scale={1e9} value={v.arm_tube.E_pa} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, E_pa: x })} />
         <NumberInput label="Density" unit="kg/m³" value={v.arm_tube.density_kg_m3} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, density_kg_m3: x })} />
+        <NumberInput label="Strength" unit="MPa" scale={1e6} value={v.arm_tube.strength_pa ?? null} onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, strength_pa: x })} />
+        <NumberInput label="Root radius" unit="mm" scale={1e-3} value={v.arm_tube.root_radius_m ?? null} placeholder="¼ arm"
+          onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, root_radius_m: x })} />
+        <NumberInput label="Motor above arm" unit="mm" scale={1e-3} value={v.arm_tube.motor_height_m ?? 0.02}
+          onChange={(x) => set('vehicle', 'arm_tube', { ...v.arm_tube, motor_height_m: x })} />
         <p className="m-0 text-xs text-nv-muted">Each arm as a cantilever with the motor and propeller at its end; its first bending frequency should stay out
           of the rotor speeds between hover and full throttle and away from the blade passing. The defaults are an illustrative carbon tube.</p>
       </>}
@@ -381,19 +386,21 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
             title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
           <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
         </div>}
-        {summary?.arm_frequency_hz != null && <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${summary.arm_in_rotor_band ? 'border-nv-warn/50' : 'border-nv-line'}`}>
-          <span className="font-medium text-nv-ink-strong">Arm vibration</span>
-          <span className="flex justify-between text-nv-muted">first bending<span className="font-mono text-nv-ink">{formatValue(summary.arm_frequency_hz, 3)} Hz</span></span>
-          <span className="flex justify-between text-nv-muted">rotor, hover → full<span className="font-mono text-nv-ink">{formatValue(summary.hover_rpm / 60, 3)} → {formatValue(summary.rotor_frequency_max_hz, 3)} Hz</span></span>
-          <span className={`text-xs ${summary.arm_in_rotor_band ? 'text-nv-warn-ink' : 'text-nv-muted'}`}>{summary.arm_in_rotor_band
-            ? 'Inside the band of rotor speeds: the imbalance of a rotor will excite it.' : `Margin from the rotor excitations ${formatValue(summary.arm_frequency_margin_pct, 3)} %.`}</span>
+        {summary?.frame_modes && <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${summary.frame_modes_in_band ? 'border-nv-warn/50' : 'border-nv-line'}`}>
+          <span className="font-medium text-nv-ink-strong">Frame modes</span>
+          {summary.frame_modes.slice(0, 6).map((r, i) => <span key={i} className="flex justify-between text-nv-muted">{r.kind}, {r.pattern}
+            <span className={`font-mono ${r.in_band ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{formatValue(r.frequency_hz, 3)} Hz</span></span>)}
+          <span className="flex justify-between text-nv-muted">rotor 1P · blade passing<span className="font-mono text-nv-ink">{formatValue(summary.hover_rpm / 60, 3)}–{formatValue(summary.rotor_frequency_max_hz, 3)} · {formatValue(summary.blade_passing_frequency_hz, 3)}–{formatValue(summary.blade_passing_max_hz, 3)} Hz</span></span>
+          <span className="flex justify-between text-nv-muted">arm root at full thrust<span className="font-mono text-nv-ink">{formatValue(summary.arm_root_stress_mpa, 3)} MPa · {formatValue(summary.arm_tip_deflection_mm, 2)} mm{summary.arm_safety_factor != null ? ` · SF ${formatValue(summary.arm_safety_factor, 2)}` : ''}</span></span>
+          <span className="text-xs text-nv-muted">Free vehicle: rigid body, tube arms, motors above the arm tips. Highlighted modes lie in a rotor band.</span>
         </div>}
-        {summary?.hover_steady_loading_noise_db != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-          <span className="font-medium text-nv-ink-strong">Hover tones at 10 m</span>
-          <span className="flex justify-between text-nv-muted">blade passing<span className="font-mono text-nv-ink">{formatValue(summary.blade_passing_frequency_hz, 3)} Hz</span></span>
-          <span className="flex justify-between text-nv-muted">steady loading<span className="font-mono text-nv-ink">{formatValue(summary.hover_steady_loading_noise_db, 3)} dB · {formatValue(summary.hover_steady_loading_noise_dba, 3)} dBA</span></span>
-          <span className="text-xs text-nv-muted">Gutin, loudest direction {formatValue(summary.hover_noise_angle_deg, 3)}° from the thrust axis. A lower bound: unsteady
-            loading and broadband noise, which dominate measured drone noise, are not modelled.</span>
+        {summary?.hover_noise_dba != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+          <span className="font-medium text-nv-ink-strong">Hover noise at {formatValue(summary.noise_distance_m, 3)} m</span>
+          <span className="flex justify-between text-nv-muted">loudest direction<span className="font-mono text-nv-ink">{formatValue(summary.hover_noise_dba, 3)} dBA · {formatValue(summary.hover_noise_angle_deg, 3)}°</span></span>
+          <span className="flex justify-between text-nv-muted">tones<span className="font-mono text-nv-ink">{formatValue(summary.hover_tonal_dba, 3)} dBA · {formatValue(summary.blade_passing_frequency_hz, 3)} Hz</span></span>
+          <span className="flex justify-between text-nv-muted">broadband<span className="font-mono text-nv-ink">{formatValue(summary.hover_broadband_dba, 3)} dBA</span></span>
+          <span className="text-xs text-nv-muted">Rotors uncorrelated; tones from blade thickness and loading, broadband self-noise of the blade
+            sections. Rotor–rotor and rotor–frame interaction are not modelled.</span>
         </div>}
         {summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Control authority at hover</span>

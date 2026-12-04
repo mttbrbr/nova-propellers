@@ -19,7 +19,7 @@ const baseMargin = { right: 14, top: 12, bottom: 26 };
 // station selection, hover readout, dashed reference series and optional
 // vertically draggable control points.
 export default function LineChart({ title, unit, series, height = 220, xDomain = [0, 1], yDomain, xTicks = [0, 0.25, 0.5, 0.75, 1],
-  xLabel = 'span', selection, onSelect, controlPoints, onMovePoint, selectedPoint, onSelectPoint, ariaLabel, digits = 3, legend, empty = 'No data available', formatTick = (value) => formatValue(value, 3), formatReadout = (value) => formatValue(value, digits) }) {
+  xLabel = 'span', selection, onSelect, controlPoints, onMovePoint, selectedPoint, onSelectPoint, ariaLabel, digits = 3, legend, empty = 'No data available', formatTick = (value) => formatValue(value, 3), formatXTick = (value) => value, formatReadout = (value) => formatValue(value, digits) }) {
   const [box, width] = useElementWidth();
   const [hover, setHover] = useState(null);
   const svg = useRef(null);
@@ -84,7 +84,7 @@ export default function LineChart({ title, unit, series, height = 220, xDomain =
           <text x={margin.left - 8} y={sy(tick) + 4} textAnchor="end" className="fill-nv-muted font-mono text-[11px]">{formatTick(tick)}</text>
         </g>)}
         {shownXTicks.map((tick, index) => <text key={tick} x={sx(tick)} y={height - 6} textAnchor={index === 0 ? 'start' : index === shownXTicks.length - 1 ? 'end' : 'middle'} className="fill-nv-muted font-mono text-[11px]">
-          {index === shownXTicks.length - 1 ? `${tick} ${xLabel}` : tick}</text>)}
+          {index === shownXTicks.length - 1 ? `${formatXTick(tick)} ${xLabel}` : formatXTick(tick)}</text>)}
         {selection != null && <line x1={sx(selection)} x2={sx(selection)} y1={margin.top} y2={margin.top + plotH} stroke="#FF8533" strokeDasharray="2 4" opacity=".6" />}
         {controlPoints && <polyline points={controlPoints.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')} fill="none" stroke="#2A303A" strokeDasharray="3 4" />}
         {[...visible].reverse().map((item) => <polyline key={item.id} points={item.points.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')}

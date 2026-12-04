@@ -175,7 +175,7 @@ the yaw control that the index says is lost. Tests in `backend/tests/test_drone.
 ### Arm vibration
 
 With the arm tube given (outer diameter, wall, Young modulus, density), each arm is a uniform Euler–Bernoulli cantilever
-clamped at the frame, with the motor and its propeller as a point mass at the end. Its first bending frequency is the
+clamped into the body at its root radius (by default a quarter of the arm length), with the motor and its propeller as a point mass at the end. Its first bending frequency is the
 root of the exact characteristic equation:
 
 $$1 + \cos\beta L\cosh\beta L + \mu\,\beta L(\cos\beta L\sinh\beta L - \sin\beta L\cosh\beta L) = 0,$$
@@ -185,8 +185,29 @@ and with the blade passing in hover. A note warns when the arm lies inside the r
 excitation.
 
 Tests: no tip mass gives the bare cantilever, βL = 1.8751, and a heavy tip mass gives Rayleigh's
-$\sqrt{3EI/L^3/(M + 33\,mL/140)}$. The default 16 × 1 mm carbon tube (illustrative) bends at about 90 Hz, inside the
+$\sqrt{3EI/L^3/(M + 33\,mL/140)}$. The default 16 × 1 mm carbon tube (illustrative) bends at about 140 Hz, inside the
 79–194 Hz band of the default quadcopter's rotors; a 30 × 2 mm tube clears it.
+
+### Frame modes
+
+The whole vehicle is also solved as a free space frame (`backend/nova/physics/frame.py`):
+
+- Euler–Bernoulli frame elements of twelve degrees of freedom with consistent mass (Przemieniecki, *Theory of Matrix
+  Structural Analysis*, 1968);
+- the central body rigid, with the mass the arms, motors and propellers leave and the inertia of a sphere of radius
+  0.3 × arm;
+- the arms clamped into it at the root radius;
+- the motor and propeller a rigid mass above the arm tip (20 mm by default), which couples bending and torsion.
+
+The six rigid-body modes are dropped. Each elastic mode is named by the strain energy of its elements (arm bending out of
+the rotor plane, in the plane, torsion) and by the arm tips: collective when all move together. The modes are compared
+with the rotor speed and the blade passing between hover and full throttle. The arm root stress and the tip deflection
+at full thrust (with the motor torque) give a safety factor when the tube strength is given. Not modelled: the
+gyroscopic coupling of the turning propellers and the flexibility of the central plate.
+
+Tests (`backend/tests/test_drone.py`): with a very heavy body and the motor on the arm axis every mode equals the
+cantilever with a tip mass (0.1 %); a lighter body raises the collective mode; a stiffer tube raises every mode. On the
+default quadcopter the first frame mode is at 132 Hz, and 8 of the first 8 modes lie in a rotor band.
 
 ### Export to Gazebo
 
@@ -242,28 +263,79 @@ endurance empties the usable charge; along a mission the voltage falls while the
 
 ### Propeller noise
 
-The steady-loading tones of the rotors follow Gutin's formula (NACA TM 1195):
+Each rotor's noise is the sum of its **tones** (harmonics of the blade-passing frequency) and its **broadband
+self-noise**, with levels referred to 20 µPa and A-weighted per IEC 61672-1
+(`backend/nova/physics/noise.py`, `backend/nova/physics/broadband.py`).
 
-$$p_m = \frac{mB\Omega}{2\sqrt2\,\pi c_0 r}\left|T\cos\theta - \frac{Q c_0}{\Omega R_e^2}\right| J_{mB}\!\left(\frac{mB\Omega R_e\sin\theta}{c_0}\right),$$
+**Tones: Formulation 1A of Farassat.** The Ffowcs Williams–Hawkings equation with surface sources, in the time domain
+(F. Farassat, *Derivation of Formulations 1 and 1A of Farassat*, NASA TM-2007-214853, 2007, eqs. 67–68). With the
+thickness on the blade surface and the loads compact along the chord,
 
-for the harmonics of the blade-passing frequency, with thrust and torque at $R_e = 0.8R$. The drone performance reports
-the hover level at 10 m in the loudest direction, with the rotors as uncorrelated sources. The *Propeller noise* block
-gives the directivity of one propeller at its operating point. Levels are referred to 20 µPa and A-weighted per
-IEC 61672-1.
+$$4\pi p_T = \int\!\left[\frac{\rho_0\dot v_n}{r(1-M_r)^2} + \frac{\rho_0 v_n\dot M_r}{r(1-M_r)^3}\right]\!dS + \int\!\left[\frac{\rho_0 c\,v_n(M_r-M^2)}{r^2(1-M_r)^3}\right]\!dS,$$
 
-The check is independent: the same source integrated in the time domain gives the same harmonics in the far field
-(rotating point forces, Lowson's formula at retarded time). The other checks:
+$$4\pi p_L = \frac1c\!\int\!\left[\frac{\dot l_r}{r(1-M_r)^2} + \frac{l_r\dot M_r}{r(1-M_r)^3}\right]\!dS + \int\!\left[\frac{l_r-l_M}{r^2(1-M_r)^2} + \frac{l_r(M_r-M^2)}{r^2(1-M_r)^3}\right]\!dS,$$
 
-- no tone on the axis;
-- the loudest direction lies behind the disk plane;
-- −6 dB per doubling of distance;
-- +10 log₁₀ n for n rotors;
-- the A-weighting at 100 Hz, 1 kHz and 10 kHz.
+at the retarded time, with $\dot v_n = \mathbf a\cdot\mathbf n + \mathbf v\cdot\dot{\mathbf n}$.
 
-**This is a lower bound.** Thickness noise, unsteady loading (rotor–rotor and rotor–frame interaction, turbulence) and
-broadband noise are not modelled, and they dominate measured multirotor noise at the low tip Mach numbers of drones.
-The value serves for the blade-passing frequency, the directivity and the trends with tip speed and blade number, not
-as a certification level.
+- The blade surface is the NACA four-digit thickness form at the section's thickness ratio on the chord and pitch of
+  the Rotor section. Camber leaves the thickness noise unchanged to first order.
+- The loads are the sectional forces of the blade-element model on its azimuth grid. In edgewise or tilted flow they
+  vary around the revolution, which gives the unsteady loading. Each element is followed through one revolution in
+  source time and its pressure carried to the observer's time.
+- The rotor flies with the vehicle and the observer moves with it, in axial flight, edgewise flight or at an angle.
+
+**Broadband: Brooks, Pope and Marcolini.** The semi-empirical self-noise of aerofoil sections (T. F. Brooks, D. S. Pope
+and M. A. Marcolini, *Airfoil self-noise and prediction*, NASA RP-1218, 1989), transcribed from its section 5 and its
+appendix D code. It covers five mechanisms:
+
+- turbulent boundary layer at the trailing edge, on the pressure and suction sides;
+- the angle-of-attack part and separated flow;
+- laminar vortex shedding (boundary layers not tripped);
+- trailing-edge bluntness (when a thickness is given);
+- tip vortex formation.
+
+It is applied element by element around the revolution, after the report's Appendix C:
+
+- The boundary layer and the turbulent noise use the angle from zero lift. The laminar shedding uses the geometric
+  angle.
+- At each azimuth the spectrum is Doppler-shifted to the observer. The mean square is averaged in the observer's time
+  (R. H. Schlinker and R. K. Amiet, NASA CR-3470, 1981).
+- The blades are added as uncorrelated sources.
+
+The BPM fits are for symmetric NACA 0012 sections and switch to separated flow at an angle from zero lift of about 8°.
+A cambered propeller section near its maximum lift is therefore treated as separated. That is conservative.
+
+**Where it appears.**
+
+- The drone performance gives the hover noise at 10 m: the loudest direction overall, and the tones and the broadband
+  each in its own loudest direction, with the rotors as uncorrelated sources.
+- The air-propeller Dynamics page gives the directivity and the spectrum at a requirement point, with the shaft at an
+  angle to the flow.
+- The *Propeller noise* block gives the directivity of one propeller at its operating point.
+
+**Checks** (`backend/tests/test_rotor_noise.py`, `test_noise.py`):
+
+- *BPM against the report's own predictions.*
+  - Figure 11(a), turbulent trailing edge: within 0.6 dB in every band from 200 Hz to 20 kHz.
+  - Figure 60(a), laminar vortex shedding at 71 m/s: within 0.7 dB, values read off the printed figures.
+  - Scaling with span and distance; the switch to separated flow.
+- *Formulation 1A against Garrick–Watkins* (NACA Report 1198, 1954): compact steady loading in axial flight at Mach 0
+  and 0.15, within 0.2 %.
+- *Formulation 1A against Formulation 1*: the thickness noise in hover and in axial flight, with the time derivative
+  taken numerically at a point fixed in the medium, within 1 %.
+- *Thickness noise*: proportional to the thickness ratio, symmetric about the disk plane in hover, strongest in the disk
+  plane.
+- *Gutin* (NACA TM 1195) against Lowson's rotating point forces. On a drone propeller the loading tone of Formulation 1A
+  is within 1.5 dB of Gutin at 0.8 R. Edgewise flow raises the higher harmonics.
+
+**Not modelled.**
+
+- The turbulence ingested by the rotor.
+- Blade–vortex and rotor–rotor interaction, and the interaction with the frame (arms under the disk).
+- The quadrupole sources of high tip Mach numbers.
+
+Measured multirotor noise also contains these, so the values are those of an isolated rotor in clean flow. There is not
+yet a comparison against measured drone-rotor spectra.
 
 ### Checks
 
@@ -282,5 +354,5 @@ endurance; translational lift in the forward-flight sweep; coaxial power above t
 
 ### Next
 
-motor and battery state during the simulation; fixed-wing VTOL; frame (plate) modes; unsteady-loading and broadband noise; validation against public propeller measurements;
+motor and battery state during the simulation; fixed-wing VTOL; frame (plate) modes; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise measurements;
 a controller in the Gazebo export (PX4/ArduPilot SITL bridge).

@@ -193,3 +193,19 @@ With the **lifting surface** (vortex lattice on the blade, 12 × 8 panels, same 
 The chordwise loading of the wide blades removes the lifting line's bias; at J 0.5 the torque is 15 % low (high
 loading, no viscous or wake-contraction effects). Tests: `backend/tests/test_lifting_surface.py`.
 
+### Reference predictions: BPM airfoil self-noise (NASA RP-1218)
+
+The broadband self-noise model is checked against the predictions printed in its source report (T. F. Brooks, D. S. Pope
+and M. A. Marcolini, NASA RP-1218, 1989). The wind-tunnel conditions are a 45.72 cm span, with the observer at 1.22 m
+normal to the trailing edge. The values were read off the figures, so this is a code-to-code check of the
+transcription.
+
+| Case | Bands | Largest difference |
+|---|---|---|
+| Fig. 11(a): 30.48 cm chord, tripped, α* = 0°, 71.3 m/s, turbulent trailing edge | 200 Hz – 20 kHz | 0.3 dB |
+| Fig. 60(a): 10.16 cm chord, untripped, α* = 3.3°, 71.3 m/s, laminar vortex shedding | 2 – 20 kHz | 0.5 dB |
+
+Tests: `backend/tests/test_rotor_noise.py` (tolerances 0.6 and 0.7 dB). The tonal noise (Formulation 1A) is checked
+against Garrick–Watkins in axial flight (0.2 %) and against Formulation 1 for thickness (1 %). Details are in
+[Drones](drones.md#propeller-noise).
+

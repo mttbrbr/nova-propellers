@@ -1,4 +1,5 @@
-"""Propeller tonal noise: Gutin's formula against the time-domain rotating force (Lowson), its limits, the A-weighting."""
+"""Propeller tonal noise: Gutin's formula against the time-domain rotating force (Lowson), its limits, the A-weighting, and the
+noise outputs of the drone performance and of the propeller-noise block."""
 import math
 
 import pytest
@@ -42,7 +43,10 @@ def test_drone_and_block_report_the_noise():
     from nova.blocks import engine, templates
     from nova.physics import rotors
     values = engine.execute(templates.template('drone_quad_performance'))['blocks']['performance']['outputs']['values']
-    assert values['hover_steady_loading_noise_dba'] < values['hover_steady_loading_noise_db']  # low frequencies: A-weighting lowers
+    assert values['hover_noise_dba'] >= max(values['hover_tonal_dba'], values['hover_broadband_dba']) - 1e-9
+    assert 0 < values['hover_noise_angle_deg'] < 180 and values['noise_distance_m'] == 10.0
     assert values['blade_passing_frequency_hz'] == pytest.approx(2 * values['hover_rpm'] / 60)
-    out = blocks.propeller_noise({'config': {'distance_m': 5.0}}, {'spec': rotors.merged({'kind': 'propeller'})})
-    assert out['values']['loudest_angle_deg'] > 90 and len(out['table']['rows']) == 35
+    near = blocks.propeller_noise({'config': {'distance_m': 5.0}}, {'spec': rotors.merged({'kind': 'propeller'})})
+    far = blocks.propeller_noise({'config': {'distance_m': 10.0}}, {'spec': rotors.merged({'kind': 'propeller'})})
+    assert len(near['table']['rows']) == 17 and 0 < near['values']['loudest_angle_deg'] < 180
+    assert near['values']['max_overall_dba'] - far['values']['max_overall_dba'] == pytest.approx(20 * math.log10(2), abs=0.3)  # far field

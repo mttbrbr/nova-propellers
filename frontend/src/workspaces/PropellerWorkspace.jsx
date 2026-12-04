@@ -6,7 +6,7 @@ import { Metric, Notice, SelectField } from '../ui/controls.jsx';
 import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
 
 // Air-propeller project sections: System = requirements (thrust at flight speeds, limits), Power = motor and supply,
-// Dynamics = installation (flow at an angle to the shaft, tones). The blade is the one of the Rotor section.
+// Dynamics = installation (flow at an angle to the shaft, noise). The blade is the one of the Rotor section.
 
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
@@ -85,9 +85,14 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
         options={points.map((p) => [p.name, p.name])} />
       <p className="m-0 text-xs text-nv-muted">A tilted shaft (an aircraft at incidence, a tilted rotor) loads each blade once per revolution.</p>
     </Group>
-    <Group title="Tones" summary={`at ${formatValue(inst.noise_distance_m, 3)} m`}>
+    <Group title="Noise" summary={`at ${formatValue(inst.noise_distance_m, 3)} m`}>
       <NumberInput label="Observer distance" unit="m" value={inst.noise_distance_m} onChange={(x) => set('installation', 'noise_distance_m', x)} />
-      <p className="m-0 text-xs text-nv-muted">Gutin&apos;s steady-loading tones: a lower bound (no unsteady-loading or broadband noise).</p>
+      <NumberInput label="Trailing edge thickness" unit="% c" value={inst.trailing_edge_thickness_pct ?? 0}
+        onChange={(x) => set('installation', 'trailing_edge_thickness_pct', x)} />
+      <SelectField label="Boundary layer" value={inst.tripped ? 'tripped' : 'natural'} onChange={(x) => set('installation', 'tripped', x === 'tripped')}
+        options={[['natural', 'Natural transition'], ['tripped', 'Tripped (rough)']]} />
+      <p className="m-0 text-xs text-nv-muted">Tones from the blade thickness and loads; broadband noise of the blade sections. A trailing edge
+        thicker than zero adds its vortex-shedding hum.</p>
     </Group>
   </>;
 
@@ -132,17 +137,23 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
       <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
         <Metric label="Blade thrust, once per revolution" value={`±${formatValue(v.blade_thrust_1p_pct, 3)}`} unit="%" sub={`${v.point}, ${formatValue(v.shaft_angle_deg, 2)}° to the flow`} />
         <Metric label="Blade passing" value={formatValue(v.blade_passing_hz, 4)} unit="Hz" sub={`${formatValue(v.rpm, 4)} rpm`} />
-        <Metric label="Steady-loading tone" value={formatValue(v.steady_loading_spl_db, 3)} unit="dB" sub={`${formatValue(v.steady_loading_spl_dba, 3)} dBA at ${formatValue(v.noise_distance_m, 3)} m`} />
-        <Metric label="Loudest direction" value={formatValue(v.loudest_angle_deg, 3)} unit="°" sub="from the thrust axis" />
+        <Metric label="Noise, loudest direction" value={formatValue(v.overall_dba, 3)} unit="dBA"
+          sub={`${formatValue(v.loudest_angle_deg, 3)}° from the axis, ${formatValue(v.noise_distance_m, 3)} m`} />
+        <Metric label="Tones" value={formatValue(v.tonal_dba, 3)} unit="dBA" sub={`broadband ${formatValue(v.broadband_dba, 3)} dBA`} />
       </dl>
       <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
         <LineChart title="Blade thrust around the revolution" unit="N" xLabel="azimuth °" xDomain={[0, 360]} xTicks={[0, 180, 360]}
           series={[{ id: 'b', color: ORANGE, points: rot.map((r) => ({ x: r.azimuth_deg, y: r.blade_thrust_n })) }]} />
-        <LineChart title="Tone directivity" unit="dB" xLabel="angle °" xDomain={[0, 180]} xTicks={[0, 90, 180]} legend
-          series={[{ id: 'db', label: 'dB', color: CYAN, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.spl_db })) },
-            { id: 'dba', label: 'dBA', color: VIOLET, dashed: true, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.spl_dba })) }]} />
+        <LineChart title="Noise directivity" unit="dBA" xLabel="angle °" xDomain={[0, 180]} xTicks={[0, 90, 180]} legend
+          series={[{ id: 'all', label: 'total', color: ORANGE, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.overall_dba })) },
+            { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.tonal_dba })) },
+            { id: 'bb', label: 'broadband', color: VIOLET, dashed: true, points: out.directivity.map((r) => ({ x: r.angle_deg, y: r.broadband_dba })) }]} />
+        <LineChart title={`Spectrum at ${formatValue(v.loudest_angle_deg, 3)}°`} unit="dB" xLabel="Hz" xDomain={[Math.log10(20), Math.log10(20000)]}
+          xTicks={[2, 3, 4]} formatXTick={(x) => ({ 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} legend digits={3}
+          series={[{ id: 'bands', label: 'one-third octave', color: VIOLET, points: out.spectrum.bands.filter((b) => b.spl_db > -20).map((b) => ({ x: Math.log10(b.frequency_hz), y: b.spl_db })) },
+            { id: 'tones', label: 'tones', color: CYAN, dashed: true, points: out.spectrum.tones.filter((t) => t.spl_db > -20).map((t) => ({ x: Math.log10(t.frequency_hz), y: t.spl_db })) }]} />
       </div>
-    </> : <p className="m-0 text-[13px] text-nv-muted">Solve the propeller at an angle to the flow for the once-per-revolution load and the tones.</p>;
+    </> : <p className="m-0 text-[13px] text-nv-muted">Solve the propeller at an angle to the flow for the once-per-revolution load and the noise.</p>;
   }
   side = out?.notes ? <Notes notes={out.notes} /> : <p className="m-0 text-xs text-nv-muted">The blade comes from the Rotor section of this version
     {canonical?.diameter_m ? ` (Ø ${formatValue(canonical.diameter_m * 1000, 3)} mm, ${canonical.blades} blades)` : ''}.</p>;

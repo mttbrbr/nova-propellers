@@ -36,6 +36,8 @@ try {
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: 'Solve installation', exact: true }).click();
   await page.getByText('Blade thrust, once per revolution', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText('Noise, loudest direction', { exact: true }).waitFor({ timeout: 10000 });
+  await page.getByText(/^Spectrum at /).first().waitFor({ timeout: 10000 });
   await shot('propeller-dynamics');
   assert.deepEqual(errors, []);
   console.log('propeller project journey passed');

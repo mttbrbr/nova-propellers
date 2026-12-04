@@ -377,7 +377,8 @@ BLOCKS = {
         description='Hover and trimmed forward flight with the propeller of the rotor block: rotor speed, throttle, power, '
                     'battery current, endurance and range against speed; thrust-to-weight, figure of merit, control '
                     'allocation and the roll, pitch and yaw authority at hover; the available control authority index (Du et al. 2015) '
-                    'of the intact vehicle and with each rotor stopped; the tonal hover noise at 10 m (Gutin).',
+                    'of the intact vehicle and with each rotor stopped; the hover noise at 10 m (tones by Formulation 1A, broadband '
+                    'self-noise by Brooks–Pope–Marcolini).',
         inputs=[port('vehicle', 'vehicle'), port('spec', 'rotor_spec')],
         outputs=[port('table', 'table'), port('values', 'record'), port('allocation', 'table'), port('failures', 'table')],
         defaults={'speeds_m_s': [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]}),
@@ -398,10 +399,12 @@ BLOCKS = {
                   'reserve_pct': 20.0}),
     'propeller_noise': dict(
         family='specific', category='Drone', label='Propeller noise',
-        description='Tonal noise of an air propeller at its operating point: Gutin\'s harmonics of the blade-passing frequency '
-                    'from the thrust and torque, over the directivity at a distance, overall and A-weighted levels.',
+        description='Noise of an air propeller at its operating point over the directions at a distance: tones from the blade '
+                    'thickness and loads (Formulation 1A of Farassat) and the broadband self-noise of the blade sections (Brooks–Pope–'
+                    'Marcolini), overall and A-weighted. trailing_edge_thickness_pct adds the bluntness noise; tripped for a turbulent '
+                    'boundary layer from the leading edge.',
         inputs=[port('spec', 'rotor_spec')], outputs=[port('table', 'table'), port('values', 'record')],
-        defaults={'distance_m': 10.0, 'harmonics': 5, 'effective_radius_ratio': 0.8}),
+        defaults={'distance_m': 10.0, 'harmonics': 10, 'trailing_edge_thickness_pct': 0.0, 'tripped': False}),
     'flight_controller': dict(
         family='specific', category='Drone', label='Flight controller',
         description='Multirotor cascade: position → velocity (PI) → attitude (P) → body rate (PID) → mixer with yaw-first '

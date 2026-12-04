@@ -81,15 +81,17 @@ Glauert in edgewise flow.
 - **Power (motor).** Thrust, current and rotor speed from part to full throttle at each requirement speed. When the
   propeller would windmill at low voltage and high speed, that point is reported as such.
 - **Dynamics (installation).** The propeller at a requirement point with the flow at an angle to the shaft is resolved
-  around the revolution, giving the blade thrust once per revolution. Gutin's steady-loading tones over the
-  directivity at a distance give a lower bound of the noise.
+  around the revolution, giving the blade thrust once per revolution. The noise over the directions at a distance is
+  given as the tones from thickness and loading (Formulation 1A) and the broadband self-noise (Brooks–Pope–Marcolini).
+  The spectrum is given in the loudest direction. See [Drones](drones.md#propeller-noise).
 
 Tests: `backend/tests/test_propeller_sections.py`:
 
 - each point's rotor speed gives the asked thrust, and the current matches the motor equation;
 - an impossible point is not met;
 - thrust grows with the voltage;
-- a straight shaft has no once-per-revolution load, a tilted one does.
+- a straight shaft has no once-per-revolution load, a tilted one does;
+- the total noise is never below its tonal or broadband part in any direction.
 
 The browser journeys `tests/wind-project.mjs` and `tests/propeller-project.mjs` run the three sections of each type.
 

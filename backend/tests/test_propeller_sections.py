@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 import database
 from main import app
 from nova.application import propeller
-from nova.physics import drone, noise, rotors
+from nova.physics import drone, rotors
 
 SPEC = rotors.merged({'kind': 'propeller'})
 
@@ -37,13 +37,21 @@ def test_motor_map_and_installation():
     curves = propeller.motor_map(SPEC, propeller.default())['curves']
     static = curves[0]['rows']
     assert [r['thrust_n'] for r in static] == sorted(r['thrust_n'] for r in static)  # more voltage, more thrust
-    inst = propeller.installation(SPEC, propeller.default())['values']
+    tilted = propeller.installation(SPEC, propeller.default())
+    inst = tilted['values']
     assert inst['blade_thrust_1p_pct'] > 1
-    straight = propeller.installation(SPEC, {**propeller.default(), 'installation': {'shaft_angle_deg': 0.0, 'point': 'Cruise'}})['values']
+    straight_out = propeller.installation(SPEC, {**propeller.default(), 'installation': {'shaft_angle_deg': 0.0, 'point': 'Cruise'}})
+    straight = straight_out['values']
     assert straight['blade_thrust_1p_pct'] < 0.5 < inst['blade_thrust_1p_pct']
     assert inst['blade_passing_hz'] == pytest.approx(2 * inst['rpm'] / 60)
-    tones = noise.gutin(4.0, 1.0, inst['rpm'], 2, 0.8 * 0.127, 10.0, 105.0)
-    assert math.isfinite(tones[0]['spl_db'])
+    # noise: tones and broadband over the directions, the total never below either part
+    for row in tilted['directivity']:
+        assert row['overall_dba'] >= max(row['tonal_dba'], row['broadband_dba']) - 1e-9
+    assert len(tilted['spectrum']['bands']) == 31 and tilted['spectrum']['tones'][0]['frequency_hz'] == pytest.approx(inst['blade_passing_hz'])
+    assert math.isfinite(inst['overall_dba']) and 0 < inst['loudest_angle_deg'] < 180
+    # the once-per-revolution load of the tilted shaft raises the higher harmonics of the tones
+    assert tilted['spectrum']['tones'][4]['loading_db'] > straight_out['spectrum']['tones'][4]['loading_db'] or \
+        inst['tonal_dba'] > straight['tonal_dba']
     with pytest.raises(propeller.PropellerServiceError, match='air-propeller version'):
         propeller.requirements(rotors.merged({'kind': 'marine'}), propeller.default())
 
