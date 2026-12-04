@@ -687,6 +687,9 @@ function App() {
   // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
   else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} />;
+  else if (phase === 'structure' && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+    view="structure" canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
+    onOpenWorkflow={openWorkflow} />;
   else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}

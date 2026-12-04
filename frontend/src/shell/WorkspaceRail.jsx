@@ -23,7 +23,7 @@ export const SECTION_CONTENT = {
   propeller: { system: 'Requirements', design: 'Propeller design and analysis', power: 'Motor', structure: 'Propeller blade',
     dynamics: 'Installation and inflow', acoustics: 'Propeller noise: tones and broadband' },
   drone: { system: 'Vehicle: layout, masses, performance', design: 'Propeller design and analysis', power: 'Motor and battery',
-    structure: 'Propeller blade', dynamics: 'Flight control', acoustics: 'Vehicle noise in hover and forward flight' },
+    structure: 'Frame: arm and body modes against the rotor bands', dynamics: 'Flight control', acoustics: 'Vehicle noise in hover and forward flight' },
   workflow: { system: 'Not used in a free workflow', design: 'Rotor design and analysis', power: 'Not used in a free workflow',
     structure: 'Structure of the open version', dynamics: 'Not used in a free workflow', acoustics: 'Not used in a free workflow' },
 };

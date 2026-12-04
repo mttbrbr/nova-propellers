@@ -427,3 +427,17 @@ vehicle at one flight condition, hover or forward flight trimmed as in the perfo
 
 For an air propeller the section shows the noise of the installation run (the operating point and shaft angle of the
 Dynamics section). Wind turbines and marine propellers show the section empty, with a note, until their models arrive.
+
+
+## Drone pages in the interface
+
+The System and Structure pages of a drone follow the layout of the rotor Design section: on the left an accordion of
+sections (status dot and one-line summary when closed), in the centre the views, on the right the latest-run card, a
+simple 3-D picture of the vehicle (drag to turn) and the data linked to the open view.
+
+- **System**: Configuration, Masses, Body and avionics, Wing (VTOL), Analysis, Results; views Performance, Aerodynamics
+  (vortex-ring boundary against forward speed, interference power, ground effect, the 3-D disks coloured by the extra
+  downwash) and Cruise (wing), shown when the wing is on (`config.wing.enabled`, the quadplane model above).
+- **Structure**: Arms, Central body, Results; the Campbell diagram of the frame modes against the rotor speed with the
+  once-per-revolution and blade-passing lines and the operating range, the table of modes and the arm at full thrust.
+- **Acoustics**: see above.

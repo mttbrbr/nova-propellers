@@ -48,7 +48,7 @@ def cruise_point(mass_kg, wing, V, rho, esc_efficiency, avionics_w):
             'electrical_power_w': electrical, 'stalled': cl > wing['cl_max']}
 
 
-def performance(vehicle, spec, wing, speeds=None, hover_s=60.0, reserve_pct=20.0):
+def performance(vehicle, spec, wing, speeds=None, hover_s=60.0, reserve_pct=20.0, multirotor_range_km=None):
     """Cruise sweep, best-endurance and best-range speeds, hover with the wing's mass, and the range of a mission that
     hovers `hover_s` in all (take-off, landing) plus two transitions and keeps `reserve_pct` of the charge."""
     mass = vehicle['mass_kg'] + wing['wing_mass_kg'] + wing['pusher_mass_kg']
@@ -79,7 +79,8 @@ def performance(vehicle, spec, wing, speeds=None, hover_s=60.0, reserve_pct=20.0
     cruise_current = drone.battery_state(battery, best_r['electrical_power_w'])['current_a']
     cruise_ah = usable_ah * (1 - reserve_pct / 100) - vertical_ah
     mission_km = max(cruise_ah, 0.0) / cruise_current * 3600 * best_r['speed_m_s'] / 1000
-    multirotor_range = drone.performance(vehicle, spec, [0.0, 4.0, 8.0, 12.0, 16.0])['summary']['best_range_km']
+    multirotor_range = multirotor_range_km if multirotor_range_km is not None else \
+        drone.performance(vehicle, spec, [0.0, 4.0, 8.0, 12.0, 16.0])['summary']['best_range_km']
     k = 1 / (math.pi * wing['oswald'] * wing['aspect_ratio'])
     cd0 = wing['cd0'] + wing['stopped_rotor_drag_area_m2'] / wing['area_m2']
     summary = {'mass_kg': mass, 'wing_loading_n_m2': mass * G / wing['area_m2'], 'aspect_ratio': wing['aspect_ratio'],

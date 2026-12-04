@@ -39,7 +39,7 @@ try {
   await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor({ timeout: 60000 });
 
   await rail.getByRole('button', { name: 'System', exact: true }).click();
-  await page.getByText(/from Propeller · Ø/).waitFor();
+  await page.getByText(/propeller Ø \d+ mm/).first().waitFor();
   await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
   await page.getByText('Hover endurance', { exact: true }).waitFor({ timeout: 90000 });
   await page.getByText('Control authority at hover', { exact: true }).waitFor();
@@ -48,6 +48,22 @@ try {
   await page.getByRole('button', { name: 'Export to Gazebo (SDF)', exact: true }).click();
   assert.equal((await download).suggestedFilename(), 'nova_drone.sdf');
   await shot('drone-vehicle');
+  await page.getByRole('tab', { name: 'Aerodynamics', exact: true }).click();
+  await page.getByText('Vortex-ring state, vertical', { exact: true }).waitFor();
+  await page.getByText(/^Extra downwash per rotor at /).waitFor();
+  await shot('drone-aerodynamics');
+  await page.getByRole('button', { name: 'Wing (VTOL)', exact: true }).click();
+  await page.getByRole('group', { name: 'Wing', exact: true }).getByRole('button', { name: 'Quadplane', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute performance', exact: true }).click();
+  await page.getByRole('tab', { name: 'Cruise (wing)', exact: true }).click();
+  await page.getByText('Mission range', { exact: true }).waitFor({ timeout: 90000 });
+  await shot('drone-cruise');
+
+  await rail.getByRole('button', { name: 'Structure', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute frame', exact: true }).click();
+  await page.getByText(/^Campbell diagram/).first().waitFor({ timeout: 90000 });
+  await page.getByText('Modes in a rotor band', { exact: true }).waitFor();
+  await shot('drone-structure');
 
   await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByLabel('Kv', { exact: true }).waitFor();

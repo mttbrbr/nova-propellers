@@ -44,3 +44,13 @@ def test_quadplane_template_runs():
     assert all(b['status'] == 'succeeded' for b in out['blocks'].values()), out['blocks']
     v = out['blocks']['quadplane']['outputs']['values']
     assert v['mission_range_km'] > v['multirotor_best_range_km']
+
+
+def test_wing_in_the_drone_service():
+    from nova.application import drone as service
+    c = service.default()
+    c['propeller']['source'] = 'parametric'
+    assert service.performance(c)['vtol'] is None
+    c['wing'] = {**c['wing'], 'enabled': True}
+    out = service.performance(c)
+    assert out['vtol']['summary']['mission_range_km'] > out['vtol']['summary']['multirotor_best_range_km'] > 0

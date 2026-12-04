@@ -3,7 +3,9 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout } from './sectionKit.jsx';
+import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout, SheetLayout } from './sectionKit.jsx';
+import DroneViewport from '../ui/DroneViewport.jsx';
+import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
 
 // Drone project sections (Vehicle, Propulsion, Control): the drone record of the open version, its performance
@@ -22,6 +24,16 @@ const DISCHARGE = { full_v: 4.2, exp_v: 4.0, exp_fraction: 0.05, nom_v: 3.6, nom
 const ORANGE = '#FF8533';
 const CYAN = '#4CC9F0';
 const VIOLET = '#B49CFB';
+
+function layoutRotors(configuration, arm) {
+  const [angles, spins, coaxial] = LAYOUT[configuration] || LAYOUT.quad_x;
+  const radius = ['single', 'coaxial'].includes(configuration) ? 0 : arm;
+  return angles.flatMap((a, i) => {
+    const position_m = [radius * Math.cos(a * Math.PI / 180), radius * Math.sin(a * Math.PI / 180), 0];
+    const upper = { position_m, spin: spins[i], level: coaxial ? 'upper' : 'single' };
+    return coaxial ? [upper, { position_m, spin: -spins[i], level: 'lower' }] : [upper];
+  });
+}
 
 function TopView({ configuration }) {
   const [angles, spins, coaxial] = LAYOUT[configuration] || LAYOUT.quad_x;
@@ -111,6 +123,73 @@ function Comparison({ flight }) {
   </table>;
 }
 
+
+// vortex-ring state boundary of W. Johnson (NASA TP-2005-213477, Tables 3–4), descent rates over v_h at an edgewise
+// speed V_x/v_h; the same functions as the backend (nova.physics.drone.vortex_ring_band)
+function vortexRingBand(x) {
+  if (x >= 0.95) return null;
+  const q = 1 - (x / 0.95) ** 2;
+  return [0.975 + 0.525 * q ** 1.5, 0.975 - 0.525 * q ** 0.2];  // descent rates (positive down): upper, lower bound
+}
+
+function aerodynamicsCharts(result) {
+  const s = result.summary;
+  const vh = s.hover_induced_velocity_m_s;
+  const xs = Array.from({ length: 20 }, (_, i) => 0.95 * i / 19);
+  const band = xs.map((x) => [x * vh, vortexRingBand(x)]).filter(([, b]) => b);
+  const rows = result.flight;
+  const top = Math.max(...rows.map((r) => r.speed_m_s), 1);
+  const ground = s.ground_effect || [];
+  return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+    <LineChart title="Vortex-ring state: descent rate against forward speed" unit="m/s down" xLabel="forward speed m/s" xDomain={[0, Math.ceil(vh)]}
+      xTicks={[0, Math.ceil(vh) / 2, Math.ceil(vh)]} legend
+      series={[{ id: 'hi', label: 'deepest', color: ORANGE, points: band.map(([x, b]) => ({ x, y: b[0] * vh })) },
+        { id: 'lo', label: 'onset', color: ORANGE, dashed: true, points: band.map(([x, b]) => ({ x, y: b[1] * vh })) }]} />
+    <LineChart title="Power against speed: total and rotor–rotor interference" unit="W" xLabel="speed m/s" xDomain={[0, top]} xTicks={[0, top / 2, top]} legend
+      series={[{ id: 'p', label: 'total', color: ORANGE, points: rows.map((r) => ({ x: r.speed_m_s, y: r.electrical_power_w })) },
+        { id: 'i', label: 'interference', color: CYAN, dashed: true, points: rows.map((r) => ({ x: r.speed_m_s, y: r.interference_power_w })) }]} />
+    {ground.length > 1 && <LineChart title="Ground effect: thrust gain at constant power" unit="%" xLabel="height / radius" xDomain={[0.5, 3]} xTicks={[0.5, 1, 2, 3]}
+      series={[{ id: 'g', color: VIOLET, points: ground.map((r) => ({ x: r.height_over_radius, y: r.thrust_gain_pct })) }]} />}
+  </div>;
+}
+
+function cruiseCharts(result) {
+  const rows = result.vtol.cruise;
+  const lo = Math.min(...rows.map((r) => r.speed_m_s)), hi = Math.max(...rows.map((r) => r.speed_m_s));
+  const ticks = [lo, (lo + hi) / 2, hi].map((x) => Number(x.toFixed(1)));
+  return <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+    <LineChart title="Cruise power on the wing" unit="W" xLabel="airspeed m/s" xDomain={[lo, hi]} xTicks={ticks}
+      series={[{ id: 'p', color: ORANGE, points: rows.map((r) => ({ x: r.speed_m_s, y: r.electrical_power_w })) }]} />
+    <LineChart title="Range on the wing" unit="km" xLabel="airspeed m/s" xDomain={[lo, hi]} xTicks={ticks}
+      series={[{ id: 'r', color: CYAN, points: rows.map((r) => ({ x: r.speed_m_s, y: r.range_km })) }]} />
+    <LineChart title="Lift-to-drag ratio" unit="" xLabel="airspeed m/s" xDomain={[lo, hi]} xTicks={ticks}
+      series={[{ id: 'l', color: VIOLET, points: rows.map((r) => ({ x: r.speed_m_s, y: r.lift_to_drag })) }]} />
+  </div>;
+}
+
+// Campbell diagram of the frame: the modes as horizontal lines against rotor speed, the once-per-revolution and the
+// blade-passing lines, and the operating range between hover and full throttle
+function campbell(summary) {
+  const hover = summary.hover_rpm, max = summary.rotor_frequency_max_hz * 60;
+  const blades = Math.round(summary.blade_passing_frequency_hz / (hover / 60));
+  const top = Math.ceil(max * 1.15 / 1000) * 1000;
+  const modes = summary.frame_modes || [];
+  const fmax = Math.max(blades * top / 60, ...modes.map((m) => m.frequency_hz)) * 1.05;
+  return <LineChart title="Campbell diagram: frame modes against rotor speed" unit="Hz" xLabel="rotor speed rpm" xDomain={[0, top]} xTicks={[0, top / 2, top]}
+    yDomain={[0, fmax]} height={320} legend
+    series={[{ id: '1p', label: '1P', color: CYAN, points: [{ x: 0, y: 0 }, { x: top, y: top / 60 }] },
+      { id: 'bp', label: `${blades}P blade passing`, color: VIOLET, points: [{ x: 0, y: 0 }, { x: top, y: blades * top / 60 }] },
+      { id: 'h', label: 'hover', color: '#8a93a0', dashed: true, points: [{ x: hover, y: 0 }, { x: hover, y: fmax }] },
+      { id: 'm', label: 'full throttle', color: '#8a93a0', dashed: true, points: [{ x: max, y: 0 }, { x: max, y: fmax }] },
+      ...modes.map((m, i) => ({ id: `f${i}`, label: i ? undefined : 'frame modes', color: m.in_band ? ORANGE : '#c9ced6', points: [{ x: 0, y: m.frequency_hz }, { x: top, y: m.frequency_hz }] }))]} />;
+}
+
+const downwashColor = (value, peak) => {
+  if (!peak) return null;
+  const t = Math.max(-1, Math.min(1, value / peak));
+  return t >= 0 ? `hsl(24, 100%, ${70 - 35 * t}%)` : `hsl(195, 85%, ${70 + 25 * t}%)`;
+};
+
 export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow }) {
   const view = { system: 'vehicle', power: 'propulsion', dynamics: 'control' }[section] || section;
   const simulation = context?.simulation;
@@ -123,6 +202,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [flight, setFlight] = useState(null);
   const [compare, setCompare] = useState(false);
   const [acoustics, setAcoustics] = useState(null);
+  const [sheetOpen, setSheetOpen] = useState(null);
+  const [lens, setLens] = useState('performance');
 
   const load = useCallback(async () => {
     if (!simulation?.id) return;
@@ -201,13 +282,15 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     </Group>
   </>;
 
-  const vehicleSheet = <>
-    <Group title="Layout" summary={CONFIGURATIONS.find(([id]) => id === v.configuration)?.[1]} defaultOpen>
+  const w = config.wing || { enabled: false };
+  const setWing = (key, value) => setConfig((cfg) => ({ ...cfg, wing: { ...w, [key]: value } }));
+  const vtolOut = performance?.vtol;
+  const vehicleSections = [
+    { id: 'configuration', label: 'Configuration', tone: parametric || designGeometry ? 'ok' : 'warn',
+      summary: `${CONFIGURATIONS.find(([id]) => id === v.configuration)?.[1]} · arm ${formatValue(v.arm_length_m * 1000, 3)} mm · ${parametric ? 'parametric propeller' : designGeometry ? `propeller Ø ${formatValue(designGeometry.diameter_m * 1000, 3)} mm` : 'no propeller geometry yet'}`,
+      content: <>
       <SelectField label="Configuration" value={v.configuration} onChange={(x) => set('vehicle', 'configuration', x)} options={CONFIGURATIONS} />
       <NumberInput label="Arm (motor to centre)" unit="mm" scale={1e-3} value={v.arm_length_m} onChange={(x) => set('vehicle', 'arm_length_m', x)} />
-    </Group>
-    <Group title="Propeller" summary={parametric ? 'parametric' : designGeometry ? `from Propeller · Ø ${formatValue(designGeometry.diameter_m * 1000, 3)} mm` : 'from Propeller · no geometry yet'}
-      tone={parametric || designGeometry ? 'ok' : 'warn'} defaultOpen={!parametric && !designGeometry}>
       <Segmented label="Propeller source" value={p.source} onChange={(x) => set('propeller', 'source', x)}
         options={[['design', 'Propeller section'], ['parametric', 'Parametric']]} />
       {!parametric && !designGeometry && <p className="m-0 text-xs text-nv-muted">Design the propeller in the Propeller section and preview its geometry; it is used here as is.
@@ -217,19 +300,50 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <NumberInput label="Blades" unit="" value={p.geometry.blades} onChange={(x) => set('propeller', 'geometry', { ...p.geometry, blades: x })} />
         <NumberInput label="Pitch / diameter" unit="" value={p.geometry.pitch_ratio} onChange={(x) => set('propeller', 'geometry', { ...p.geometry, pitch_ratio: x })} />
       </>}
-    </Group>
-    <Group title="Masses" summary={summary ? `${formatValue(summary.mass_kg, 3)} kg all-up` : `frame ${formatValue(v.frame_mass_kg * 1000, 3)} g`}>
+      </> },
+    { id: 'masses', label: 'Masses', summary: summary ? `${formatValue(summary.mass_kg, 3)} kg all-up · payload ${formatValue(v.payload_kg * 1000, 3)} g` : `frame ${formatValue(v.frame_mass_kg * 1000, 3)} g · payload ${formatValue(v.payload_kg * 1000, 3)} g`,
+      content: <>
       <NumberInput label="Frame" unit="g" scale={1e-3} value={v.frame_mass_kg} onChange={(x) => set('vehicle', 'frame_mass_kg', x)} />
       <NumberInput label="Payload" unit="g" scale={1e-3} value={v.payload_kg} onChange={(x) => set('vehicle', 'payload_kg', x)} />
       <NumberInput label="Propeller (each)" unit="g" scale={1e-3} value={v.propeller_mass_kg} onChange={(x) => set('vehicle', 'propeller_mass_kg', x)} />
       <p className="m-0 text-xs text-nv-muted">Motors and battery come from the Propulsion section.</p>
-    </Group>
-    <Group title="Body and avionics" summary={`C_D·A ${formatValue(v.drag_area_m2, 3)} m²`}>
+      </> },
+    { id: 'body', label: 'Body and avionics', summary: `C_D·A ${formatValue(v.drag_area_m2, 3)} m² · ${formatValue(v.avionics_power_w, 3)} W`, content: <>
       <NumberInput label="Drag area C_D·A" unit="m²" value={v.drag_area_m2} onChange={(x) => set('vehicle', 'drag_area_m2', x)} />
       <NumberInput label="Avionics power" unit="W" value={v.avionics_power_w} onChange={(x) => set('vehicle', 'avionics_power_w', x)} />
       <NumberInput label="ESC efficiency" unit="%" scale={0.01} value={v.esc_efficiency} onChange={(x) => set('vehicle', 'esc_efficiency', x)} />
-    </Group>
-    <Group title="Arms" summary={v.arm_tube ? `tube Ø ${formatValue(v.arm_tube.outer_diameter_m * 1000, 3)} × ${formatValue(v.arm_tube.wall_m * 1000, 2)} mm` : 'no vibration check'}>
+      </> },
+    { id: 'wing', label: 'Wing (VTOL)', tone: w.enabled ? 'ok' : 'muted',
+      summary: w.enabled ? `quadplane · span ${formatValue(w.span_m, 3)} m · ${formatValue(w.area_m2, 3)} m²` : 'off · lift + cruise quadplane',
+      content: <>
+        <Segmented label="Wing" value={w.enabled ? 'on' : 'off'} onChange={(x) => setWing('enabled', x === 'on')} options={[['off', 'Multirotor only'], ['on', 'Quadplane']]} />
+        {w.enabled && <>
+          <NumberInput label="Span" unit="m" value={w.span_m} onChange={(x) => setWing('span_m', x)} />
+          <NumberInput label="Area" unit="m²" value={w.area_m2} onChange={(x) => setWing('area_m2', x)} />
+          <NumberInput label="Zero-lift drag C_D0" unit="" value={w.cd0} onChange={(x) => setWing('cd0', x)} />
+          <NumberInput label="Oswald factor" unit="" value={w.oswald} onChange={(x) => setWing('oswald', x)} />
+          <NumberInput label="C_L,max" unit="" value={w.cl_max} onChange={(x) => setWing('cl_max', x)} />
+          <NumberInput label="Stopped rotors C_D·A" unit="m²" value={w.stopped_rotor_drag_area_m2} onChange={(x) => setWing('stopped_rotor_drag_area_m2', x)} />
+          <NumberInput label="Wing mass" unit="g" scale={1e-3} value={w.wing_mass_kg} onChange={(x) => setWing('wing_mass_kg', x)} />
+          <NumberInput label="Pusher mass" unit="g" scale={1e-3} value={w.pusher_mass_kg} onChange={(x) => setWing('pusher_mass_kg', x)} />
+          <NumberInput label="Pusher η propeller" unit="%" scale={0.01} value={w.propeller_efficiency} onChange={(x) => setWing('propeller_efficiency', x)} />
+          <NumberInput label="Pusher η motor" unit="%" scale={0.01} value={w.motor_efficiency} onChange={(x) => setWing('motor_efficiency', x)} />
+          <NumberInput label="Hover in the mission" unit="s" value={w.hover_s} onChange={(x) => setWing('hover_s', x)} />
+          <NumberInput label="Each transition" unit="s" value={w.transition_s} onChange={(x) => setWing('transition_s', x)} />
+          <NumberInput label="Reserve" unit="%" value={w.reserve_pct} onChange={(x) => setWing('reserve_pct', x)} />
+          <p className="m-0 text-xs text-nv-muted">The multirotor lifts it; in cruise the wing carries it, pushed by a separate propeller, with the lift rotors stopped.</p>
+        </>}
+      </> },
+    { id: 'analysis', label: 'Analysis', summary: `speeds 0–${formatValue(Math.max(...(config.speeds_m_s || [0])), 3)} m/s`, content: <>
+      <NumberInput label="Highest speed" unit="m/s" value={Math.max(...(config.speeds_m_s || [16]))}
+        onChange={(x) => setConfig((cfg) => ({ ...cfg, speeds_m_s: x ? Array.from({ length: 9 }, (_, i) => Number((x * i / 8).toFixed(2))) : cfg.speeds_m_s }))} />
+      <p className="m-0 text-xs text-nv-muted">Hover and trimmed forward flight on nine speeds; the frame, the descent limits, the ground effect and the rotor–rotor interference come with them.</p>
+    </> },
+    { id: 'results', label: 'Results', tone: summary ? 'ok' : 'muted', summary: summary ? `hover ${formatValue(summary.hover_endurance_min, 3)} min · range ${formatValue(summary.best_range_km, 3)} km` : 'not computed yet' },
+  ];
+  const structureSections = [
+    { id: 'arms', label: 'Arms', tone: summary?.frame_modes_in_band ? 'warn' : 'ok',
+      summary: v.arm_tube ? `tube Ø ${formatValue(v.arm_tube.outer_diameter_m * 1000, 3)} × ${formatValue(v.arm_tube.wall_m * 1000, 2)} mm` : 'not checked', content: <>
       <Segmented label="Arm vibration" value={v.arm_tube ? 'tube' : 'none'} onChange={(x) => set('vehicle', 'arm_tube', x === 'tube' ? { ...ARM_TUBE } : null)}
         options={[['none', 'Not checked'], ['tube', 'Round tube']]} />
       {v.arm_tube && <>
@@ -245,8 +359,13 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <p className="m-0 text-xs text-nv-muted">Each arm as a cantilever with the motor and propeller at its end; its first bending frequency should stay out
           of the rotor speeds between hover and full throttle and away from the blade passing. The defaults are an illustrative carbon tube.</p>
       </>}
-    </Group>
-  </>;
+      </> },
+    { id: 'body', label: 'Central body', summary: 'rigid · the mass left by arms, motors and propellers', content:
+      <p className="m-0 text-xs text-nv-muted">The body is rigid, with the inertia of a solid sphere of radius 0.3 × arm; the motor and propeller are a rigid mass above each arm tip.</p> },
+    { id: 'results', label: 'Results', tone: summary?.frame_modes ? (summary.frame_modes_in_band ? 'warn' : 'ok') : 'muted',
+      summary: summary?.frame_modes ? `first mode ${formatValue(summary.frame_first_mode_hz, 3)} Hz · ${summary.frame_modes_in_band} in band` : 'not computed yet' },
+  ];
+
   const propulsionSheet = <>
     <Group title="Motor" summary={`${formatValue(m.kv_rpm_per_v, 4)} Kv · ${formatValue(m.max_current_a, 3)} A`} defaultOpen>
       <NumberInput label="Kv" unit="rpm/V" value={m.kv_rpm_per_v} onChange={(x) => set('motor', 'kv_rpm_per_v', x)} />
@@ -392,13 +511,113 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       {performanceCharts(performance)}
     </> : <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance and forward flight.</p>);
 
+  const card = (title, rows, note, warn) => <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${warn ? 'border-nv-warn/50' : 'border-nv-line'}`}>
+    <span className="font-medium text-nv-ink-strong">{title}</span>
+    {rows.map(([label, value, hot]) => <span key={label} className="flex justify-between gap-3 text-nv-muted">{label}<span className={`font-mono ${hot ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{value}</span></span>)}
+    {note && <span className="text-xs text-nv-muted">{note}</span>}
+  </div>;
+  const worst = performance ? performance.flight.reduce((a, r) => (r.interference_power_w > (a?.interference_power_w ?? -Infinity) ? r : a), null) : null;
+  const peakDownwash = worst ? Math.max(...worst.interference_downwash_m_s.map(Math.abs), 1e-9) : 0;
+  const lensView = lens === 'cruise' && !vtolOut ? 'performance' : lens;
+  const sheetViews = [['performance', 'Performance'], ['aerodynamics', 'Aerodynamics'], ...(vtolOut ? [['cruise', 'Cruise (wing)']] : [])];
+  const vehicleCentre = !performance ? <p className="m-0 text-[13px] text-nv-muted">Compute the performance to see hover, endurance, forward flight and the aerodynamics.</p>
+    : lensView === 'aerodynamics' ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Vortex-ring state, vertical" value={formatValue(summary.vortex_ring_descent_m_s[0], 2)} unit="m/s" sub={`onset; deepest ${formatValue(summary.vortex_ring_descent_m_s[1], 2)} m/s`} />
+        <Metric label="Rotor–rotor interference" value={summary.interference_power_pct_max == null ? '—' : formatValue(summary.interference_power_pct_max, 2)} unit="%"
+          sub={summary.interference_speed_m_s == null ? '' : `of the power at ${formatValue(summary.interference_speed_m_s, 3)} m/s`} />
+        <Metric label="Ground effect at one radius" value={`+${formatValue(summary.ground_effect.find((r) => r.height_over_radius === 1)?.thrust_gain_pct, 2)}`} unit="%" sub="thrust at constant power" />
+        <Metric label="Hover induced velocity" value={formatValue(summary.hover_induced_velocity_m_s, 3)} unit="m/s" sub="v_h, the scale of the descent limits" />
+      </dl>
+      {aerodynamicsCharts(performance)}
+    </> : lensView === 'cruise' ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Mission range" value={formatValue(vtolOut.summary.mission_range_km, 3)} unit="km" sub={`${formatValue(w.hover_s, 3)} s hover · 2 transitions · ${formatValue(w.reserve_pct, 2)} % reserve`} />
+        <Metric label="Multirotor alone" value={formatValue(vtolOut.summary.multirotor_best_range_km, 3)} unit="km" sub="best range, no wing" />
+        <Metric label="Stall speed" value={formatValue(vtolOut.summary.stall_speed_m_s, 3)} unit="m/s" sub={`wing loading ${formatValue(vtolOut.summary.wing_loading_n_m2, 3)} N/m²`} />
+        <Metric label="Max lift / drag" value={formatValue(vtolOut.summary.max_lift_to_drag, 3)} sub={`AR ${formatValue(vtolOut.summary.aspect_ratio, 3)}`} />
+      </dl>
+      {cruiseCharts(performance)}
+    </> : <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Hover endurance" value={formatValue(summary.hover_endurance_min, 3)} unit="min" sub={`battery ${formatValue(summary.hover_current_a, 3)} A`} />
+        <Metric label="Hover throttle" value={formatValue(summary.hover_throttle * 100, 3)} unit="%" sub={`${formatValue(summary.hover_rpm, 4)} rpm`} />
+        <Metric label="Thrust / weight" value={formatValue(summary.thrust_to_weight, 3)} sub={`FoM ${formatValue(summary.figure_of_merit, 2)}`} />
+        <Metric label="Best range" value={summary.best_range_km == null ? '—' : formatValue(summary.best_range_km, 3)} unit="km" sub={summary.best_range_speed_m_s == null ? '' : `at ${formatValue(summary.best_range_speed_m_s, 3)} m/s`} />
+      </dl>
+      {performanceCharts(performance)}
+    </>;
+  const runCard = <RunCard title="Latest performance" when="" stale={dirty && !!performance} onRun={() => act('performance')}
+    metrics={summary ? [['Hover', formatValue(summary.hover_endurance_min, 3), 'min'], ['Throttle', formatValue(summary.hover_throttle * 100, 3), '%'],
+      [vtolOut ? 'Mission' : 'Range', formatValue(vtolOut ? vtolOut.summary.mission_range_km : summary.best_range_km, 3), 'km']] : null}
+    empty="Not computed yet: Compute performance." />;
+  const viewport = <div className="aspect-square w-full shrink-0 overflow-hidden rounded-lg border border-nv-line">
+    <DroneViewport rotors={performance?.vehicle?.rotors || layoutRotors(v.configuration, v.arm_length_m)} armLength={v.arm_length_m}
+      propellerDiameter={(designGeometry && !parametric ? designGeometry.diameter_m : p.geometry.diameter_m) || 0.25}
+      wing={w.enabled ? w : null}
+      rotorColors={view === 'vehicle' && lensView === 'aerodynamics' && worst ? worst.interference_downwash_m_s.map((x) => downwashColor(x, peakDownwash)) : null} />
+  </div>;
+  const vehicleLinked = !performance ? null : lensView === 'aerodynamics' && worst ? card(`Extra downwash per rotor at ${formatValue(worst.speed_m_s, 3)} m/s`,
+    worst.interference_downwash_m_s.map((x, i) => [`rotor ${i + 1}${performance.vehicle.rotors[i].position_m[0] < 0 ? ' (rear)' : ' (front)'}`, `${x >= 0 ? '+' : ''}${formatValue(x, 2)} m/s`, x > 0]),
+    'Orange disks fly in the wakes of the others (more power), cyan in their upwash. Skewed vortex-cylinder wakes (Coleman et al. 1945).')
+    : lensView === 'cruise' && vtolOut ? card('Quadplane', [['all-up mass', `${formatValue(vtolOut.summary.mass_kg, 3)} kg`], ['hover throttle', `${formatValue(vtolOut.summary.hover_throttle * 100, 3)} %`],
+      ['cruise power', `${formatValue(vtolOut.summary.cruise_power_w, 3)} W`], ['best range speed', `${formatValue(vtolOut.summary.best_range_speed_m_s, 3)} m/s`]])
+    : <>
+      {masses && card('Mass breakdown', Object.entries(masses).map(([k, x]) => [k, `${formatValue(x * 1000, 4)} g`]))}
+      {summary?.rotor_failures_controllable != null && card('Rotor failure tolerance', [['single failures still controllable', `${summary.rotor_failures_controllable} of ${summary.rotors}`]],
+        `Available control authority index (Du et al. 2015), intact ${formatValue(summary.control_authority_index, 3)}.`)}
+      {card('Control authority at hover', [['roll', `${formatValue(summary.max_roll_moment_nm, 3)} N·m`], ['pitch', `${formatValue(summary.max_pitch_moment_nm, 3)} N·m`], ['yaw', `${formatValue(summary.max_yaw_moment_nm, 3)} N·m`]])}
+    </>;
+  const structureCentre = !summary?.frame_modes ? <p className="m-0 text-[13px] text-nv-muted">{v.arm_tube ? 'Compute the frame to see its modes against the rotor bands.' : 'Give the arm tube in Arms to compute the frame.'}</p> : <>
+    <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+      <Metric label="First frame mode" value={formatValue(summary.frame_first_mode_hz, 3)} unit="Hz" sub={summary.frame_modes[0]?.kind} />
+      <Metric label="Modes in a rotor band" value={`${summary.frame_modes_in_band} / ${summary.frame_modes.length}`} sub={`1P ${formatValue(summary.hover_rpm / 60, 3)}–${formatValue(summary.rotor_frequency_max_hz, 3)} Hz`} />
+      <Metric label="Arm root stress" value={formatValue(summary.arm_root_stress_mpa, 3)} unit="MPa" sub={summary.arm_safety_factor != null ? `safety factor ${formatValue(summary.arm_safety_factor, 2)}` : 'give the strength for a safety factor'} />
+      <Metric label="Arm tip deflection" value={formatValue(summary.arm_tip_deflection_mm, 3)} unit="mm" sub="full thrust and torque" />
+    </dl>
+    {campbell(summary)}
+    <table className="w-full border-collapse text-[12.5px]"><caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Frame modes</caption>
+      <thead><tr className="text-nv-muted">{['#', 'Kind', 'Pattern', 'Frequency Hz', 'Energy in the arms', 'Band'].map((h) => <th key={h} scope="col" className="py-1 text-right font-normal first:text-left">{h}</th>)}</tr></thead>
+      <tbody>{summary.frame_modes.map((r, i) => <tr key={i} className="border-t border-nv-line">
+        <th scope="row" className="py-1.5 text-left font-normal">{i + 1}</th><td className="py-1.5 text-right">{r.kind}</td><td className="py-1.5 text-right">{r.pattern}</td>
+        <td className={`py-1.5 text-right font-mono ${r.in_band ? 'text-nv-warn-ink' : ''}`}>{formatValue(r.frequency_hz, 4)}</td>
+        <td className="py-1.5 text-right font-mono">{r.energy_share == null ? '—' : `${formatValue(r.energy_share * 100, 3)} %`}</td>
+        <td className="py-1.5 text-right">{r.in_band || '—'}</td></tr>)}</tbody></table>
+  </>;
+  if (view === 'vehicle' || view === 'structure') {
+    const structure = view === 'structure';
+    const sections = structure ? structureSections : vehicleSections;
+    const open = sections.some((x) => x.id === sheetOpen) ? sheetOpen : sections[0].id;
+    return <SheetLayout
+      header={<SectionHeader title={structure ? 'Structure · frame' : 'System · vehicle'} context={context} kind="drone" busy={busy} dirty={dirty}
+        onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
+        runLabel={structure ? 'Compute frame' : 'Compute performance'} onRun={() => act('performance')} />}
+      title={structure ? 'Frame' : 'Vehicle'} sections={sections} open={open} onOpen={(id) => { setSheetOpen(id); if (id === 'wing' && vtolOut) setLens('cruise'); }}
+      views={structure ? null : sheetViews} view={lensView} onView={setLens}
+      centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : vehicleCentre}</>}
+      side={<>
+        {runCard}
+        {viewport}
+        <p className="m-0 text-xs text-nv-muted">Drag to turn. Nose marked orange; disks orange counter-clockwise, cyan clockwise{view === 'vehicle' && lensView === 'aerodynamics' ? ' — here coloured by the extra downwash' : ''}.</p>
+        {structure ? (summary?.frame_modes ? card('Arm at full thrust', [['root stress', `${formatValue(summary.arm_root_stress_mpa, 3)} MPa`], ['tip deflection', `${formatValue(summary.arm_tip_deflection_mm, 3)} mm`],
+          ['blade passing', `${formatValue(summary.blade_passing_frequency_hz, 3)}–${formatValue(summary.blade_passing_max_hz, 3)} Hz`]],
+          'Free vehicle: Euler–Bernoulli space frame with a rigid body; highlighted modes lie in a rotor band.', summary.frame_modes_in_band > 0) : null) : vehicleLinked}
+        {!structure && <div className="flex flex-col gap-1.5">
+          <Button disabled={busy} onClick={exportGazebo}>Export to Gazebo (SDF)</Button>
+          {gazebo && <span className="text-xs text-nv-muted">{gazebo.filename}: T = {formatValue(gazebo.constants.motor_constant, 3)} ω²,
+            Q = {formatValue(gazebo.constants.moment_constant, 3)} T; motors on {gazebo.constants.command_topic} (rad/s).</span>}
+        </div>}
+        <Notes notes={performance?.notes || []} />
+      </>} />;
+  }
+
   const notes = (view === 'control' ? flight?.notes : view === 'acoustics' ? acoustics?.notes : performance?.notes) || [];
   const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control', acoustics: 'Acoustics · vehicle noise' };
   return <SectionLayout
     header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
       runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} />}
-    sheet={view === 'vehicle' ? vehicleSheet : view === 'propulsion' ? propulsionSheet : view === 'acoustics' ? acousticsSheet : controlSheet}
+    sheet={view === 'propulsion' ? propulsionSheet : view === 'acoustics' ? acousticsSheet : controlSheet}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>
         <div className="grid place-items-center rounded-lg border border-nv-line bg-nv-chrome p-3"><TopView configuration={v.configuration} /></div>
@@ -419,22 +638,6 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
             className={`rounded px-1.5 py-0.5 font-mono text-xs ${r.controllable ? 'bg-nv-ok/15 text-nv-ok' : 'bg-nv-err/15 text-nv-err'}`}
             title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
           <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
-        </div>}
-        {view !== 'acoustics' && summary?.frame_modes && <div className={`flex flex-col gap-1.5 rounded-lg border p-3 text-[13px] ${summary.frame_modes_in_band ? 'border-nv-warn/50' : 'border-nv-line'}`}>
-          <span className="font-medium text-nv-ink-strong">Frame modes</span>
-          {summary.frame_modes.slice(0, 6).map((r, i) => <span key={i} className="flex justify-between text-nv-muted">{r.kind}, {r.pattern}
-            <span className={`font-mono ${r.in_band ? 'text-nv-warn-ink' : 'text-nv-ink'}`}>{formatValue(r.frequency_hz, 3)} Hz</span></span>)}
-          <span className="flex justify-between text-nv-muted">rotor 1P · blade passing<span className="font-mono text-nv-ink">{formatValue(summary.hover_rpm / 60, 3)}–{formatValue(summary.rotor_frequency_max_hz, 3)} · {formatValue(summary.blade_passing_frequency_hz, 3)}–{formatValue(summary.blade_passing_max_hz, 3)} Hz</span></span>
-          <span className="flex justify-between text-nv-muted">arm root at full thrust<span className="font-mono text-nv-ink">{formatValue(summary.arm_root_stress_mpa, 3)} MPa · {formatValue(summary.arm_tip_deflection_mm, 2)} mm{summary.arm_safety_factor != null ? ` · SF ${formatValue(summary.arm_safety_factor, 2)}` : ''}</span></span>
-          <span className="text-xs text-nv-muted">Free vehicle: rigid body, tube arms, motors above the arm tips. Highlighted modes lie in a rotor band.</span>
-        </div>}
-        {view !== 'acoustics' && summary?.vortex_ring_descent_m_s && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-          <span className="font-medium text-nv-ink-strong">Descent and ground</span>
-          <span className="flex justify-between text-nv-muted">vortex-ring state, vertical<span className="font-mono text-nv-ink">{formatValue(summary.vortex_ring_descent_m_s[0], 2)}–{formatValue(summary.vortex_ring_descent_m_s[1], 2)} m/s</span></span>
-          {summary.ground_effect.filter((r) => [0.5, 1, 2].includes(r.height_over_radius)).map((r) => <span key={r.height_over_radius} className="flex justify-between text-nv-muted">
-            thrust gain at {formatValue(r.height_m * 100, 3)} cm<span className="font-mono text-nv-ink">+{formatValue(r.thrust_gain_pct, 2)} %</span></span>)}
-          <span className="text-xs text-nv-muted">Descend vertically slower than the lower bound, or with forward speed (Johnson, NASA TP-2005-213477).
-            Ground effect of one rotor (Cheeseman–Bennett); heights of the rotor above the ground.</span>
         </div>}
         {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
         {view !== 'acoustics' && summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
