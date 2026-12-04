@@ -500,3 +500,17 @@ def test_frame_in_the_performance():
     s = out['summary']
     assert len(s['frame_modes']) == 8 and s['frame_first_mode_hz'] > 0 and s['arm_safety_factor'] > 1
     assert s['frame_modes_in_band'] == sum(1 for r in s['frame_modes'] if r['in_band'])
+
+
+def test_vortex_ring_band_and_ground_effect():
+    """Johnson (NASA TP-2005-213477): −1.5 to −0.45 v_h in vertical descent, closing with edgewise speed, gone at 0.95 v_h;
+    Cheeseman–Bennett: no effect far from the ground, +6.7 % thrust at one radius."""
+    assert drone.vortex_ring_band(0.0) == pytest.approx((-1.5, -0.45))
+    low, high = drone.vortex_ring_band(0.6)
+    assert -1.5 < low < high < -0.45
+    assert drone.vortex_ring_band(0.95) is None
+    rows = {r['height_over_radius']: r for r in drone.ground_effect(0.1)}
+    assert rows[1.0]['thrust_gain_pct'] == pytest.approx((1 / (1 - 1 / 16) - 1) * 100)
+    assert rows[3.0]['thrust_gain_pct'] < rows[0.5]['thrust_gain_pct']
+    out = drone.performance(drone.vehicle_record(FRAME, MOTOR, BATTERY), SPEC, [0.0])['summary']
+    assert out['vortex_ring_descent_m_s'][0] == pytest.approx(0.45 * out['hover_induced_velocity_m_s'])

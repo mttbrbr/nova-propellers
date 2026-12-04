@@ -525,6 +525,33 @@ def _flight_point(vehicle, rotor, V, guess=None, climb=0.0):
             'feasible': throttle <= 1.0 and max(s['current_a'] for s in states) <= motor['max_current_a']}
 
 
+# vortex-ring state boundary of W. Johnson, Model for vortex ring state influence on rotorcraft flight dynamics, NASA
+# TP-2005-213477, Tables 3–4: in vertical descent the unstable region lies between V_z/v_h = −0.45 (point N) and −1.5
+# (point X); it closes with the edgewise speed and vanishes at V_x/v_h = 0.95 (point M)
+VRS_N, VRS_X, VRS_M = -0.45, -1.5, 0.95
+
+
+def vortex_ring_band(vx_over_vh):
+    """(V_z low, V_z high) over v_h of the vortex-ring state at an edgewise speed V_x/v_h (descent negative), or None."""
+    x = abs(float(vx_over_vh))
+    if x >= VRS_M:
+        return None
+    q = 1 - (x / VRS_M) ** 2
+    mid, half = 0.5 * (VRS_N + VRS_X), 0.5 * (VRS_N - VRS_X)
+    return (mid - half * q**1.5, mid + half * q**0.2)
+
+
+def ground_effect(radius_m, heights_over_radius=(0.5, 0.75, 1.0, 1.5, 2.0, 3.0)):
+    """Cheeseman and Bennett (ARC R&M 3021, 1955), the rotor's image under the ground: at height z the induced velocity
+    at constant thrust falls by the factor 1 − (R/4z)², so the thrust at constant power grows by its inverse. One rotor
+    over flat ground; the interaction of neighbouring rotors near the ground is not modelled."""
+    rows = []
+    for h in heights_over_radius:
+        k = 1 - (1 / (4 * h)) ** 2
+        rows.append({'height_over_radius': h, 'height_m': h * radius_m, 'induced_factor': k, 'thrust_gain_pct': (1 / k - 1) * 100})
+    return rows
+
+
 def frame_structure(vehicle, tube, hover_rpm, max_rpm, blades, max_thrust_n, max_torque_nm, propeller_diameter_m, propeller_mass_kg,
                     modes=8):
     """Free-free modes of the vehicle as a frame (rigid body, tube arms, motors above the arm tips) against the rotor
@@ -688,6 +715,10 @@ def performance(vehicle, spec, speeds=None):
     # the directions from the thrust axis, the rotors uncorrelated; the interaction of the rotors with each other and with
     # the frame, and the turbulence ingested, are not modelled
     summary.update(hover_noise(rotor, hover_point['rpm'], n))
+    v_h = math.sqrt(hover['thrust_per_rotor_n'] / (2 * rotor.rho * rotor.area))
+    summary['hover_induced_velocity_m_s'] = v_h
+    summary['vortex_ring_descent_m_s'] = [-VRS_N * v_h, -VRS_X * v_h]
+    summary['ground_effect'] = ground_effect(rotor.R)
     summary['blade_passing_frequency_hz'] = rotor.B * hover_point['rpm'] / 60
     curve = []
     if battery.get('discharge'):  # terminal voltage along the discharge at the hover power
@@ -771,9 +802,12 @@ def mission(vehicle, spec, segments, reserve_pct=20.0):
             point = _flight_point(current_vehicle, rotor, 0.0)
             duration, ground = seg['height_m'] / seg['rate_m_s'], 0.0
             altitude -= seg['height_m']
-            if seg['rate_m_s'] > 0.5 * v_hover:
-                notes.append(f'Segment {i + 1}: descent at {seg["rate_m_s"]:g} m/s is {seg["rate_m_s"] / v_hover:.2f} times the hover '
-                             'induced velocity — vortex-ring state risk above about 0.5; descend slower or with forward speed')
+            forward = float(seg.get('speed_m_s') or 0.0)
+            band = vortex_ring_band(forward / v_hover)
+            if band and band[0] <= -seg['rate_m_s'] / v_hover <= band[1]:
+                notes.append(f'Segment {i + 1}: descent at {seg["rate_m_s"]:g} m/s ({seg["rate_m_s"] / v_hover:.2f} times the hover induced '
+                             f'velocity) lies in the vortex-ring state ({-band[1]:.2f}–{-band[0]:.2f} times it at this forward speed, Johnson '
+                             '2005): descend slower than the lower bound or with forward speed')
         elif seg['kind'] == 'hover':
             point = _flight_point(current_vehicle, rotor, 0.0)
             duration, ground = seg['duration_s'], 0.0

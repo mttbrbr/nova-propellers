@@ -188,6 +188,26 @@ Tests: no tip mass gives the bare cantilever, βL = 1.8751, and a heavy tip mass
 $\sqrt{3EI/L^3/(M + 33\,mL/140)}$. The default 16 × 1 mm carbon tube (illustrative) bends at about 140 Hz, inside the
 79–194 Hz band of the default quadcopter's rotors; a 30 × 2 mm tube clears it.
 
+### Descent and ground effect
+
+**Vortex-ring state.** The boundary is that of W. Johnson, *Model for vortex ring state influence on rotorcraft flight
+dynamics* (NASA TP-2005-213477, 2005, Tables 3–4), built from helicopter and tiltrotor flight tests. With the hover
+induced velocity $v_h = \sqrt{T/(2\rho A)}$:
+
+- in vertical descent the unstable region lies between $V_z/v_h = -0.45$ and $-1.5$;
+- with edgewise speed it closes, $V_{zN} = \bar V + \tfrac12\Delta(1-(V_x/0.95)^2)^{0.2}$ and
+  $V_{zX} = \bar V - \tfrac12\Delta(1-(V_x/0.95)^2)^{1.5}$, with $\bar V = -0.975$ and $\Delta = 1.05$;
+- it vanishes at $V_x/v_h = 0.95$.
+
+The performance reports the vertical band in m/s. A mission descent inside it gets a note.
+
+**Ground effect.** One rotor over flat ground, after Cheeseman and Bennett (ARC R&M 3021, 1955): the induced velocity at
+constant thrust falls by $1-(R/4z)^2$, so the thrust at constant power grows by its inverse. It is given from half a
+radius to three radii. The interaction of neighbouring rotors near the ground is not modelled.
+
+Tests (`backend/tests/test_drone.py`): the vertical band −1.5 to −0.45 $v_h$; it narrows with edgewise speed and is gone
+at 0.95 $v_h$; +6.7 % thrust at one radius; the effect fades with height.
+
 ### Frame modes
 
 The whole vehicle is also solved as a free space frame (`backend/nova/physics/frame.py`):

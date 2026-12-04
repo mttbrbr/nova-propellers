@@ -394,6 +394,14 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
           <span className="flex justify-between text-nv-muted">arm root at full thrust<span className="font-mono text-nv-ink">{formatValue(summary.arm_root_stress_mpa, 3)} MPa · {formatValue(summary.arm_tip_deflection_mm, 2)} mm{summary.arm_safety_factor != null ? ` · SF ${formatValue(summary.arm_safety_factor, 2)}` : ''}</span></span>
           <span className="text-xs text-nv-muted">Free vehicle: rigid body, tube arms, motors above the arm tips. Highlighted modes lie in a rotor band.</span>
         </div>}
+        {summary?.vortex_ring_descent_m_s && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
+          <span className="font-medium text-nv-ink-strong">Descent and ground</span>
+          <span className="flex justify-between text-nv-muted">vortex-ring state, vertical<span className="font-mono text-nv-ink">{formatValue(summary.vortex_ring_descent_m_s[0], 2)}–{formatValue(summary.vortex_ring_descent_m_s[1], 2)} m/s</span></span>
+          {summary.ground_effect.filter((r) => [0.5, 1, 2].includes(r.height_over_radius)).map((r) => <span key={r.height_over_radius} className="flex justify-between text-nv-muted">
+            thrust gain at {formatValue(r.height_m * 100, 3)} cm<span className="font-mono text-nv-ink">+{formatValue(r.thrust_gain_pct, 2)} %</span></span>)}
+          <span className="text-xs text-nv-muted">Descend vertically slower than the lower bound, or with forward speed (Johnson, NASA TP-2005-213477).
+            Ground effect of one rotor (Cheeseman–Bennett); heights of the rotor above the ground.</span>
+        </div>}
         {summary?.hover_noise_dba != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
           <span className="font-medium text-nv-ink-strong">Hover noise at {formatValue(summary.noise_distance_m, 3)} m</span>
           <span className="flex justify-between text-nv-muted">loudest direction<span className="font-mono text-nv-ink">{formatValue(summary.hover_noise_dba, 3)} dBA · {formatValue(summary.hover_noise_angle_deg, 3)}°</span></span>

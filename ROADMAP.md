@@ -284,8 +284,9 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
   predictions of NASA RP-1218) in the hover performance, the air-propeller installation page and the noise block.
 - Done: frame modes of the free vehicle (space-frame elements, rigid body, motors above the arms) against the rotor
   bands, arm root stress and safety factor.
-- Next: aerodynamics (ground effect,
-  vortex ring state in descent, rotor–rotor interference in forward flight); fixed-wing VTOL (proposal and mockup
+- Done: vortex-ring state boundary (Johnson, NASA TP-2005-213477) in the performance and the mission descents; ground
+  effect of one rotor (Cheeseman–Bennett).
+- Next: rotor–rotor interference in forward flight; fixed-wing VTOL (proposal and mockup
   first); rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
   measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
