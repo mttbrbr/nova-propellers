@@ -59,6 +59,12 @@ try {
   await page.getByText('Mission range', { exact: true }).waitFor({ timeout: 90000 });
   await shot('drone-cruise');
 
+  // runs are saved: leaving the page and coming back shows the last result without computing again
+  await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
+  await rail.getByRole('button', { name: 'System', exact: true }).click();
+  await page.getByRole('tab', { name: 'Cruise (wing)', exact: true }).click();
+  await page.getByText('Mission range', { exact: true }).waitFor({ timeout: 15000 });
+
   await rail.getByRole('button', { name: 'Structure', exact: true }).click();
   await page.getByRole('button', { name: 'Compute frame', exact: true }).click();
   await page.getByText(/^Campbell diagram/).first().waitFor({ timeout: 90000 });
@@ -73,6 +79,12 @@ try {
   await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
   const apply = page.getByRole('button', { name: 'Apply optimum to Drone', exact: true });
   await apply.waitFor({ timeout: 180000 });
+  await page.getByRole('region', { name: 'Optimisation advice' }).getByText(/^Change /).first().waitFor();
+  await shot('drone-optimum-advice');
+  // leaving the workflow and coming back keeps it and its result
+  await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
+  await rail.getByRole('button', { name: 'Workflow', exact: true }).click();
+  await apply.waitFor({ timeout: 15000 });
   const applied = page.waitForResponse((r) => r.url().endsWith('/drone/apply') && r.request().method() === 'POST');
   await apply.click();
   const optimum = await (await applied).json();

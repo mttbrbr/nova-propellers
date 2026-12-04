@@ -804,7 +804,19 @@ def _downstream(nid, checked, lookup, order, outputs, cancelled):
                 feasible = False
                 violation += penalty(node.get('config', {}).get('checks') or [], args['values'])
         return record, feasible, violation
+    def setting(block, parts):
+        """Current value of a block setting (its default when the block does not set it), None when not a number."""
+        value = {**BLOCKS[lookup[block]['type']]['defaults'], **(lookup[block].get('config') or {})}
+        for part in parts:
+            if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+                value = value[int(part)]
+            elif isinstance(value, dict):
+                value = value.get(part)
+            else:
+                return None
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
     evaluate_chain.check = check
+    evaluate_chain.setting = setting
     return evaluate_chain
 
 

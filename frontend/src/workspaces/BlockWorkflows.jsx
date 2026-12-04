@@ -190,6 +190,9 @@ function SettingsCard({ canvas, node, viewport, children }) {
 
 // A workflow opened from a section (Optimise) carries its origin {section, simulation_id, view, label}: after a run, the
 // optimum of the optimiser can be applied back to that section (its record and, for a rotor change, the version).
+// The editor is unmounted when another page opens: its workflow, its last result and a run still going are kept here,
+// so coming back to Workflow finds them as they were (a new workflow handed over from a section replaces them).
+let kept = null;
 const SUBGRAPH_OUTPUT = (result) => Object.entries(result?.blocks || {}).find(([, b]) => b.status === 'succeeded' && b.outputs?.block_settings);
 
 function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
@@ -229,6 +232,13 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
   }, []);
   useEffect(() => {
     if (!catalog || !templates.length) return;
+    if (kept && kept.nonce === (seed?.nonce ?? null)) {
+      load(kept.workflow, kept.record);
+      setResult(kept.result); setOrigin(kept.origin);
+      if (kept.result) setPanel('results');
+      if (kept.running) follow({ id: kept.running, state: 'running' }).catch((e) => setError(e.message));
+      return;
+    }
     // A workflow handed over from the design sheet (e.g. "Open as workflow") wins over the default template.
     if (seed?.workflow) { load(seed.workflow); return; }
     if (!nodes.length) request(`/v1/blocks/templates/${templates[0].id}`).then((w) => load(w)).catch((e) => setError(e.message));
@@ -236,6 +246,10 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
   useEffect(() => { if (!message) return undefined; const t = setTimeout(() => setMessage(''), 3500); return () => clearTimeout(t); }, [message]);
 
   const workflow = () => fromFlow(nodes, edges, name, origin);
+  useEffect(() => {
+    if (!nodes.length) return;
+    kept = { nonce: seed?.nonce ?? null, workflow: fromFlow(nodes, edges, name, origin), record, result, origin, running: progress?.id || null };
+  }, [nodes, edges, name, origin, record, result, progress?.id, seed?.nonce]);
   const optimum = SUBGRAPH_OUTPUT(result);
   const applyOptimum = () => act(async () => {
     const [, block] = optimum;
@@ -275,8 +289,14 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
   const cancelled = useRef(false);
   const run = () => act(async () => {
     cancelled.current = false;
-    let current = await request('/v1/blocks/runs', { workflow: workflow() });
-    setProgress(current); setSelected(null); setPanel(null); setResult(null);
+    const current = await request('/v1/blocks/runs', { workflow: workflow() });
+    setSelected(null); setPanel(null); setResult(null);
+    await follow(current);
+  });
+  // Poll a background run to its end (also one started before the page was left).
+  const follow = async (started) => {
+    let current = started;
+    setProgress(current);
     try {
       while (current.state === 'running') {
         await new Promise((resolve) => setTimeout(resolve, 600));
@@ -287,7 +307,7 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
     if (current.state === 'succeeded') { setResult(current.result); setPanel('results'); }
     else if (current.state === 'cancelled') setMessage('Run cancelled');
     else throw new Error(current.error || 'The run failed');
-  });
+  };
   const cancelRun = () => progress && request(`/v1/blocks/runs/${progress.id}/cancel`, {}).then(setProgress).catch((e) => setError(e.message));
   const validate = () => act(async () => { const v = await request('/v1/blocks/validate', { workflow: workflow() }); setMessage(`Valid · execution order ${v.order.join(' → ')}`); });
   const save = (copy = false) => act(async () => {
@@ -385,11 +405,7 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
     {palette && catalog && <BlockSearch palette={palette} blocks={catalog.blocks} onChange={setPalette} onPick={(type) => addBlock(type, palette.flow)} onClose={() => setPalette(null)} bounds={canvas.current?.getBoundingClientRect()} />}
 
     {panel === 'results' && result && <div role="region" aria-label="Run summary" className="absolute bottom-16 right-3.5 z-20 max-h-[70%] w-[380px] overflow-y-auto rounded-2xl border border-nv-edge bg-nv-panel/[0.97] p-4 shadow-2xl shadow-black/60">
-      {origin && optimum && <div className="mb-4 flex flex-col gap-2 rounded-lg border border-nv-accent/50 p-3 text-[12.5px] text-nv-reference">
-        <span>Optimum of <span className="font-mono">{optimum[0]}</span> for the {origin.label} section of this version{Object.keys(optimum[1].outputs.block_settings).length ? '' : ' (rotor geometry)'}.</span>
-        <Button variant="primary" className="self-start" disabled={busy} onClick={applyOptimum}>Apply optimum to {origin.label}</Button>
-        <span className="text-xs text-nv-muted">Settings go to the section; rotor changes to the version, or to a new version if this one has been run.</span>
-      </div>}
+      {optimum && <OptimumAdvice block={optimum[0]} advice={optimum[1].outputs.advice} origin={origin} busy={busy} onApply={applyOptimum} />}
       <RunSummary result={result} onOpenModes={setModesFor} /></div>}
     {modesFor && result && focusOf(result.blocks[modesFor]) === 'modes' && <ModesView result={result} blockId={modesFor} onBlock={setModesFor} onClose={() => setModesFor(null)} />}
     {modesFor && result && focusOf(result.blocks[modesFor]) === 'controller' && <ControllerView result={result} blockId={modesFor}
@@ -433,6 +449,24 @@ function BlockSearch({ palette, blocks, onChange, onPick, onClose, bounds }) {
     <div className="flex items-center gap-3 border-t border-nv-line px-3.5 py-2 text-[11.5px] text-nv-muted"><span><Kbd>↑↓</Kbd> move</span><span><Kbd>Enter</Kbd> add here</span>
       <span className="ml-auto flex gap-2">{Object.entries(typeColor).map(([type, color]) => <span key={type} title={type} className="inline-flex items-center gap-1"><i className="h-[7px] w-[7px] rounded-full" style={{ background: color }} />{type.replace('rotor_', '').replace('_', ' ')}</span>)}</span></div>
   </div>;
+}
+
+// What the optimiser found against the current design: the gain, the recommendations and each variable from its current
+// value to the optimum (marked when it stops at a limit of its range); applied back to the section it came from.
+function OptimumAdvice({ block, advice, origin, busy, onApply }) {
+  const gain = advice?.improvement_pct;
+  return <section aria-label="Optimisation advice" className="mb-4 flex flex-col gap-2.5 rounded-lg border border-nv-accent/50 p-3 text-[12.5px] text-nv-reference">
+    <div className="flex items-baseline justify-between gap-2"><span className="font-semibold text-nv-ink">Optimum of <span className="font-mono">{block}</span></span>
+      {gain != null && <span className={`font-mono text-[15px] ${gain > 0.1 ? 'text-nv-ok-ink' : 'text-nv-muted'}`}>{gain >= 0 ? '+' : ''}{formatValue(gain, 3)} %</span>}</div>
+    {advice && <span className="text-xs text-nv-muted">{advice.objective}: {formatValue(advice.current, 4)} now → {formatValue(advice.optimum, 4)} ({advice.sense})</span>}
+    {advice?.recommendations?.map((r) => <p key={r} className="m-0">{r}</p>)}
+    {advice?.variables?.length > 0 && <table className="w-full text-left text-xs tabular-nums"><thead className="text-nv-muted"><tr>{['Variable', 'Now', 'Optimum', ''].map((h) => <th key={h} className="p-1 font-normal">{h}</th>)}</tr></thead>
+      <tbody>{advice.variables.map((v) => <tr key={v.path} className="border-t border-nv-line"><td className="p-1">{v.label}</td>
+        <td className="p-1 font-mono">{formatValue(v.current, 4)}</td><td className="p-1 font-mono text-nv-ink">{formatValue(v.optimum, 4)}</td>
+        <td className="p-1 text-nv-warn-ink">{v.at_limit ? `at ${v.at_limit} limit` : ''}</td></tr>)}</tbody></table>}
+    {origin && <><Button variant="primary" className="self-start" disabled={busy} onClick={onApply}>Apply optimum to {origin.label}</Button>
+      <span className="text-xs text-nv-muted">Settings go to the {origin.label} section; rotor changes to the version, or to a new version if this one has been run.</span></>}
+  </section>;
 }
 
 function RunSummary({ result, onOpenModes }) {

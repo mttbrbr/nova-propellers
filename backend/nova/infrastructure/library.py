@@ -11,7 +11,7 @@ from nova.core.data import canonical_json, content_hash
 from nova.core.geometry_assets import geometry_definition, geometry_hash
 
 KINDS = {'project', 'asset', 'workflow', 'run', 'integration', 'simulation', 'geometry', 'run_link', 'block_workflow',
-         'structure', 'structure_run', 'drone', 'marine', 'wind', 'propeller_sections'}
+         'structure', 'structure_run', 'drone', 'marine', 'wind', 'propeller_sections', 'section_run'}
 
 
 def now():
@@ -250,6 +250,14 @@ def simulation_locked(id):
     return any(run.get('simulation_id') == id for run in list_records('run'))
 
 
+def find_records(kind, simulation_id):
+    """Records of a kind that belong to one simulation (filtered in SQLite: large documents are not parsed for nothing)."""
+    with connect() as db:
+        rows = db.execute("SELECT document FROM nova_records WHERE kind=? AND json_extract(document, '$.simulation_id')=? "
+                          "ORDER BY updated_at DESC", (kind, simulation_id)).fetchall()
+    return [json.loads(row['document']) for row in rows]
+
+
 def list_records(kind):
     with connect() as db:
         rows = db.execute('SELECT document FROM nova_records WHERE kind=? ORDER BY updated_at DESC', (kind,)).fetchall()
@@ -260,8 +268,8 @@ ACTIVE_STATES = ('queued', 'running', 'cancelling')
 
 
 def delete_project(id):
-    """Remove a project with its simulations, geometry revisions, runs, run links and the structure, drone and marine
-    data of its versions.
+    """Remove a project with its simulations, geometry revisions, runs, run links and the section data and section runs
+    of its versions.
 
     Shared assets stay: they are content-addressed and may be referenced elsewhere.
     """
@@ -271,7 +279,7 @@ def delete_project(id):
             raise KeyError('Project not found')
         owned = []
         for row in db.execute("SELECT id, kind, document FROM nova_records WHERE kind IN "
-                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone', 'marine', 'wind', 'propeller_sections')").fetchall():
+                              "('simulation', 'geometry', 'run', 'run_link', 'structure', 'structure_run', 'drone', 'marine', 'wind', 'propeller_sections', 'section_run')").fetchall():
             document = json.loads(row['document'])
             if document.get('project_id') != id:
                 continue

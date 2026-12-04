@@ -343,9 +343,9 @@ def _flight(config, canonical=None, airfoil=None, cancelled=None):
 
 
 def workflow(config, canonical=None, airfoil=None):
-    """The drone sections as a block workflow with a design optimiser connected: by default the battery capacity for the
-    longest hover (its mass follows the pack's current specific energy), with the hover throttle and thrust-to-weight
-    as hard checks. Any setting of the motor, battery, vehicle or performance blocks can then be made a variable."""
+    """The drone sections as a block workflow with a design optimiser connected: by default the battery capacity and the
+    motor Kv for the longest hover (the battery mass follows the pack's current specific energy), from the current design,
+    with the hover throttle and thrust-to-weight as hard checks. Any setting of the motor, battery, vehicle or performance blocks can then be made a variable."""
     spec, notes = propeller_spec(config, canonical, airfoil)
     battery = dict(config.get('battery') or {})
     try:
@@ -360,10 +360,12 @@ def workflow(config, canonical=None, airfoil=None):
     def edge(a, ap, b, bp):
         return {'source': a, 'source_port': ap, 'target': b, 'target_port': bp}
     capacity = float(battery.get('capacity_mah') or 5000.0)
+    kv = float((config.get('motor') or {}).get('kv_rpm_per_v') or 920.0)
     nodes = [
         node('propeller', 'rotor_propeller', {'geometry': spec['geometry'], 'section': spec['section'], 'method': 'bemt', 'bindings': {}}, 0, 0),
         node('optimiser', 'design_optimizer', {
-            'variables': [{'path': 'block:battery:capacity_mah', 'min': round(0.3 * capacity), 'max': round(4 * capacity)}],
+            'variables': [{'path': 'block:battery:capacity_mah', 'min': round(0.3 * capacity), 'max': round(4 * capacity)},
+                          {'path': 'block:motor:kv_rpm_per_v', 'min': round(0.6 * kv), 'max': round(1.4 * kv)}],
             'objectives': [{'expression': 'hover_endurance_min', 'sense': 'maximize', 'weight': 1.0}],
             'checks': [{'quantity': 'hover_throttle', 'operator': '<=', 'value': 0.75, 'severity': 'hard', 'label': 'Hover throttle'},
                        {'quantity': 'thrust_to_weight', 'operator': '>=', 'value': 2.0, 'severity': 'hard', 'label': 'Thrust-to-weight'}],

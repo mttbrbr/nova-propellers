@@ -673,6 +673,9 @@ function App() {
     ? <RotorSweep key={rotorFamily} family={rotorFamily} spec={rotorSpec} catalog={rotorCatalog} presets={blockCatalog?.constraint_presets}
       targets={{ content: sheetTargets.content, side: sheetTargets.side }} onAdopt={adoptSweep}
       onOpenWorkflow={(workflow) => { setBlockSeed({ workflow, nonce: Date.now() }); go('workflow'); }} /> : null;
+  // A finished run opens its results only while the Rotor section is on screen: a user who moved to another page while it
+  // ran stays there (the run is saved and its card links to the results).
+  const showRunResults = () => { const now = shortcuts.current.phase ?? phase; if (designViews.includes(now)) go('results'); };
   const lockNotice = <Notice role="status" action={<Button className="!h-7 !px-2.5" disabled={runDisabled || runActive} onClick={() => workbench.current?.newVersion()}>New version</Button>}>
     Version {workspaceContext?.version || ''} has been run, so its geometry is locked. You can still run it with other speeds or models; a new version copies this geometry and unlocks editing.</Notice>;
   const sheetStages = designViews.includes(phase) && stageElements ? stageIds.map((id) => <SheetStage key={`${rotorFamily}-${id}`} stage={id} active={phase === id} lock={workspaceContext?.simulationLocked && (id === 'sizing' || id === 'geometry') ? lockNotice : null}
@@ -743,9 +746,9 @@ function App() {
     </div>
     <EngineeringWorkspace ref={workbench} inputs={payload} model={model}
       onResult={receiveResult} onOpen={openDraft} onProjectChange={setActiveProjectId} onConfigChange={setExecutionStamp} onCompatibility={setGuidedCompatible} onAdvanced={() => setPhase('workflow')}
-      onNewDraft={defaultSimulation} onContextChange={setWorkspaceContext} onLoadedModel={setModel} onShowResults={() => go('results')}
+      onNewDraft={defaultSimulation} onContextChange={setWorkspaceContext} onLoadedModel={setModel} onShowResults={showRunResults}
       onShowStudies={(record) => { setSelectedStudyRun(record || null); go('studies'); }} onBrowseProjects={() => { setLibraryTab('projects'); go('library'); }} uiBusy={busy} slots={slots}
-      rotorFamily={rotorFamily} rotorSpec={rotorSpec} onRotorOpen={openRotor} onRotorResult={(record) => { setRotorRun(record); go('results'); }} />
+      rotorFamily={rotorFamily} rotorSpec={rotorSpec} onRotorOpen={openRotor} onRotorResult={(record) => { setRotorRun(record); showRunResults(); }} />
     {typeChooser && <ProjectTypeChooser initial={projectType} onCancel={() => setTypeChooser(false)} onConfirm={(choice) => createProject(choice).catch((e) => setError(e.message))} />}
     {runChooser && <RunChooser family={rotorFamily} title={workspaceContext?.simulationName || inputs.project_name}
       methods={(computationalMethods.length ? computationalMethods : [{ id: 'bemt', name: 'BEMT', fidelity: 'preliminary' }, { id: 'llt', name: 'LLT', fidelity: 'preliminary' },

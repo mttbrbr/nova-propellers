@@ -47,6 +47,10 @@ class DroneApi(unittest.TestCase):
         run = self.call('post', '/api/v1/blocks/run', {'workflow': workflow})
         optimiser = next(b['outputs'] for b in run['blocks'].values() if 'block_settings' in (b.get('outputs') or {}))
         best = optimiser['block_settings']['battery']['capacity_mah']
+        advice = optimiser['advice']  # measured against the current design, with what to change
+        self.assertEqual(advice['variables'][0]['current'], saved['config']['battery']['capacity_mah'])
+        self.assertGreater(advice['improvement_pct'], 0)
+        self.assertTrue(advice['recommendations'][0].startswith('Change '))
         before = saved['config']['battery']
         out = self.call('post', f'{self.base}/apply', {'block_settings': optimiser['block_settings'], 'spec': optimiser['spec']})
         self.assertIn('battery.capacity_mah', out['applied'])
@@ -55,6 +59,22 @@ class DroneApi(unittest.TestCase):
         if before.get('mass_kg'):  # the mass follows the capacity at the pack's specific energy
             self.assertAlmostEqual(after['mass_kg'] / after['capacity_mah'], before['mass_kg'] / before['capacity_mah'])
         self.assertEqual(out['record']['revision'], saved['revision'] + 1)
+
+    def test_runs_are_kept_with_their_settings(self):
+        """A section run is stored with the settings it used: leaving the page and coming back loses nothing."""
+        self.assertEqual(self.call('get', f'{self.base}/runs'), {})
+        out = self.call('post', f'{self.base}/performance', {'canonical': CANONICAL})
+        again = self.call('post', f'{self.base}/performance', {'canonical': CANONICAL})
+        runs = self.call('get', f'{self.base}/runs')
+        self.assertEqual(set(runs), {'performance'})  # the latest per action
+        self.assertEqual(runs['performance']['result']['summary'], again['summary'])
+        self.assertEqual(runs['performance']['result']['summary'], out['summary'])
+        self.assertIn('vehicle', runs['performance']['config'])
+        self.call('post', f'{self.base}/workflow', {'canonical': CANONICAL})
+        self.assertEqual(set(self.call('get', f'{self.base}/runs')), {'performance'})  # a workflow is not a run
+        self.call('delete', f"/api/v2/projects/{self.project['id']}")
+        from nova.infrastructure import library
+        self.assertEqual(library.find_records('section_run', self.simulation['id']), [])
 
     def test_save_and_reload_the_configuration(self):
         record = self.call('get', self.base)

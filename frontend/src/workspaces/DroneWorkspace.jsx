@@ -188,14 +188,17 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     if (!simulation?.id) return;
     setError('');
     try {
-      const stored = await request(`/v2/simulations/${simulation.id}/drone`);
+      const [stored, runs] = await Promise.all([request(`/v2/simulations/${simulation.id}/drone`), request(`/v2/simulations/${simulation.id}/drone/runs`)]);
       setRecord(stored);
+      // the saved runs of this version: leaving the page loses nothing
+      const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
+      setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics));
       // a new drone project starts from the vehicle type chosen when it was created
       setConfig(stored.revision == null && initialVehicle
         ? { ...stored.config, vehicle: { ...stored.config.vehicle, configuration: initialVehicle } } : stored.config);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, initialVehicle]);
-  useEffect(() => { setPerformance(null); setFlight(null); load(); }, [load]);
+  useEffect(() => { setPerformance(null); setFlight(null); setAcoustics(null); load(); }, [load]);
 
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
   if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The drone data belongs to a project version: save the project

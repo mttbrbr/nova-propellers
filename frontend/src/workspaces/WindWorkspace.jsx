@@ -35,11 +35,14 @@ export default function WindWorkspace({ context, view = 'system', onOpenWorkflow
     if (!simulation?.id || !turbine) return;
     setError('');
     try {
-      const stored = await request(`/v2/simulations/${simulation.id}/wind`);
+      const [stored, runs] = await Promise.all([request(`/v2/simulations/${simulation.id}/wind`), request(`/v2/simulations/${simulation.id}/wind/runs`)]);
       setRecord(stored); setConfig(stored.config);
+      // the saved runs of this version: leaving the page loses nothing
+      const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
+      setSite(keep(runs.site)); setPower(keep(runs.power)); setDynamics(keep(runs.dynamics)); setNoise(keep(runs.acoustics));
     } catch (e) { setError(e.message); }
   }, [simulation?.id, turbine]);
-  useEffect(() => { setSite(null); setPower(null); setDynamics(null); load(); }, [load]);
+  useEffect(() => { setSite(null); setPower(null); setDynamics(null); setNoise(null); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
 
   if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The site and power data belong to a project version: run the

@@ -27,8 +27,9 @@ export default function PropellerWorkspace({ context, view = 'system', canonical
     if (!simulation?.id) return;
     setError('');
     try {
-      const stored = await request(`/v2/simulations/${simulation.id}/propeller`);
+      const [stored, runs] = await Promise.all([request(`/v2/simulations/${simulation.id}/propeller`), request(`/v2/simulations/${simulation.id}/propeller/runs`)]);
       setRecord(stored); setConfig(stored.config);
+      setResults((current) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, v.result])), ...current }));  // a run finished meanwhile wins  // the saved runs of this version
     } catch (e) { setError(e.message); }
   }, [simulation?.id]);
   useEffect(() => { setResults({}); load(); }, [load]);

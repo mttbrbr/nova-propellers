@@ -78,6 +78,7 @@ def variable_label(path):
     return re.sub(r'\W', '_', f'{parsed[0]}_{"_".join(parsed[1])}')
 
 
+
 def _variables(config):
     from .performance import apply
     variables = config.get('variables') or []
@@ -124,6 +125,17 @@ class Evaluator:
         self.overrides = overrides or {}
         self.history, self.cache = [], {}
         self.label = None
+
+    def current(self, item):
+        """The value a variable has now: in the specification, or in its block (None when not a number)."""
+        parsed = block_path(item['path'])
+        if parsed is not None:
+            return self.downstream.setting(*parsed) if hasattr(self.downstream, 'setting') else None
+        value = self.base
+        for part in item['path'].split('.'):
+            value = value[int(part)] if isinstance(value, list) and part.isdigit() and int(part) < len(value) \
+                else value.get(part) if isinstance(value, dict) else None
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
     def spec(self, x):
         spec = copy.deepcopy(self.base)
@@ -268,6 +280,83 @@ def _local(evaluator, objectives, checks, bounds, start, method, budget, scale_h
         pass
 
 
+def _fmt(value):
+    """A number as people write it: four significant digits, no exponent below a million."""
+    if value is None:
+        return '—'
+    if abs(value) >= 1e6 or (0 < abs(value) < 1e-3):
+        return f'{value:.4g}'
+    return f'{value:.{max(0, 3 - int(math.floor(math.log10(abs(value))))) if value else 0}f}'
+
+
+def _objective(objectives, record):
+    try:
+        return float(evaluate(objectives[0]['expression'], record))
+    except ExpressionError:
+        return None
+
+
+def _advice(evaluator, objectives, checks, variables, bounds, current, baseline, best):
+    """What the optimisation found against the current design, and what to change: the improvement of the objective, each
+    variable from its current value to the optimum (and whether it stops at a limit of its range), the constraints that
+    limit the optimum, the sensitivity of the objective to each variable there, and the recommendations that follow."""
+    outcome, entry = best
+    sense = objectives[0]['sense']
+    better = 1.0 if sense == 'maximize' else -1.0
+    name = objectives[0]['expression']
+    found = _objective(objectives, outcome['record'])
+    start = _objective(objectives, baseline[0]['record']) if baseline and baseline[0] else None
+    improvement = None
+    if found is not None and start is not None and abs(start) > 1e-12:
+        improvement = better * (found - start) / abs(start) * 100
+    rows, recommendations = [], []
+    # sensitivity at the optimum: objective change (% of its value) for a step of 5 % of each range
+    evaluator.budget = len(evaluator.history) + 2 * len(variables) + 1
+    x_best = np.array([entry[item['path']] for item in variables], dtype=float)
+    for i, (item, (lo, hi)) in enumerate(zip(variables, bounds)):
+        x = x_best[i]
+        edge = 'upper' if x >= hi - 1e-3 * (hi - lo) else 'lower' if x <= lo + 1e-3 * (hi - lo) else None
+        slope = None
+        try:
+            step = 0.05 * (hi - lo)
+            probe = x_best.copy()
+            probe[i] = x + step if x + step <= hi else x - step
+            moved, _ = evaluator(probe)
+            value = _objective(objectives, moved['record']) if moved else None
+            if value is not None and found is not None and abs(found) > 1e-12:
+                slope = (value - found) / abs(found) * 100 * (1 if probe[i] > x else -1)  # % per +5 % of the range
+        except _Budget:
+            pass
+        rows.append({'path': item['path'], 'label': variable_label(item['path']), 'current': current[i], 'optimum': float(x),
+                     'min': float(lo), 'max': float(hi), 'at_limit': edge, 'sensitivity_pct': slope})
+        label = variable_label(item['path'])
+        if edge and slope is not None and better * slope * (1 if edge == 'upper' else -1) > 0.05:
+            recommendations.append(f'{label} stops at the {edge} limit of its range ({_fmt(x)}) and the {name} still improves beyond it: '
+                                   f'widen the range ({"raise the maximum" if edge == "upper" else "lower the minimum"}) to find the real optimum.')
+    limiting = []
+    for check in checks:
+        item = evaluate_check(check, outcome['record'])
+        if item.get('margin') is not None and abs(item['margin']) < 0.02:
+            limiting.append(item.get('label') or item.get('quantity'))
+    if limiting:
+        recommendations.append(f'The optimum is limited by {", ".join(limiting)}: relaxing it or changing what it depends on '
+                               'gives more.')
+    changed = [r for r in rows if r['current'] is not None and abs(r['optimum'] - r['current']) > 1e-6 * max(abs(r['current']), 1)]
+    if improvement is not None and improvement > 0.1 and changed:
+        moves = ', '.join(f'{r["label"]} {_fmt(r["current"])} → {_fmt(r["optimum"])}' for r in changed)
+        recommendations.insert(0, f'Change {moves}: {name} {_fmt(start)} → {_fmt(found)} ({improvement:+.1f} %).')
+    elif improvement is not None and baseline and baseline[0] and not baseline[0]['feasible'] and outcome['feasible']:
+        recommendations.insert(0, f'The current design does not meet the checks; the optimum does, with {name} {_fmt(found)}.')
+    elif improvement is not None:
+        strongest = max((r for r in rows if r['sensitivity_pct'] is not None), key=lambda r: abs(r['sensitivity_pct']), default=None)
+        recommendations.insert(0, f'The current design is already the best for these variables within their ranges ({name} {_fmt(start)}).'
+                               + (f' The most effective of them is {strongest["label"]}; to go further make other settings '
+                                  'variables or relax the checks.' if strongest else ''))
+    return {'objective': name, 'sense': sense, 'current': start, 'optimum': found, 'improvement_pct': improvement,
+            'feasible': bool(outcome['feasible']), 'current_feasible': bool(baseline[0]['feasible']) if baseline and baseline[0] else None,
+            'variables': rows, 'limiting_checks': limiting, 'recommendations': recommendations}
+
+
 def _best(evaluator, objectives):
     done = [evaluator.cache[k] for k in evaluator.cache if evaluator.cache[k][0] is not None]
     if not done:
@@ -287,14 +376,28 @@ def design_optimizer(node, args, cancelled=None):
         raise OptimizationError('method must be slsqp or cobyla')
     budget = _integer(config, 'max_evaluations', 4, MAX_EVALUATIONS, 120)
     evaluator = Evaluator(args['spec'], variables, checks, budget, cancelled, downstream=config.get('evaluate_downstream', True))
-    start = np.array([np.clip((item.get('initial', (lo + hi) / 2) - lo) / (hi - lo), 0, 1) for item, (lo, hi) in zip(variables, bounds)])
+    # start from the current design (the value the spec or the block has now), so the optimum is measured against it
+    current = [evaluator.current(item) for item in variables]
+    initial = [item.get('initial', c if c is not None and lo <= c <= hi else (lo + hi) / 2) for item, c, (lo, hi) in zip(variables, current, bounds)]
+    start = np.array([np.clip((x - lo) / (hi - lo), 0, 1) for x, (lo, hi) in zip(initial, bounds)])
+    baseline = None
+    if all(c is not None and lo <= c <= hi for c, (lo, hi) in zip(current, bounds)):
+        try:
+            baseline = evaluator(np.array(current, dtype=float))
+        except _Budget:
+            pass
     _local(evaluator, objectives, checks, bounds, start, method, budget)
     best = _best(evaluator, objectives)
     notes = [f'{"SQP (SLSQP, finite-difference gradients)" if method == "slsqp" else "COBYLA"} over {len(variables)} variables, '
-             f'{len(evaluator.history)} evaluations' + (', each re-running the downstream blocks' if evaluator.downstream else '')]
+             f'{len(evaluator.history)} evaluations, from the current design' + (', each re-running the downstream blocks' if evaluator.downstream else '')]
     if not best[0]['feasible']:
         notes.append('No feasible design found: the least-violating one is reported')
-    return {'spec': best[0]['spec'], 'block_settings': best[0].get('settings') or {}, 'values': _finish(evaluator, best, variables, objectives),
+    advice = _advice(evaluator, objectives, checks, variables, bounds, current, baseline, best)
+    notes.extend(advice['recommendations'])
+    values = _finish(evaluator, best, variables, objectives)
+    if advice['improvement_pct'] is not None:
+        values['improvement_pct'] = advice['improvement_pct']
+    return {'spec': best[0]['spec'], 'block_settings': best[0].get('settings') or {}, 'values': values, 'advice': advice,
             'history': {'kind': 'optimization', 'variables': [v['path'] for v in variables], 'objective': objectives[0]['expression'],
                         'sense': objectives[0]['sense'], 'method': method, 'rows': evaluator.history,
                         'best_evaluation': best[1]['evaluation']}, 'notes': notes}

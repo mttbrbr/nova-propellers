@@ -4,6 +4,7 @@ Each section keeps one record per simulation with its ``config`` (GET with the d
 group, PUT with an optimistic revision) and exposes runs as ``POST /<action>``: the action gets the stored simulation,
 the run request and the config (the request's, else the saved one, else the defaults)."""
 from fastapi import APIRouter, HTTPException
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
 
 from nova.infrastructure import library
@@ -27,10 +28,12 @@ class SectionRunRequest(BaseModel):
     compare: bool = False
 
 
-def section_router(name, record_kind, service, error, accepts, actions, unsuitable, apply=None):
+def section_router(name, record_kind, service, error, accepts, actions, unsuitable, apply=None, transient=('workflow', 'gazebo')):
     """``accepts(stored)`` tells whether the simulation suits the section, else 422 with ``unsuitable``;
     ``actions`` maps a path to ``action(stored, request, config)``; ``error`` is the service's error type (→ 422);
-    ``apply(stored, config, block_settings, spec)`` brings a workflow optimum into the record (``POST /apply``, saved)."""
+    ``apply(stored, config, block_settings, spec)`` brings a workflow optimum into the record (``POST /apply``, saved);
+    the result of every action but the ``transient`` ones is stored (``GET /runs``)."""
+    persisted = set(actions) - set(transient)
     router = APIRouter(prefix=f'/api/v2/simulations/{{simulation_id}}/{name}', tags=[name])
 
     def simulation(simulation_id):
@@ -69,15 +72,29 @@ def section_router(name, record_kind, service, error, accepts, actions, unsuitab
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    def endpoint(action):
+    @router.get('/runs', name=f'{name}_runs')
+    def latest_runs(simulation_id: str):
+        """The latest result of every run of the section for this version, with the settings it was computed with."""
+        simulation(simulation_id)
+        return {r['action']: {k: r[k] for k in ('result', 'config', 'at')}
+                for r in library.find_records('section_run', simulation_id) if r.get('section') == name}
+
+    def endpoint(path, action):
         def run(simulation_id: str, request: SectionRunRequest):
             stored = simulation(simulation_id)
             found = record(simulation_id)
             config = request.config if request.config is not None else found['config'] if found else service.default()
             try:
-                return action(stored, request, config)
+                result = action(stored, request, config)
             except error as exc:
                 raise HTTPException(422, str(exc)) from exc
+            if path in persisted:  # every run is kept (the latest per action), so leaving the page loses nothing
+                previous = next((r for r in library.find_records('section_run', simulation_id)
+                                 if r.get('section') == name and r.get('action') == path), None)
+                library.save('section_run', {'project_id': stored.get('project_id'), 'simulation_id': simulation_id, 'section': name,
+                                             'action': path, 'config': config, 'result': jsonable_encoder(result), 'at': library.now()},
+                             previous['id'] if previous else None)
+            return result
         return run
 
     if apply is not None:
@@ -109,7 +126,7 @@ def section_router(name, record_kind, service, error, accepts, actions, unsuitab
                     'new_version': target['id'] != simulation_id}
 
     for path, action in actions.items():
-        router.add_api_route(f'/{path}', endpoint(action), methods=['POST'], name=f'{name}_{path}')
+        router.add_api_route(f'/{path}', endpoint(path, action), methods=['POST'], name=f'{name}_{path}')
     return router
 
 

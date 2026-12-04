@@ -44,8 +44,10 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     if (!simulation?.id || spec?.kind !== 'marine') return;
     setError('');
     try {
-      const stored = await request(`/v2/simulations/${simulation.id}/marine`);
+      const [stored, runs] = await Promise.all([request(`/v2/simulations/${simulation.id}/marine`), request(`/v2/simulations/${simulation.id}/marine/runs`)]);
       setRecord(stored); setConfig(stored.config);
+      const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
+      setPropulsion(keep(runs.propulsion)); setWake(keep(runs.wake));  // the saved runs of this version
     } catch (e) { setError(e.message); }
   }, [simulation?.id, spec?.kind]);
   useEffect(() => { setPropulsion(null); setWake(null); load(); }, [load]);
