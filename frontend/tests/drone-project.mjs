@@ -77,6 +77,7 @@ try {
     if (process.env.NOVA_DEBUG_DIR) await page.screenshot({ path: `${process.env.NOVA_DEBUG_DIR}/drone-control.png` });
     throw new Error(`${error.message}\n${(await page.locator('main').innerText()).slice(0, 600)}`);
   });
+  await page.getByRole('button', { name: 'Architecture', exact: true }).click();
   await page.getByRole('group', { name: 'Controller architecture' }).getByRole('button', { name: 'LQR', exact: true }).click();
   await page.getByLabel('Also fly the PID cascade and compare').check();
   await page.getByRole('button', { name: 'Simulate', exact: true }).click();
@@ -85,6 +86,7 @@ try {
   await shot('drone-control');
 
   // waypoint scenario: the default square, flown through the reference model with speed feed-forward
+  await page.getByRole('button', { name: 'Scenario', exact: true }).click();
   await page.getByRole('group', { name: 'Scenario', exact: true }).getByRole('button', { name: 'Waypoints', exact: true }).click();
   await page.getByLabel('t s 5', { exact: true }).waitFor();
   await page.getByLabel('Duration', { exact: true }).fill('18');

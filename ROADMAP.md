@@ -290,7 +290,8 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Done: fixed-wing VTOL of the lift + cruise kind (quadplane block and template).
 - Done: Acoustics as the seventh common section (drone vehicle noise in hover and forward flight; propeller noise).
 - Done: drone System and Structure pages in the design-sheet layout, quadplane wing in System, simple 3-D view.
-- Next: wind-turbine and underwater noise in Acoustics; the design-sheet layout for the Power, Dynamics and Acoustics pages; in the Drone project (mockup first), tilt-rotor and tail-sitter VTOLs; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
+- Done: every drone page in the design-sheet layout.
+- Next: wind-turbine and underwater noise in Acoustics; in the Drone project (mockup first), tilt-rotor and tail-sitter VTOLs; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
   measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 
 ## Phase 10 — Marine propellers in operation

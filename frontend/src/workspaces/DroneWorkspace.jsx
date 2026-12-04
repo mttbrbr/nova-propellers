@@ -3,7 +3,7 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { Group, Notes, NumberInput, PointTable, SectionHeader, SectionLayout, SheetLayout } from './sectionKit.jsx';
+import { Notes, NumberInput, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
 import DroneViewport from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
@@ -33,25 +33,6 @@ function layoutRotors(configuration, arm) {
     const upper = { position_m, spin: spins[i], level: coaxial ? 'upper' : 'single' };
     return coaxial ? [upper, { position_m, spin: -spins[i], level: 'lower' }] : [upper];
   });
-}
-
-function TopView({ configuration }) {
-  const [angles, spins, coaxial] = LAYOUT[configuration] || LAYOUT.quad_x;
-  const centre = ['single', 'coaxial'].includes(configuration);
-  const arm = centre ? 0 : 100;
-  const radius = centre ? 70 : Math.min(46, 100 * Math.sin(Math.PI / angles.length) * 0.92);
-  // body axes: x forward (up on screen), y right (right on screen)
-  const rotors = angles.map((a, i) => ({ x: 150 + arm * Math.sin(a * Math.PI / 180), y: 150 - arm * Math.cos(a * Math.PI / 180), spin: spins[i] }));
-  return <svg role="img" aria-label={`Top view, nose up: ${rotors.length * (coaxial ? 2 : 1)} rotors; orange counter-clockwise, cyan clockwise`} viewBox="0 0 300 300" className="h-auto w-full max-w-[320px]">
-    {rotors.map((r, i) => <line key={`arm${i}`} x1="150" y1="150" x2={r.x} y2={r.y} stroke="#5B616B" strokeWidth="7" strokeLinecap="round" />)}
-    <rect x="128" y="128" width="44" height="44" rx="8" fill="#22262D" stroke="#8B919A" />
-    <path d="M150 112 L158 124 L142 124 Z" fill={ORANGE} />
-    {rotors.map((r, i) => <g key={`r${i}`}>
-      <circle cx={r.x} cy={r.y} r={radius} fill="none" stroke={r.spin > 0 ? ORANGE : CYAN} strokeWidth="2" />
-      {coaxial && <circle cx={r.x} cy={r.y} r={radius - 6} fill="none" stroke={r.spin > 0 ? CYAN : ORANGE} strokeWidth="1.5" strokeDasharray="4 3" />}
-      <text x={r.x} y={r.y + 4} textAnchor="middle" className="fill-nv-muted font-mono text-[11px]">{i + 1}</text>
-    </g>)}
-  </svg>;
 }
 
 function performanceCharts(result) {
@@ -266,21 +247,21 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const ac = config.acoustics || { distance_m: 10, speed_m_s: 0, tripped: false, trailing_edge_thickness_pct: 0 };
   const setAc = (key, value) => setConfig((cfg) => ({ ...cfg, acoustics: { ...ac, [key]: value } }));
 
-  const acousticsSheet = <>
-    <Group title="Flight condition" summary={ac.speed_m_s ? `forward flight at ${formatValue(ac.speed_m_s, 3)} m/s` : 'hover'} defaultOpen>
+  const acousticsSections = [
+    { id: 'flight_condition', label: 'Flight condition', summary: ac.speed_m_s ? `forward flight at ${formatValue(ac.speed_m_s, 3)} m/s` : 'hover', tone: 'ok', show: true, content: <>
       <NumberInput label="Airspeed" unit="m/s" value={ac.speed_m_s} onChange={(x) => setAc('speed_m_s', x ?? 0)} />
       <p className="m-0 text-xs text-nv-muted">0 for hover; in forward flight the vehicle is trimmed (tilt, rotor speed) as in the performance.</p>
-    </Group>
-    <Group title="Observer" summary={`${formatValue(ac.distance_m, 3)} m from the vehicle`} defaultOpen>
+    </> },
+    { id: 'observer', label: 'Observer', summary: `${formatValue(ac.distance_m, 3)} m from the vehicle`, tone: 'ok', show: true, content: <>
       <NumberInput label="Distance" unit="m" value={ac.distance_m} onChange={(x) => setAc('distance_m', x)} />
       <p className="m-0 text-xs text-nv-muted">Observers on a circle in the vertical plane through the flight direction: 0° above, 180° below.</p>
-    </Group>
-    <Group title="Blade surface" summary={`${ac.tripped ? 'tripped' : 'natural'} · trailing edge ${formatValue(ac.trailing_edge_thickness_pct, 2)} % c`}>
+    </> },
+    { id: 'blade_surface', label: 'Blade surface', summary: `${ac.tripped ? 'tripped' : 'natural'} · trailing edge ${formatValue(ac.trailing_edge_thickness_pct, 2)} % c`, tone: 'ok', show: true, content: <>
       <NumberInput label="Trailing edge thickness" unit="% c" value={ac.trailing_edge_thickness_pct} onChange={(x) => setAc('trailing_edge_thickness_pct', x ?? 0)} />
       <SelectField label="Boundary layer" value={ac.tripped ? 'tripped' : 'natural'} onChange={(x) => setAc('tripped', x === 'tripped')}
         options={[['natural', 'Natural transition'], ['tripped', 'Tripped (rough)']]} />
-    </Group>
-  </>;
+    </> },
+  ].filter((x) => x.show);
 
   const w = config.wing || { enabled: false };
   const setWing = (key, value) => setConfig((cfg) => ({ ...cfg, wing: { ...w, [key]: value } }));
@@ -366,23 +347,23 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       summary: summary?.frame_modes ? `first mode ${formatValue(summary.frame_first_mode_hz, 3)} Hz · ${summary.frame_modes_in_band} in band` : 'not computed yet' },
   ];
 
-  const propulsionSheet = <>
-    <Group title="Motor" summary={`${formatValue(m.kv_rpm_per_v, 4)} Kv · ${formatValue(m.max_current_a, 3)} A`} defaultOpen>
+  const powerSections = [
+    { id: 'motor', label: 'Motor', summary: `${formatValue(m.kv_rpm_per_v, 4)} Kv · ${formatValue(m.max_current_a, 3)} A`, tone: 'ok', show: true, content: <>
       <NumberInput label="Kv" unit="rpm/V" value={m.kv_rpm_per_v} onChange={(x) => set('motor', 'kv_rpm_per_v', x)} />
       <NumberInput label="Winding resistance" unit="mΩ" scale={1e-3} value={m.resistance_ohm} onChange={(x) => set('motor', 'resistance_ohm', x)} />
       <NumberInput label="No-load current" unit="A" value={m.no_load_current_a} onChange={(x) => set('motor', 'no_load_current_a', x)} />
       <NumberInput label="Maximum current" unit="A" value={m.max_current_a} onChange={(x) => set('motor', 'max_current_a', x)} />
       <NumberInput label="Mass (each)" unit="g" scale={1e-3} value={m.mass_kg} onChange={(x) => set('motor', 'mass_kg', x)} />
-    </Group>
-    <Group title="Battery" summary={`${b.cells}S · ${formatValue(b.capacity_mah, 4)} mAh`} defaultOpen>
+    </> },
+    { id: 'battery', label: 'Battery', summary: `${b.cells}S · ${formatValue(b.capacity_mah, 4)} mAh`, tone: 'ok', show: true, content: <>
       <NumberInput label="Cells in series" unit="S" value={b.cells} onChange={(x) => set('battery', 'cells', x)} />
       <NumberInput label="Capacity" unit="mAh" value={b.capacity_mah} onChange={(x) => set('battery', 'capacity_mah', x)} />
       <NumberInput label="Cell resistance" unit="mΩ" scale={1e-3} value={b.cell_resistance_ohm} onChange={(x) => set('battery', 'cell_resistance_ohm', x)} />
       <NumberInput label="Cell voltage" unit="V" value={b.cell_voltage_v} onChange={(x) => set('battery', 'cell_voltage_v', x)} />
       <NumberInput label="Usable capacity" unit="%" scale={0.01} value={b.usable_fraction} onChange={(x) => set('battery', 'usable_fraction', x)} />
       <NumberInput label="Mass" unit="g" scale={1e-3} value={b.mass_kg} onChange={(x) => set('battery', 'mass_kg', x)} />
-    </Group>
-    <Group title="Discharge curve" summary={b.discharge ? `${formatValue(b.discharge.full_v, 3)} → ${formatValue(b.discharge.nom_v, 3)} V per cell` : 'constant voltage'}>
+    </> },
+    { id: 'discharge_curve', label: 'Discharge curve', summary: b.discharge ? `${formatValue(b.discharge.full_v, 3)} → ${formatValue(b.discharge.nom_v, 3)} V per cell` : 'constant voltage', tone: 'ok', show: true, content: <>
       <Segmented label="Cell voltage" value={b.discharge ? 'curve' : 'constant'} onChange={(x) => set('battery', 'discharge', x === 'curve' ? { ...DISCHARGE } : null)}
         options={[['constant', 'Constant'], ['curve', 'Discharge curve']]} />
       {b.discharge && <>
@@ -396,19 +377,19 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
         <p className="m-0 text-xs text-nv-muted">Three points of the cell's datasheet discharge curve (Tremblay et al. 2007 model). The defaults are an
           illustrative LiPo shape: replace them with your cell's datasheet.</p>
       </>}
-    </Group>
-  </>;
+    </> },
+  ].filter((x) => x.show);
   const lqr = (c.architecture || 'cascade') === 'lqr';
   const lg = c.lqr_goals || {};
-  const controlSheet = <>
-    <Group title="Architecture" summary={lqr ? 'LQR (full state)' : c.mode === 'position' ? 'PID cascade' : 'PID attitude'} defaultOpen>
+  const controlSections = [
+    { id: 'architecture', label: 'Architecture', summary: lqr ? 'LQR (full state)' : c.mode === 'position' ? 'PID cascade' : 'PID attitude', tone: 'ok', show: true, content: <>
       <Segmented label="Controller architecture" value={c.architecture || 'cascade'} onChange={(x) => set('control', 'architecture', x)}
         options={[['cascade', 'PID cascade'], ['lqr', 'LQR']]} />
       {!lqr && <Segmented label="Controller mode" value={c.mode} onChange={(x) => set('control', 'mode', x)} options={[['position', 'Position'], ['attitude', 'Attitude']]} />}
       <label className="flex items-center gap-2 text-[12.5px] text-nv-muted"><input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
         Also fly the {lqr ? 'PID cascade' : 'LQR'} and compare</label>
-    </Group>
-    {lqr && <Group title="LQR goals" summary={`tuning ${formatValue(lg.tuning, 2)}`} defaultOpen>
+    </> },
+    { id: 'lqr_goals', label: 'LQR goals', summary: `tuning ${formatValue(lg.tuning, 2)}`, tone: 'ok', show: lqr, content: <>
       <label className="grid grid-cols-[132px_minmax(0,1fr)_48px] items-center gap-2 text-[12.5px] text-nv-muted">Tuning
         <input aria-label="Tuning" type="range" min="0" max="1" step="0.05" value={lg.tuning ?? 0.5} onChange={(e) => setLqr('tuning', Number(e.target.value))} />
         <span className="font-mono text-xs">{formatValue(lg.tuning ?? 0.5, 2)}</span></label>
@@ -423,8 +404,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Integral time" unit="s" value={lg.integral_time_s} onChange={(x) => setLqr('integral_time_s', x)} />
       <NumberInput label="Error clip" unit="m" value={c.max_position_error_m} onChange={(x) => set('control', 'max_position_error_m', x)} />
       <p className="m-0 text-xs text-nv-muted">Largest acceptable values (Bryson weights): the controller keeps each quantity within about these.</p>
-    </Group>}
-    {!lqr && <Group title="Goals" summary={`rate ${formatValue(c.goals.rate_bandwidth_hz, 2)} Hz`} defaultOpen>
+    </> },
+    { id: 'goals', label: 'Goals', summary: `rate ${formatValue(c.goals.rate_bandwidth_hz, 2)} Hz`, tone: 'ok', show: !lqr, content: <>
       <NumberInput label="Rate bandwidth" unit="Hz" value={c.goals.rate_bandwidth_hz} onChange={(x) => setGoal('rate_bandwidth_hz', x)} />
       <NumberInput label="Attitude bandwidth" unit="Hz" value={c.goals.attitude_bandwidth_hz} onChange={(x) => setGoal('attitude_bandwidth_hz', x)} />
       <NumberInput label="Velocity bandwidth" unit="Hz" value={c.goals.velocity_bandwidth_hz} onChange={(x) => setGoal('velocity_bandwidth_hz', x)} />
@@ -432,15 +413,15 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Altitude bandwidth" unit="Hz" value={c.goals.altitude_bandwidth_hz} onChange={(x) => setGoal('altitude_bandwidth_hz', x)} />
       <NumberInput label="Yaw bandwidth" unit="Hz" value={c.goals.yaw_rate_bandwidth_hz} onChange={(x) => setGoal('yaw_rate_bandwidth_hz', x)} />
       <p className="m-0 text-xs text-nv-muted">Each loop at least twice as fast as the one around it; gains follow from these and the inertia.</p>
-    </Group>}
-    <Group title="Limits and motors" summary={`tilt ${formatValue(c.max_tilt_deg, 2)}° · τ ${formatValue(c.motor_time_constant_s * 1000, 2)} ms`}>
+    </> },
+    { id: 'limits_and_motors', label: 'Limits and motors', summary: `tilt ${formatValue(c.max_tilt_deg, 2)}° · τ ${formatValue(c.motor_time_constant_s * 1000, 2)} ms`, tone: 'ok', show: true, content: <>
       <NumberInput label="Maximum tilt" unit="°" value={c.max_tilt_deg} onChange={(x) => set('control', 'max_tilt_deg', x)} />
       <NumberInput label="Maximum rate" unit="°/s" value={c.max_rate_deg_s} onChange={(x) => set('control', 'max_rate_deg_s', x)} />
       <NumberInput label="Maximum speed" unit="m/s" value={c.max_speed_m_s} onChange={(x) => set('control', 'max_speed_m_s', x)} />
       <NumberInput label="Motor time constant" unit="ms" scale={1e-3} value={c.motor_time_constant_s} onChange={(x) => set('control', 'motor_time_constant_s', x)} />
-    </Group>
-    <Group title="Scenario" summary={waypoints ? `${(sc.waypoints || []).length} waypoints · ${formatValue(sc.duration_s, 3)} s`
-      : `step ${formatValue(sc.north_step_m, 2)} m · gust ${formatValue(sc.gust_east_m_s, 2)} m/s`}>
+    </> },
+    { id: 'scenario', label: 'Scenario', summary: waypoints ? `${(sc.waypoints || []).length} waypoints · ${formatValue(sc.duration_s, 3)} s`
+      : `step ${formatValue(sc.north_step_m, 2)} m · gust ${formatValue(sc.gust_east_m_s, 2)} m/s`, tone: 'ok', show: true, content: <>
       <Segmented label="Scenario" value={sc.kind || 'steps'} onChange={(x) => set('scenario', 'kind', x)}
         options={[['steps', 'Steps and gust'], ['waypoints', 'Waypoints']]} />
       {waypoints ? <>
@@ -461,15 +442,15 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       <NumberInput label="Side gust" unit="m/s" value={sc.gust_east_m_s} onChange={(x) => set('scenario', 'gust_east_m_s', x)} />
       <NumberInput label="Gust at" unit="s" value={sc.gust_time_s} onChange={(x) => set('scenario', 'gust_time_s', x)} />
       <NumberInput label="Duration" unit="s" value={sc.duration_s} onChange={(x) => set('scenario', 'duration_s', x)} />
-    </Group>
-    <Group title="Motor failure" summary={sc.failure_motor ? `motor ${sc.failure_motor} at ${formatValue(sc.failure_time_s, 2)} s` : 'none'}>
+    </> },
+    { id: 'motor_failure', label: 'Motor failure', summary: sc.failure_motor ? `motor ${sc.failure_motor} at ${formatValue(sc.failure_time_s, 2)} s` : 'none', tone: 'ok', show: true, content: <>
       <NumberInput label="Failed motor" unit="no." value={sc.failure_motor ?? 0} onChange={(x) => set('scenario', 'failure_motor', Math.max(0, Math.round(x ?? 0)))} />
       <NumberInput label="Failure at" unit="s" value={sc.failure_time_s ?? 6} onChange={(x) => set('scenario', 'failure_time_s', x)} />
       <NumberInput label="Thrust left" unit="%" scale={0.01} value={sc.failure_effectiveness ?? 0} onChange={(x) => set('scenario', 'failure_effectiveness', x)} />
       <p className="m-0 text-xs text-nv-muted">Motor 0: no failure. From that instant the rotor gives only this share of its thrust and torque; the controller is not told.
         Motors are numbered as in the top view. Whether hover can survive is decided by the control authority index (System).</p>
-    </Group>
-  </>;
+    </> },
+  ].filter((x) => x.show);
 
   const margins = flight?.margins;
   const metrics = flight?.metrics;
@@ -613,39 +594,30 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
 
   const notes = (view === 'control' ? flight?.notes : view === 'acoustics' ? acoustics?.notes : performance?.notes) || [];
   const titles = { vehicle: 'System · vehicle', propulsion: 'Power · motor and battery', control: 'Dynamics · flight control', acoustics: 'Acoustics · vehicle noise' };
-  return <SectionLayout
+  const sections = view === 'propulsion' ? powerSections : view === 'acoustics' ? acousticsSections : controlSections;
+  const openId = sections.some((x) => x.id === sheetOpen) ? sheetOpen : sections[0].id;
+  const pageRun = view === 'control'
+    ? <RunCard title="Latest flight" when="" stale={dirty && !!flight} onRun={() => act('flight')} empty="Not simulated yet: Simulate."
+      metrics={flight ? [['Roll PM', formatValue(flight.margins?.roll_rate_phase_margin_deg ?? flight.margins?.roll_input_phase_margin_deg, 3), '°'],
+        ['Saturated', formatValue(flight.metrics?.saturation_pct, 2), '%'],
+        [flight.metrics?.tracking_error_rms_m != null ? 'Track RMS' : 'Gust drift', formatValue(flight.metrics?.tracking_error_rms_m ?? flight.metrics?.gust_drift_m, 3), 'm']] : null} />
+    : view === 'acoustics'
+      ? <RunCard title="Latest noise" when="" stale={dirty && !!acoustics} onRun={() => act('acoustics')} empty="Not computed yet: Compute noise."
+        metrics={acoustics ? [['Loudest', formatValue(acoustics.values.overall_dba, 3), 'dBA'], ['Below', formatValue(acoustics.values.below_dba, 3), 'dBA'],
+          ['Tones', formatValue(acoustics.values.tonal_dba, 3), 'dBA']] : null} />
+      : runCard;
+  return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind="drone" busy={busy} dirty={dirty}
       onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
       runLabel={runKind === 'flight' ? 'Simulate' : runKind === 'acoustics' ? 'Compute noise' : 'Compute performance'} onRun={() => act(runKind)} />}
-    sheet={view === 'propulsion' ? propulsionSheet : view === 'acoustics' ? acousticsSheet : controlSheet}
+    title={{ propulsion: 'Motor and battery', acoustics: 'Noise', control: 'Flight control' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>
-        <div className="grid place-items-center rounded-lg border border-nv-line bg-nv-chrome p-3"><TopView configuration={v.configuration} /></div>
-        {view === 'vehicle' && <div className="flex flex-col gap-1.5">
-          <Button disabled={busy} onClick={exportGazebo}>Export to Gazebo (SDF)</Button>
-          {gazebo && <span className="text-xs text-nv-muted">{gazebo.filename}: T = {formatValue(gazebo.constants.motor_constant, 3)} ω²,
-            Q = {formatValue(gazebo.constants.moment_constant, 3)} T; motors on {gazebo.constants.command_topic} (rad/s).</span>}
-        </div>}
-        <p className="m-0 text-xs text-nv-muted">Nose up; orange rotors turn counter-clockwise seen from above, cyan clockwise; dashed: the lower rotor of a coaxial pair.</p>
-        {view !== 'acoustics' && masses && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-          <span className="font-medium text-nv-ink-strong">Mass breakdown</span>
-          {Object.entries(masses).map(([k, x]) => <span key={k} className="flex justify-between text-nv-muted">{k}<span className="font-mono text-nv-ink">{formatValue(x * 1000, 4)} g</span></span>)}
-        </div>}
-        {view !== 'acoustics' && summary?.rotor_failures_controllable != null && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-          <span className="font-medium text-nv-ink-strong">Rotor failure tolerance</span>
-          <span className="text-nv-muted">{summary.rotor_failures_controllable} of {summary.rotors} single failures keep hover controllable</span>
-          <span className="flex flex-wrap gap-1.5">{(performance.failures || []).map((r) => <span key={r.failed_rotor}
-            className={`rounded px-1.5 py-0.5 font-mono text-xs ${r.controllable ? 'bg-nv-ok/15 text-nv-ok' : 'bg-nv-err/15 text-nv-err'}`}
-            title={`ACAI ${formatValue(r.acai, 3)}`}>{r.failed_rotor}</span>)}</span>
-          <span className="text-xs text-nv-muted">Available control authority index (Du et al. 2015), intact {formatValue(summary.control_authority_index, 3)}.</span>
-        </div>}
-        {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
-        {view !== 'acoustics' && summary && <div className="flex flex-col gap-1.5 rounded-lg border border-nv-line p-3 text-[13px]">
-          <span className="font-medium text-nv-ink-strong">Control authority at hover</span>
-          <span className="flex justify-between text-nv-muted">roll<span className="font-mono text-nv-ink">{formatValue(summary.max_roll_moment_nm, 3)} N·m</span></span>
-          <span className="flex justify-between text-nv-muted">pitch<span className="font-mono text-nv-ink">{formatValue(summary.max_pitch_moment_nm, 3)} N·m</span></span>
-          <span className="flex justify-between text-nv-muted">yaw<span className="font-mono text-nv-ink">{formatValue(summary.max_yaw_moment_nm, 3)} N·m</span></span>
-        </div>}
-        <Notes notes={notes} />
-      </>} />;
+      {pageRun}
+      {viewport}
+      {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
+      {view === 'propulsion' && summary && card('At hover', [['current', `${formatValue(summary.hover_current_a, 3)} A`], ['electrical power', `${formatValue(summary.hover_power_w, 3)} W`],
+        ['full-throttle current', `${formatValue(summary.full_throttle_current_a, 3)} A`], ['battery energy', `${formatValue(summary.battery_energy_wh, 3)} Wh`]])}
+      <Notes notes={notes} />
+    </>} />;
 }
