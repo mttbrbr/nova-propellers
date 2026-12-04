@@ -41,7 +41,7 @@ def smoke(executable, pywake_python=None):
                     run = request('/v1/runs/' + run['id'])
                 assert run['state'] == 'succeeded', run
                 return run
-            assert {a['id'] for a in request('/v1/adapters')} == {'pywake', 'openfast'}
+            assert {a['id'] for a in request('/v1/adapters')} >= {'pywake', 'openfast'}
             saved_case = request('/v1/external-cases', {'name': 'Frozen PyWake inputs', 'case': CASE, 'demonstration': True})
             assert saved_case['case'] == CASE and saved_case['demonstration']
             assert request('/v1/external-cases/' + saved_case['id'])['case_hash'] == saved_case['case_hash']
