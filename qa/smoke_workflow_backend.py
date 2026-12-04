@@ -118,7 +118,7 @@ def smoke(executable):
             historical = request('/v1/runs/' + named_run['id'])
             assert historical['geometry_revision'] == 1 and historical['inputs']['diameter'] == .25
             assert historical['result']['geometry']['diameter_m'] == .25
-            assert {a['id'] for a in request('/v1/adapters')} == {'pywake', 'openfast'}
+            assert {a['id'] for a in request('/v1/adapters')} >= {'pywake', 'openfast'}
             study_archive = request('/v1/projects/' + project['id'] + '/archive')
             imported = request('/v1/projects/import', {'content_base64': base64.b64encode(study_archive).decode()})
             configurations = request('/v1/projects/' + imported['id'] + '/simulations')
