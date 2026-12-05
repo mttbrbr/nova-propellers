@@ -69,6 +69,29 @@ def block_path(path):
     return node, parts
 
 
+# Units at the end of setting and result names, as shown to people (readable()).
+_UNITS = (('rpm_per_v', 'rpm/V'), ('per_mwh', 'per MWh'), ('kg_m2', 'kg·m²'), ('m_s', 'm/s'), ('mah', 'mAh'), ('mwh', 'MWh'),
+          ('kwh', 'kWh'), ('pct', '%'), ('deg', '°'), ('rpm', 'rpm'), ('hz', 'Hz'), ('min', 'min'), ('km', 'km'), ('kg', 'kg'),
+          ('mm', 'mm'), ('w', 'W'), ('n', 'N'), ('m', 'm'), ('s', 's'))
+_WORDS = {'kv': 'Kv', 'lcoe': 'LCOE', 'aep': 'AEP', 'cp': 'Cp', 'ct': 'CT', 'tsr': 'tip-speed ratio', 'rpm': 'rpm', 'bemt': 'BEMT'}
+
+
+def readable(name):
+    """A setting path, block setting or result name as words with its unit: ``block:battery:capacity_mah`` → "battery
+    capacity (mAh)", ``geometry.pitch_ratio`` → "pitch ratio", ``design_brake_power_w`` → "design brake power (W)".
+    Expressions (with operators) are returned as they are."""
+    if not isinstance(name, str) or re.search(r'[^\w.:]', name):
+        return name
+    parsed = block_path(name) if name.startswith('block:') else None
+    words = ([parsed[0]] + [str(p) for p in parsed[1]]) if parsed else [name.split('.')[-1]]
+    text = '_'.join(words).lower()
+    unit = next((u for key, u in _UNITS if text.endswith('_' + key) and len(text) > len(key) + 1), None)
+    if unit:
+        text = text[:-(len(next(k for k, u in _UNITS if u == unit)) + 1)]
+    words = [_WORDS.get(w, w) for w in text.split('_') if w]
+    return ' '.join(words) + (f' ({unit})' if unit else '')
+
+
 def variable_label(path):
     """Identifier for a variable in the result record (the last part of a specification path; the block id and the
     setting path for block settings)."""
@@ -303,7 +326,7 @@ def _advice(evaluator, objectives, checks, variables, bounds, current, baseline,
     outcome, entry = best
     sense = objectives[0]['sense']
     better = 1.0 if sense == 'maximize' else -1.0
-    name = objectives[0]['expression']
+    name = readable(objectives[0]['expression'])
     found = _objective(objectives, outcome['record'])
     start = _objective(objectives, baseline[0]['record']) if baseline and baseline[0] else None
     improvement = None
@@ -327,11 +350,11 @@ def _advice(evaluator, objectives, checks, variables, bounds, current, baseline,
                 slope = (value - found) / abs(found) * 100 * (1 if probe[i] > x else -1)  # % per +5 % of the range
         except _Budget:
             pass
-        rows.append({'path': item['path'], 'label': variable_label(item['path']), 'current': current[i], 'optimum': float(x),
+        label = readable(item['path'])
+        rows.append({'path': item['path'], 'key': variable_label(item['path']), 'label': label, 'current': current[i], 'optimum': float(x),
                      'min': float(lo), 'max': float(hi), 'at_limit': edge, 'sensitivity_pct': slope})
-        label = variable_label(item['path'])
         if edge and slope is not None and better * slope * (1 if edge == 'upper' else -1) > 0.05:
-            recommendations.append(f'{label} stops at the {edge} limit of its range ({_fmt(x)}) and the {name} still improves beyond it: '
+            recommendations.append(f'{label[0].upper()}{label[1:]} stops at the {edge} limit of its range ({_fmt(x)}) and the {name} still improves beyond it: '
                                    f'widen the range ({"raise the maximum" if edge == "upper" else "lower the minimum"}) to find the real optimum.')
     limiting = []
     for check in checks:

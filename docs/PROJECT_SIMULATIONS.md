@@ -123,6 +123,14 @@ configuration and geometry revisions. Older archives without these records
 remain importable. Named configurations
 require this updated application to retain their complete functionality.
 
+Mixed (schema 2) archives also carry an optional `sections` array: the settings
+of the project sections of each version (drone, marine, wind, air propeller,
+structure), their saved runs and the optimisation kept in a section. Each record
+names its kind, project and version; import checks them (one settings record
+per section and version, only versions of the archive) and remaps their IDs
+with the rest. Archives without `sections` import as before; an older Nova
+refuses an archive that has them.
+
 The project explorer exposes saved configurations, geometry revisions, referenced
 data and native execution history from these same records. Strict solver
 comparisons now snapshot 2–8 saved configurations into one batch; matching

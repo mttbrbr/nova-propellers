@@ -1,4 +1,5 @@
 """Marine sections API: hull, propulsion and wake of a marine version, and the optimisation workflow they open."""
+import base64
 import tempfile
 import unittest
 from pathlib import Path
@@ -96,3 +97,25 @@ class MarineApi(unittest.TestCase):
         from nova.infrastructure import library
         library.delete_project(self.project['id'])
         self.assertEqual(library.list_records('marine'), [])
+
+    def test_settings_and_saved_runs_travel_with_the_project_archive(self):
+        config = self.call('get', self.base)['config']
+        config['hull']['wake_fraction'] = 0.27
+        self.call('put', self.base, {'config': config})
+        before = self.call('post', f'{self.base}/propulsion', {})
+        response = self.client.get(f"/api/v2/projects/{self.project['id']}/archive")
+        self.assertEqual(response.status_code, 200, response.text)
+        imported = self.call('post', '/api/v2/projects/import', {'content_base64': base64.b64encode(response.content).decode()})
+        self.assertNotEqual(imported['id'], self.project['id'])
+        copy = next(s for s in self.call('get', f"/api/v2/projects/{imported['id']}/simulations"))
+        self.assertNotEqual(copy['id'], self.simulation['id'])
+        base = f"/api/v2/simulations/{copy['id']}/marine"
+        restored = self.call('get', base)
+        self.assertEqual(restored['config']['hull']['wake_fraction'], 0.27)
+        self.assertEqual(restored['simulation_id'], copy['id'])
+        self.assertEqual(restored['project_id'], imported['id'])
+        runs = self.call('get', f'{base}/runs')
+        self.assertAlmostEqual(runs['propulsion']['result']['values']['design_brake_power_w'], before['values']['design_brake_power_w'])
+        # the original keeps its own records
+        self.assertEqual(self.call('get', self.base)['simulation_id'], self.simulation['id'])
+

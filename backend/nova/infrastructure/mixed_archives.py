@@ -17,6 +17,9 @@ from nova.infrastructure import library
 
 GROUPS = {'assets': 'asset', 'simulations': 'simulation', 'geometries': 'geometry',
           'runs': 'run', 'run_links': 'run_link'}
+# Section settings and their saved runs, per version (optional group: archives written before it have none).
+SECTION_KINDS = ('drone', 'marine', 'wind', 'propeller_sections', 'structure', 'section_run', 'structure_run')
+SETTING_KINDS = ('drone', 'marine', 'wind', 'propeller_sections', 'structure')
 REFS = {'project_id', 'simulation_id', 'baseline_simulation_id', 'run_id', 'asset_id',
         'polar_asset_id', 'geometry_id'}
 FORBIDDEN = external.LOCAL_KEYS - {'configuration'}
@@ -85,6 +88,9 @@ def export_project(id):
                        if (r.get('project_id') == id or r['id'] in linked) and r.get('state') in external.COMPLETED]
     run_ids = {r['id'] for r in records['runs']}
     records['run_links'] = [r for r in records['run_links'] if r['run_id'] in run_ids]
+    simulation_ids = {r['id'] for r in records['simulations']}
+    records['sections'] = [{**r, 'record_kind': kind} for kind in SECTION_KINDS for r in library.list_records(kind)
+                           if r.get('project_id') == id and r.get('simulation_id') in simulation_ids]
     refs = set(_references(records))
     records['assets'] = [a for a in library.list_records('asset') if a['id'] in refs]
     entries = {}
@@ -142,12 +148,13 @@ def read_archive(content):
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
         raise ValueError('Invalid project archive') from exc
     records = external._json(entries.pop('project.json'))
-    if set(records) != {'project', *GROUPS} or records != _portable(records):
+    if not isinstance(records, dict) or set(records) - {'sections'} != {'project', *GROUPS} or records != _portable(records):
         raise ValueError('Invalid or machine-local project records')
+    records.setdefault('sections', [])
     project = records['project']
     if project.get('schema_version') not in (1, 2) or not isinstance(project.get('name'), str):
         raise ValueError('Invalid mixed project')
-    values = [project] + [v for group in GROUPS for v in records[group]]
+    values = [project] + [v for group in GROUPS for v in records[group]] + records['sections']
     ids = [v['id'] for v in values]
     if any(not isinstance(id, str) or not id for id in ids) or len(ids) != len(set(ids)):
         raise ValueError('Invalid or duplicate record IDs')
@@ -157,6 +164,16 @@ def read_archive(content):
     for group in ('simulations', 'geometries', 'run_links'):
         if any(v.get('project_id') != project['id'] for v in records[group]):
             raise ValueError('Record belongs to another project')
+    simulation_ids = {v['id'] for v in records['simulations']}
+    seen = set()
+    for section in records['sections']:
+        kind = section.get('record_kind')
+        if kind not in SECTION_KINDS or section.get('project_id') != project['id'] or section.get('simulation_id') not in simulation_ids:
+            raise ValueError('Invalid section record')
+        if kind in SETTING_KINDS:
+            if not isinstance(section.get('config'), dict) or (kind, section['simulation_id']) in seen:
+                raise ValueError('Invalid or duplicate section settings')
+            seen.add((kind, section['simulation_id']))
     assets = {a['id']: a for a in records['assets']}
     for asset in assets.values():
         _asset(asset)
@@ -225,6 +242,7 @@ def read_archive(content):
 def import_project(content):
     records, files = read_archive(content)
     values = [('project', records['project'])] + [(kind, value) for group, kind in GROUPS.items() for value in records[group]]
+    values += [(section['record_kind'], {k: v for k, v in section.items() if k != 'record_kind'}) for section in records['sections']]
     remap = {value['id']: str(uuid.uuid4()) for _, value in values}
     remap.update({g['geometry_id']: str(uuid.uuid4()) for g in records['geometries']})
     def rewrite(value, key=None):
