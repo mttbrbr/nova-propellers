@@ -41,6 +41,8 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
   const [busy, setBusy] = useState(false);
   const [propulsion, setPropulsion] = useState(null);
   const [wake, setWake] = useState(null);
+  const [noise, setNoise] = useState(null);
+  const [noiseLens, setNoiseLens] = useState('spectrum');
   const [times, setTimes] = useState({});  // when each result was computed (saved with the version)
   const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [sheetOpen, setSheetOpen] = useState(null);
@@ -53,12 +55,12 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
       const [stored, runs] = await Promise.all([request(`/v2/simulations/${simulation.id}/marine`), request(`/v2/simulations/${simulation.id}/marine/runs`)]);
       setRecord(stored); setConfig(stored.config);
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
-      setPropulsion(keep(runs.propulsion)); setWake(keep(runs.wake));  // the saved runs of this version
+      setPropulsion(keep(runs.propulsion)); setWake(keep(runs.wake)); setNoise(keep(runs.acoustics));  // the saved runs of this version
       setTimes((t) => ({ ...Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.at])), ...t }));
       setOptimisation(runs.optimisation || null);
     } catch (e) { setError(e.message); }
   }, [simulation?.id, spec?.kind]);
-  useEffect(() => { setPropulsion(null); setWake(null); load(); }, [load]);
+  useEffect(() => { setPropulsion(null); setWake(null); setNoise(null); load(); }, [load]);
   const dirty = useMemo(() => record && config && JSON.stringify(record.config) !== JSON.stringify(config), [record, config]);
 
   if (!simulation) return <div className="mx-auto mt-16 max-w-xl p-6"><Notice tone="info">The marine data belongs to a project version: run the propeller
@@ -69,6 +71,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
 
   const set = (group, key, value) => setConfig((c) => ({ ...c, [group]: { ...c[group], [key]: value } }));
   const h = config.hull, p = config.propulsion, w = config.wake;
+  const ac = { thickness_ratio: 0.06, brown_k_db: 163, distance_m: 1000, ices_reference: true, ...(config.acoustics || {}) };
   const save = async () => {
     const saved = await request(`/v2/simulations/${simulation.id}/marine`, { config, expected_revision: record.revision ?? null }, 'PUT');
     setRecord(saved); return saved;
@@ -78,6 +81,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     try {
       if (dirty || record.revision == null) await save();
       if (kind === 'wake') setWake(await request(`/v2/simulations/${simulation.id}/marine/wake`, { config }));
+      else if (kind === 'acoustics') setNoise(await request(`/v2/simulations/${simulation.id}/marine/acoustics`, { config }));
       else setPropulsion(await request(`/v2/simulations/${simulation.id}/marine/propulsion`, { config }));
       setTimes((t) => ({ ...t, [kind]: new Date().toISOString() }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
@@ -154,6 +158,30 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
         ωc/2V of its section; at the blade rate the quasi-steady model overstates the fluctuation of wide blades.</p>
       </> },
     ],
+    acoustics: [
+      { id: 'operating', label: 'Operating point', summary: `${formatValue(spec.operating?.rpm, 3)} rpm · J ${formatValue(spec.operating?.advance_ratio, 3)} · ${w.model === 'table' ? 'measured' : 'parametric'} wake`, content: <>
+        <p className="m-0 text-[12.5px] text-nv-ink">{formatValue(spec.operating?.rpm, 4)} rpm · J {formatValue(spec.operating?.advance_ratio, 3)}</p>
+        <NumberInput label="Shaft immersion" unit="m" value={h.shaft_depth_m} onChange={(x) => set('hull', 'shaft_depth_m', x)} />
+        <p className="m-0 text-xs text-nv-muted">The propeller turns in the wake of Dynamics at the operating point of the version (rpm and J in the Rotor
+          section). The shaft immersion is the one of System: a shallower propeller cavitates sooner.</p>
+      </> },
+      { id: 'blade', label: 'Blade and cavitation', summary: `t/c ${formatValue(ac.thickness_ratio, 2)} · K ${formatValue(ac.brown_k_db, 3)} dB`, content: <>
+        <NumberInput label="Thickness t/c" unit="" value={ac.thickness_ratio} onChange={(x) => set('acoustics', 'thickness_ratio', x)} />
+        <NumberInput label="Brown's constant K" unit="dB" value={ac.brown_k_db} onChange={(x) => set('acoustics', 'brown_k_db', x)} />
+        <p className="m-0 text-xs text-nv-muted">A section cavitates where the local cavitation number σ falls below −Cp,min (thickness and lift, thin aerofoil
+          theory; t/c the same at every radius). The disk area swept by the cavitation goes into Brown's formula (K = 163 dB in the
+          published comparisons).</p>
+      </> },
+      { id: 'receiver', label: 'Receiver', summary: `${formatValue(ac.distance_m, 3)} m · Thorp absorption`, content: <>
+        <NumberInput label="Distance" unit="m" value={ac.distance_m} onChange={(x) => set('acoustics', 'distance_m', x)} />
+        <p className="m-0 text-xs text-nv-muted">Spherical spreading and the sea-water absorption of Thorp; no surface or seabed reflections.</p>
+      </> },
+      { id: 'reference', label: 'Reference', summary: ac.ices_reference === false ? 'no limit curve' : 'ICES CRR 209 limit (research vessels)', content: <>
+        <Segmented label="ICES limit" value={ac.ices_reference === false ? 'off' : 'on'} onChange={(x) => set('acoustics', 'ices_reference', x === 'on')}
+          options={[['on', 'Show'], ['off', 'Hide']]} />
+        <p className="m-0 text-xs text-nv-muted">The radiated-noise limit for research vessels of ICES Cooperative Research Report 209 (Mitson 1995).</p>
+      </> },
+    ],
   };
   const sections = sheets[view] || sheets.system;
   const openId = sections.some((x) => x.id === sheetOpen) ? sheetOpen : sections[0].id;
@@ -213,6 +241,49 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
           { id: `${key}-bemt`, label: `${key === 'open_water_efficiency' ? 'η₀' : key} BEMT`, color, dashed: true,
             points: propulsion.open_water.rows.filter((r) => r[`${key}_bemt`] != null).map((r) => ({ x: r.J, y: r[`${key}_bemt`] })) }])} />}
     </> : <p className="m-0 text-[13px] text-nv-muted">Compute the propulsion for the speed–power curve, the engine margins and the model comparison.</p>;
+  } else if (view === 'acoustics') {
+    const n = noise?.values;
+    const spectrum = noise?.spectrum || [];
+    const logPoints = (key) => spectrum.filter((r) => r[key] != null).map((r) => ({ x: Math.log10(r.frequency_hz), y: r[key] }));
+    // levels from 80 dB up: tones as bars at their frequency (quieter tones are in the Sources table)
+    const floor = 80;
+    const top = Math.ceil(Math.max(floor + 20, ...spectrum.flatMap((r) => [r.total_db, noise?.ices_reference ? r.ices_limit_db : null]).filter((x) => x != null)) / 10) * 10 + 10;
+    const toneBars = (noise?.tones || []).filter((t) => t.level_db > floor).map((t, i) => ({ id: `tone-${t.harmonic}`, ...(i === 0 ? { label: 'blade-rate tones' } : {}),
+      color: CYAN, points: [{ x: Math.log10(t.frequency_hz), y: floor }, { x: Math.log10(t.frequency_hz), y: t.level_db }] }));
+    const cav = noise?.cavitation;
+    // the cavitation margin around the revolution: the lowest σ / −Cp,min over the radius at each blade position (below 1 it cavitates)
+    const margin = cav ? cav.azimuth_deg.map((a, k) => ({ x: a, y: Math.min(...cav.sigma.map((row, i) => row[k] / Math.max(cav.cp_min[i][k], 1e-9))) })) : [];
+    const extent = cav ? cav.extent.filter((e) => e.r_inner_over_R != null) : [];
+    centre = noise ? <>
+      <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-nv-line p-4 lg:grid-cols-4">
+        <Metric label="Source level" value={formatValue(n.source_level_db, 3)} unit="dB" sub="re 1 µPa at 1 m" />
+        <Metric label="Blade-rate tone" value={n.blade_rate_tone_db == null ? '—' : formatValue(n.blade_rate_tone_db, 3)} unit="dB"
+          sub={`at ${formatValue(n.blade_rate_hz, 3)} Hz`} />
+        <Metric label="Cavitating area" value={formatValue(n.cavitating_area_pct, 2)} unit="% of disk"
+          sub={n.cavitating_area_pct > 0 ? `over ${formatValue(n.cavitating_sector_deg, 3)}°` : `margin ${formatValue(n.inception_margin, 3)}`} />
+        <Metric label="Against the ICES limit" value={n.over_ices_db == null ? '—' : `${n.over_ices_db > 0 ? '+' : ''}${formatValue(n.over_ices_db, 3)}`} unit="dB"
+          sub={n.over_ices_frequency_hz == null ? '' : `worst at ${formatValue(n.over_ices_frequency_hz, 3)} Hz`} />
+      </dl>
+      {noiseLens === 'spectrum' && <LineChart title="Source spectrum in decidecade bands" unit="dB re 1 µPa at 1 m" xLabel="Hz" xDomain={[0, Math.log10(20000)]}
+        xTicks={[0, 1, 2, 3, 4]} formatXTick={(x) => ({ 0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} legend digits={3} height={300}
+        yDomain={[floor, top]}
+        series={[{ id: 'cav', label: 'sheet cavitation (Brown)', color: ORANGE, points: logPoints('cavitation_db') }, ...toneBars,
+          ...(noise.ices_reference ? [{ id: 'ices', label: 'ICES CRR 209 limit', color: '#9AA3AE', dashed: true, points: logPoints('ices_limit_db') }] : [])]} />}
+      {noiseLens === 'cavitation' && <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+        <LineChart title="Cavitation margin around the revolution" unit="σ / −Cp,min" xLabel="blade position °" xDomain={[0, 360]} xTicks={[0, 180, 360]} legend
+          series={[{ id: 'm', label: 'lowest over the radius', color: ORANGE, points: margin },
+            { id: 'one', label: 'inception', color: '#9AA3AE', dashed: true, points: [{ x: 0, y: 1 }, { x: 360, y: 1 }] }]} />
+        <LineChart title="Where the blades cavitate" unit="r/R" xLabel="blade position °" xDomain={[0, 360]} xTicks={[0, 180, 360]} yDomain={[0, 1]} legend
+          empty="No sheet cavitation at this operating point"
+          series={[{ id: 'out', label: 'outer edge', color: ORANGE, points: extent.map((e) => ({ x: e.azimuth_deg, y: e.r_outer_over_R })) },
+            { id: 'in', label: 'inner edge', color: ORANGE, dashed: true, points: extent.map((e) => ({ x: e.azimuth_deg, y: e.r_inner_over_R })) }]} />
+      </div>}
+      {noiseLens === 'distance' && noise.by_distance.length > 0 && <LineChart title="Level against distance" unit="dB re 1 µPa" xLabel="m"
+        xDomain={[0, Math.log10(noise.by_distance[noise.by_distance.length - 1].distance_m)]} xTicks={[0, 1, 2, 3, 4]}
+        formatXTick={(x) => ({ 0: '1', 1: '10', 2: '100', 3: '1k', 4: '10k' }[x] ?? x)} digits={3} height={300}
+        series={[{ id: 'd', color: ORANGE, points: noise.by_distance.filter((r) => r.level_db != null).map((r) => ({ x: Math.log10(r.distance_m), y: r.level_db })) }]} />}
+    </> : <p className="m-0 text-[13px] text-nv-muted">Compute the underwater noise of the propeller in the wake: where it cavitates, the cavitation noise and
+      the blade-rate tones.</p>;
   } else {
     const rot = wake?.rotation || [];
     centre = wake ? <>
@@ -231,11 +302,14 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     </> : <p className="m-0 text-[13px] text-nv-muted">Analyse the propeller in the wake for the blade-rate loads and the cavitation around the revolution.</p>;
   }
 
-  const titles = { system: 'System · hull', power: 'Power · propulsion and engine', dynamics: 'Dynamics · wake and cavitation' };
-  const kind = view === 'dynamics' ? 'wake' : 'propulsion';
-  const runLabel = view === 'dynamics' ? 'Analyse in the wake' : 'Compute propulsion';
-  const result = kind === 'wake' ? wake : propulsion;
-  const metrics = kind === 'wake'
+  const titles = { system: 'System · hull', power: 'Power · propulsion and engine', dynamics: 'Dynamics · wake and cavitation', acoustics: 'Acoustics · underwater noise' };
+  const kind = view === 'dynamics' ? 'wake' : view === 'acoustics' ? 'acoustics' : 'propulsion';
+  const runLabel = { wake: 'Analyse in the wake', acoustics: 'Compute noise', propulsion: 'Compute propulsion' }[kind];
+  const result = { wake, acoustics: noise, propulsion }[kind];
+  const metrics = kind === 'acoustics'
+    ? (noise ? [['Source', formatValue(noise.values.source_level_db, 3), 'dB'], ['BPF tone', noise.values.blade_rate_tone_db == null ? '—' : formatValue(noise.values.blade_rate_tone_db, 3), 'dB'],
+      ['Cavitating', formatValue(noise.values.cavitating_area_pct, 2), '%']] : null)
+    : kind === 'wake'
     ? (wake ? [['Blade-rate T', formatValue(wake.values.blade_rate_thrust_amplitude_pct, 3), '%'], ['Lowest σ', formatValue(wake.values.minimum_local_cavitation_number, 3), ''],
       ['Over a rev', `±${formatValue(wake.values.blade_thrust_variation * 50, 3)}`, '%']] : null)
     : (v ? [['P brake', v.design_brake_power_w == null ? '—' : formatValue(v.design_brake_power_w / 1e6, 3), 'MW'], ['η prop.', formatValue(v.design_propulsive_efficiency, 3), ''],
@@ -244,7 +318,7 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
     <RunCard title="Latest run" when={result ? savedAt(times[kind]) : ''} stale={dirty && !!result} onRun={() => act(kind)} runDisabled={busy}
       metrics={metrics} empty={`Not computed yet: ${runLabel}.`} />
     {result && <p className="m-0 -mt-3 text-xs text-nv-muted">Saved with the version: change section and it is still here.</p>}
-    <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg border border-nv-line"><RotorViewport spec={spec} /></div>
+    <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg border border-nv-line"><RotorViewport spec={spec} zones={view === 'acoustics' ? noise?.cavitation?.extent : null} /></div>
     <p className="m-0 text-xs text-nv-muted">Propeller of this version: B{spec.geometry?.blades}-{Math.round((spec.geometry?.area_ratio || 0) * 100)},
       Ø {formatValue(spec.geometry?.diameter_m, 3)} m, P/D {formatValue(spec.geometry?.pitch_ratio, 3)} (Rotor section); drag to turn.</p>
     <OptimisationCard kept={optimisation} section="marine" simulationId={simulation.id} view={view} label="Marine" busy={busy}
@@ -258,6 +332,19 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
         <td className={`py-1 text-right font-mono ${r.keller_margin < 0 ? 'text-nv-warn' : ''}`}>{formatValue(r.keller_margin, 2)}</td></tr>)}</tbody></table>
       <Notes notes={propulsion.notes} />
     </>}
+    {view === 'acoustics' && noise && <>
+      <table className="w-full border-collapse text-[12.5px]"><caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Sources</caption>
+        <tbody>
+          {noise.tones.map((t) => <tr key={t.harmonic} className="border-t border-nv-line"><td className="py-1">Blade-rate tone ×{t.harmonic} ({formatValue(t.frequency_hz, 3)} Hz)</td>
+            <td className="py-1 text-right font-mono">{formatValue(t.level_db, 3)} dB</td></tr>)}
+          <tr className="border-t border-nv-line"><td className="py-1">Sheet cavitation (Brown, 100 Hz–10 kHz)</td>
+            <td className="py-1 text-right font-mono">{noise.values.broadband_source_level_db == null ? 'none' : `${formatValue(noise.values.broadband_source_level_db, 3)} dB`}</td></tr>
+          <tr className="border-t border-nv-line text-nv-muted"><td className="py-1">Broadband without cavitation</td><td className="py-1 text-right">not computed</td></tr>
+          <tr className="border-t border-nv-line text-nv-muted"><td className="py-1">Tip-vortex cavitation</td><td className="py-1 text-right">not computed</td></tr>
+        </tbody></table>
+      <p className="m-0 text-xs text-nv-muted">At {formatValue(noise.values.receiver_distance_m, 3)} m: {noise.values.at_receiver_db == null ? '—' : `${formatValue(noise.values.at_receiver_db, 3)} dB re 1 µPa`}.</p>
+      <Notes notes={noise.notes} />
+    </>}
     {view === 'dynamics' && wake && <>
     <table className="w-full border-collapse text-[12.5px]"><caption className="pb-2 text-left text-[13px] font-medium text-nv-ink-strong">Shaft harmonics</caption>
       <thead><tr className="text-nv-muted"><th scope="col" className="text-left font-normal">× shaft rate</th><th scope="col" className="text-right font-normal">thrust %</th>
@@ -270,11 +357,12 @@ export default function MarineWorkspace({ context, view = 'system', onOpenWorkfl
 
   return <SheetLayout
     header={<SectionHeader title={titles[view]} context={context} kind="marine" busy={busy} dirty={dirty}
-      onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow ? optimise : null}
+      onSave={() => save().catch((e) => setError(e.message))} onOptimise={onOpenWorkflow && view !== 'acoustics' ? optimise : null}
       runLabel={runLabel} onRun={() => act(kind)} />}
-    title={{ system: 'Hull', power: 'Propulsion', dynamics: 'Wake' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
+    title={{ system: 'Hull', power: 'Propulsion', dynamics: 'Wake', acoustics: 'Underwater noise' }[view]} sections={sections} open={openId} onOpen={setSheetOpen}
     views={view === 'power' && propulsion ? [['speed', 'Speed–power'], ['engine', 'Engine'], ...(propulsion.open_water ? [['water', 'Open water']] : [])] : null}
-    view={lens} onView={setLens}
+    {...(view === 'acoustics' ? { views: noise ? [['spectrum', 'Spectrum'], ['cavitation', 'Cavitation around the revolution'], ['distance', 'Distance']] : null,
+      view: noiseLens, onView: setNoiseLens } : { view: lens, onView: setLens })}
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={side} />;
 }

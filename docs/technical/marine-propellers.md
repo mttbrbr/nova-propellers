@@ -232,6 +232,51 @@ B4-55 in the parametric wake the blade-rate thrust fluctuation falls from 0.93 %
 The solution uses the nominal wake; the effective wake, modified by the propeller's own suction, is usually less deep. Template: *Marine
 propeller in the ship wake field*.
 
+### Underwater radiated noise (Acoustics)
+
+The Acoustics section of a marine project computes the noise of the propeller in the wake of Dynamics at the operating
+point of the version (`backend/nova/physics/underwater_noise.py`). Levels are source levels of an equivalent monopole in
+free field, dB re 1 µPa at 1 m, in decidecade bands (base-10 centre frequencies, $\Delta f/f = 10^{0.05} - 10^{-0.05}
+\approx 0.2308$) from 1 Hz to 20 kHz.
+
+*Where it cavitates.* A section cavitates where the local cavitation number of the wake analysis falls below its
+$-C_{p,\min}$, estimated by thin-aerofoil superposition of an elliptic thickness (peak speed $V(1 + t/c)$) and the
+uniform-load mean line ($\Delta V/V = C_L/4$):
+
+$$
+-C_{p,\min} = \left(1 + \frac{t}{c} + \frac{|C_L|}{4}\right)^2 - 1,
+$$
+
+with the local lift moved from the steady lift of the station by $2\pi\,\Delta\alpha$. $t/c$ is a setting (the same at
+every radius). The disk area swept by the cavitating sections over a revolution is $A_c$; the inception margin is the
+lowest $\sigma / (-C_{p,\min})$ (below 1 the blade cavitates).
+
+*Cavitation noise.* The semi-empirical upper bound of Brown (N. A. Brown, *Cavitation noise problems and solutions*,
+Proc. International Symposium on Shipboard Acoustics, 1976/77, pp. 21–38), as given by Ekinci, Çelik and Guner
+(*A practical noise prediction method for cavitating marine propellers*, Brodogradnja 61(4), 2010, eq. 1) and by
+Fujiyama and Nakashima (SMP'17, eq. 16, $K = 163$):
+
+$$
+L_s(f) = K + 10\log_{10}\frac{Z D^4 n^3}{f^2} + 10\log_{10}\frac{A_c}{A_d} \quad [\text{dB re } 1\,\mu\text{Pa}^2/\text{Hz at 1 m}],
+\qquad A_d = \pi D^2/4,
+$$
+
+applied between 100 Hz and 10 kHz and turned into band levels with $10\log_{10}\Delta f$.
+
+*Blade-rate tones.* Each shaft-thrust harmonic $F_k$ at $f_k = k Z n$ radiates as a compact axial dipole, on the axis
+$p = \omega F_k / (4\pi c r)$ (amplitude; rms $p/\sqrt2$).
+
+*Reference and distance.* The radiated-noise limit of ICES Cooperative Research Report 209 (R. B. Mitson, 1995) for
+research vessels, as given by Ekinci et al. (2010, eq. 4): $135 - 1.66\log_{10} f$ for 1 Hz–1 kHz and
+$130 - 22\log_{10}(f/1000)$ for 1–100 kHz, dB re 1 µPa at 1 m in 1 Hz. With distance: spherical spreading and the
+absorption of Thorp (W. H. Thorp, J. Acoust. Soc. Am. 41(2), 1967),
+$\alpha = 0.11 f^2/(1+f^2) + 44 f^2/(4100+f^2) + 2.75\cdot10^{-4} f^2 + 0.003$ dB/km with $f$ in kHz.
+
+Not included: broadband noise without cavitation, tip-vortex and hub-vortex cavitation, the free surface (Lloyd's
+mirror), machinery and hull noise. On the default B4-55 (120 rpm, J 0.6, 5 m immersion) the propeller does not cavitate
+(margin 1.07) and only the blade-rate tone remains (134 dB at 8 Hz); at 160 rpm and 2.5 m about 30 % of the disk
+cavitates and the source level reaches about 181 dB. Checks: `backend/tests/test_marine_acoustics.py`.
+
 ### Checks
 
 `backend/tests/test_lifting_line.py` and `backend/tests/test_lifting_surface.py`: the lifting line and surface (tables

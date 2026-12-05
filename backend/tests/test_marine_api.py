@@ -51,6 +51,16 @@ class MarineApi(unittest.TestCase):
         self.assertGreater(wake['values']['blade_rate_hz'], 0)
         self.assertEqual(len(wake['field']['velocity_ratio']), len(wake['field']['r_over_R']))
 
+    def test_acoustics_run_is_saved(self):
+        config = self.call('get', self.base)['config']
+        self.assertEqual(config['acoustics']['thickness_ratio'], 0.06)
+        config['acoustics']['distance_m'] = 500.0
+        self.call('put', self.base, {'config': config})
+        out = self.call('post', f'{self.base}/acoustics', {})
+        self.assertEqual(out['values']['receiver_distance_m'], 500.0)
+        self.assertGreater(out['values']['blade_rate_tone_db'], 100)
+        self.assertEqual(self.call('get', f'{self.base}/runs')['acoustics']['result']['values'], out['values'])
+
     def test_workflow_optimises_the_pitch(self):
         workflow = self.call('post', f'{self.base}/workflow', {})
         out = engine.execute(workflow)

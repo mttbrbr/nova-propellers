@@ -495,4 +495,9 @@ def wake_field_analysis(spec, field, azimuth_steps=72, harmonics=3, unsteady='qu
         summary['sears_attenuation_blade_rate_07R'] = float(abs(sears(reduced[probe] * Z)))
     return {'summary': summary, 'harmonics': rows, 'rotation': rotation,
             'sigma': {'r_over_R': disk['r_over_R'], 'azimuth_deg': disk['azimuth_deg'], 'values': sigma.tolist()},
+            # local incidence over the disk and the steady lift of each station (cavitation extent, underwater noise)
+            'sections': {'alpha_deg': np.asarray(disk['alpha_deg']).tolist(),
+                         'station_alpha_deg': [st['alpha_deg'] for st in result['stations']][:len(disk['r_over_R'])],
+                         'station_cl': [st['cl'] for st in result['stations']][:len(disk['r_over_R'])],
+                         'rpm': result['operating']['rpm'], 'speed_of_sound_m_s': fluid.speed_of_sound_m_s},
             'warnings': result['warnings']}

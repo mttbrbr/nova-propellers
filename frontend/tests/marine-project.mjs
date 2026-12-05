@@ -65,6 +65,24 @@ try {
   await page.getByRole('group', { name: 'Unsteady model', exact: true }).getByRole('button', { name: 'Sears lag', exact: true }).click();
   await page.getByRole('button', { name: 'Analyse in the wake', exact: true }).click();
   await page.getByText(/\|S\| /).waitFor({ timeout: 60000 });
+
+  // underwater radiated noise: tones, cavitation, ICES limit; a shallow shaft and thicker blades make the propeller cavitate
+  await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
+  await page.getByRole('button', { name: 'Compute noise', exact: true }).click();
+  await page.getByText('Source level', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText(/^Source spectrum in decidecade bands/).first().waitFor();
+  await page.getByText(/^Blade-rate tone ×1/).waitFor();
+  await page.getByLabel('Shaft immersion', { exact: true }).fill('2.2');
+  await page.getByLabel('Shaft immersion', { exact: true }).blur();
+  await page.getByRole('button', { name: /^Blade and cavitation/ }).click();
+  await page.getByLabel('Thickness t/c', { exact: true }).fill('0.12');
+  await page.getByLabel('Thickness t/c', { exact: true }).blur();
+  await page.getByRole('button', { name: 'Compute noise', exact: true }).click();
+  await page.getByText(/^over \d/).first().waitFor({ timeout: 60000 });
+  await shot('marine-acoustics');
+  await page.getByRole('tab', { name: 'Cavitation around the revolution', exact: true }).click();
+  await page.getByText(/^Where the blades cavitate/).first().waitFor();
+  await shot('marine-acoustics-cavitation');
   assert.deepEqual(errors, []);
   console.log('marine project journey passed');
 } finally {

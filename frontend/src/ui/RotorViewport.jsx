@@ -6,6 +6,8 @@ import * as THREE from 'three';
 // A simple 3-D picture of the rotor of a version: the blades as flat outlines from the chord along the span (HAWT, with
 // the nacelle and the tower at the hub height of the site) or as wide skewed outlines from the area ratio (marine
 // propeller, with the shaft). Not the solved geometry: a picture to recognise the machine and its proportions.
+// zones: parts of the disk to mark (the cavitating sheet of a marine propeller), one per blade position
+// {azimuth_deg, r_inner_over_R, r_outer_over_R}; 0° is the top of the disk.
 
 const ORANGE = '#FF8533';
 
@@ -46,7 +48,17 @@ function Blades({ count, outline, pitchDeg, color, thickness }) {
   ));
 }
 
-export default function RotorViewport({ spec, hubHeight }) {
+function Zones({ zones }) {
+  const marked = zones.filter((z) => z.r_inner_over_R != null && z.r_outer_over_R != null);
+  if (!marked.length) return null;
+  const step = (2 * Math.PI) / zones.length;
+  return marked.map((z) => <mesh key={z.azimuth_deg} position={[0, 0, 0.06]}>
+    <ringGeometry args={[z.r_inner_over_R, z.r_outer_over_R, 4, 1, Math.PI / 2 - THREE.MathUtils.degToRad(z.azimuth_deg) - step / 2, step]} />
+    <meshBasicMaterial color={ORANGE} transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} />
+  </mesh>);
+}
+
+export default function RotorViewport({ spec, hubHeight, zones = null }) {
   const kind = spec?.kind;
   const g = spec?.geometry || {};
   const marine = kind === 'marine';
@@ -99,6 +111,7 @@ export default function RotorViewport({ spec, hubHeight }) {
           {towerHeight > 0 && <mesh position={[0, -Math.min(towerHeight, 4) / 2, -0.22]}>
             <cylinderGeometry args={[0.04, 0.08, Math.min(towerHeight, 4), 16]} /><meshStandardMaterial color="#c9ced6" /></mesh>}
         </>}
+      {zones && <Zones zones={zones} />}
       <mesh position={[0, 0, 0.12]}><sphereGeometry args={[0.025, 12, 12]} /><meshStandardMaterial color={ORANGE} /></mesh>
     </group>
     <gridHelper args={[6, 24, '#2a3038', '#20252c']} position={[0, marine ? -1.3 : -Math.min(towerHeight, 4) * 0.75 - 0.01, 0]} />

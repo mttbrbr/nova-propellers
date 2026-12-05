@@ -706,7 +706,7 @@ function App() {
   else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
     {...sectionLinks} />;
-  else if (SECTION_PHASES.includes(phase) && phase !== 'acoustics' && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
+  else if (SECTION_PHASES.includes(phase) && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} {...sectionLinks} />;
   else if (SECTION_PHASES.includes(phase) && (projectType === 'hawt' || (projectType === 'vawt' && phase !== 'acoustics'))) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} {...sectionLinks} />;

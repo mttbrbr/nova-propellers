@@ -8,6 +8,6 @@ def _on_spec(action):
 
 
 router = section_router('marine', 'marine', service, service.MarineServiceError, lambda s: rotor_kind(s) == 'marine',
-                        {name: _on_spec(getattr(service, name)) for name in ('propulsion', 'wake', 'workflow')},
+                        {name: _on_spec(getattr(service, name)) for name in ('propulsion', 'wake', 'acoustics', 'workflow')},
                         'The marine sections need a marine propeller version',
                         apply=lambda stored, config, settings, spec: service.apply_optimum(spec_of(stored), config, settings, spec))
