@@ -463,6 +463,14 @@ function App() {
   };
   const onSection = (id) => go(id);
   const openWorkflow = (workflow) => { setBlockSeed({ workflow, nonce: Date.now() }); go('workflow'); };
+  // An optimum applied (from the workflow or from the advice kept in a section): reopen the version holding it (a new
+  // one when the run version was locked) and its section.
+  const appliedOptimum = async (out) => {
+    const projectId = workbench.current?.projectId();
+    if (projectId) await workbench.current.openProjectById(projectId, out.simulation_id);
+    if (out.origin?.view) go(out.origin.view);
+  };
+  const sectionLinks = { onOpenWorkflow: openWorkflow, onShowWorkflow: () => go('workflow'), onApplied: appliedOptimum };
   const chooseModel = (value) => { setModel(value); workbench.current?.setModel(value); };
   const resetProject = async () => {
     if (!await workbench.current?.guard()) return false;
@@ -690,23 +698,18 @@ function App() {
   })} />;
   // an external simulation (PyWake, OpenFAST) keeps its case editor in the Workflow section; the others use the block canvas
   else if (phase === 'workflow' && ['pywake', 'openfast'].includes(workspaceContext?.kind)) body = <div ref={slotRef('graph')} className="flex min-h-0 flex-1 flex-col overflow-auto" />;
-  else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} onApplied={async (out) => {
-    // reopen the version holding the optimum (a new one when the run version was locked) and its section
-    const projectId = workbench.current?.projectId();
-    if (projectId) await workbench.current.openProjectById(projectId, out.simulation_id);
-    go(out.origin.view);
-  }} />;
+  else if (phase === 'workflow') body = <BlockWorkflows seed={blockSeed} onOpenSettings={() => go('settings')} onApplied={appliedOptimum} />;
   else if (phase === 'structure' && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view="structure" canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
-    onOpenWorkflow={openWorkflow} />;
+    {...sectionLinks} />;
   else if (phase === 'structure') body = <StructureWorkspace context={workspaceContext} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'drone') body = <DroneWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
     view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} initialVehicle={droneVehicle} onOpenPropeller={() => go('design')}
-    onOpenWorkflow={openWorkflow} />;
+    {...sectionLinks} />;
   else if (SECTION_PHASES.includes(phase) && phase !== 'acoustics' && projectType === 'marine') body = <MarineWorkspace key={workspaceContext?.simulation?.id || 'none'} context={workspaceContext}
-    view={phase} onOpenWorkflow={openWorkflow} />;
+    view={phase} {...sectionLinks} />;
   else if (SECTION_PHASES.includes(phase) && (projectType === 'hawt' || (projectType === 'vawt' && phase !== 'acoustics'))) body = <WindWorkspace key={workspaceContext?.simulation?.id || 'none'}
-    context={workspaceContext} view={phase} onOpenWorkflow={openWorkflow} />;
+    context={workspaceContext} view={phase} {...sectionLinks} />;
   else if (SECTION_PHASES.includes(phase) && projectType === 'propeller') body = <PropellerWorkspace key={workspaceContext?.simulation?.id || 'none'}
     context={workspaceContext} view={phase} canonical={canonical || workspaceContext?.geometry} airfoil={inputs.airfoil} />;
   else if (SECTION_PHASES.includes(phase)) body = <SectionNote projectType={projectType} section={phase}

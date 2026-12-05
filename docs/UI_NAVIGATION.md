@@ -62,6 +62,29 @@ the run out of date when inputs change.
 - **Custom graphs.** Graphs that the guided forms cannot represent route
   Sizing, Geometry and Analysis to Workflow.
 
+## Project sections
+
+System, Power, Structure, Dynamics and Acoustics of a drone, marine or wind
+project use the same sheet layout: groups of inputs on the left (one open at a
+time, each with a one-line summary), results in the centre with view tabs where
+a page has several groups of charts, and on the right:
+
+- a **Latest run** card with the main values and the time of the run. Every run
+  is saved with the version as soon as it finishes, so leaving the page and
+  coming back shows it again without computing;
+- a 3-D view of the version (drone frame with its rotor disks; turbine with its
+  tower at hub height; marine propeller with its shaft); drag to turn;
+- the **Optimisation** card when an optimisation opened from this section with
+  Optimise has run: each variable from now to its optimum (amber at a limit of
+  its range), the gain and the advice. **Apply** writes the optimum into the
+  section (and rotor changes into the version, or into a new version when this
+  one has been run); **Open in workflow** shows the workflow it came from. The
+  card goes once the optimum is applied.
+
+The optimiser starts from the current design and evaluates it first, so the
+gain is measured against what is there now; when nothing improves it says which
+variable matters most and which limit or check stops it.
+
 ## Other workspaces
 
 | Workspace | Contents |

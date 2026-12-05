@@ -83,7 +83,8 @@ try {
   await shot('drone-optimum-advice');
   // leaving the workflow and coming back keeps it and its result
   await rail.getByRole('button', { name: 'Acoustics', exact: true }).click();
-  await rail.getByRole('button', { name: 'Workflow', exact: true }).click();
+  await page.getByRole('region', { name: 'Kept optimisation' }).getByText('Open in workflow', { exact: true }).waitFor({ timeout: 30000 });  // kept in the section too
+  await page.getByRole('region', { name: 'Kept optimisation' }).getByRole('button', { name: 'Open in workflow', exact: true }).click();
   await apply.waitFor({ timeout: 15000 });
   const applied = page.waitForResponse((r) => r.url().endsWith('/drone/apply') && r.request().method() === 'POST');
   await apply.click();
@@ -92,6 +93,7 @@ try {
   await page.getByLabel('Kv', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: /^Battery/ }).first().click();
   assert.equal(Number(await page.getByLabel('Capacity', { exact: true }).inputValue()).toFixed(0), optimum.config.battery.capacity_mah.toFixed(0));
+  assert.equal(await page.getByRole('region', { name: 'Kept optimisation' }).count(), 0);  // applied: the card goes
   await shot('drone-optimum-applied');
 
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();

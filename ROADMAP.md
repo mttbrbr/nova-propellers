@@ -292,6 +292,8 @@ type-specific sections (propeller design, structure, control…); a Gazebo link 
 - Done: drone System and Structure pages in the design-sheet layout, quadplane wing in System, simple 3-D view.
 - Done: every drone page in the design-sheet layout.
 - Done: HAWT noise in Acoustics (BPM self-noise, IEC 61400-11 position and apparent sound power).
+- Done: wind and marine pages in the design-sheet layout with the 3-D view of the version; every section run saved
+  with the version; the optimisation opened from a section kept there (advice, Apply, Open in workflow).
 - Next: underwater radiated noise of marine propellers and VAWT noise in Acoustics; in the Drone project (mockup first), tilt-rotor and tail-sitter VTOLs; rotor–rotor and rotor–frame interaction noise; validation against public propeller and rotor-noise
   measurements; run the Gazebo export with a PX4/ArduPilot SITL bridge.
 

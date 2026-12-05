@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Minus, Play, Plus, Save, Sigma } from 'lucide-react';
+import { request } from '../backend.js';
 import { Button, Disclosure, StatusDot } from '../ui/controls.jsx';
 
 // Shared pieces of the section pages (System, Power, Dynamics) so that every project type looks and works alike:
@@ -121,4 +122,57 @@ export function PointTable({ columns, rows, onChange, minRows = 1, newRow, addLa
     <button type="button" onClick={() => onChange([...rows, newRow(rows[rows.length - 1])])}
       className="inline-flex h-8 items-center gap-1.5 self-start rounded-md px-2 text-[12.5px] text-nv-accent hover:bg-nv-hover"><Plus size={14} aria-hidden="true" /> {addLabel}</button>
   </div>;
+}
+
+// Clock time of a saved run or optimisation (today) or its date.
+export function savedAt(at) {
+  if (!at) return '';
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString();
+}
+
+const short = (x) => (x == null || !Number.isFinite(Number(x)) ? '—' : String(Number(Number(x).toPrecision(4))));
+
+// The latest optimisation opened from this section, kept with the version until it is applied: what to change (now →
+// optimum), the gain and the advice; Apply writes the optimum into the section (and the rotor into the version, or a new
+// version when this one has been run), Open in workflow shows the workflow it came from.
+export function OptimisationCard({ kept, section, simulationId, view, label, busy, onApplied, onShowWorkflow, onError }) {
+  const [applying, setApplying] = useState(false);
+  const result = kept?.result;
+  if (!result || result.applied) return null;
+  const advice = result.advice || {};
+  const gain = advice.improvement_pct;
+  const variables = (advice.variables || []).filter((v) => v.current !== v.optimum);
+  const tip = (advice.recommendations || []).find((r) => !r.startsWith('Change ')) || null;
+  const apply = async () => {
+    setApplying(true);
+    try {
+      const out = await request(`/v2/simulations/${simulationId}/${section}/apply`, { block_settings: result.block_settings, spec: result.spec });
+      await onApplied?.({ ...out, origin: { section, simulation_id: simulationId, view, label } });
+    } catch (e) { onError?.(e.message); } finally { setApplying(false); }
+  };
+  return <section aria-label="Kept optimisation" className="flex flex-col gap-2.5 rounded-[10px] border border-nv-accent/50 bg-nv-chrome p-4 text-[12.5px]">
+    <div className="flex items-baseline justify-between gap-3">
+      <h2 className="m-0 flex items-center gap-2 text-[13.5px] font-semibold"><Sigma size={14} aria-hidden="true" className="text-nv-accent" />
+        Optimisation{advice.objective ? ` · ${advice.objective.replaceAll('_', ' ')}` : ''}</h2>
+      <span className="font-mono text-xs text-nv-muted">{savedAt(kept.at)}</span>
+    </div>
+    {variables.length > 0 && <dl className="m-0 grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-1.5">
+      {variables.map((v) => <div key={v.path} className="contents">
+        <dt className="truncate text-nv-muted" title={v.path}>{(v.label || v.path).replaceAll('_', ' ')}</dt>
+        <dd className="m-0 text-right font-mono text-nv-muted line-through decoration-nv-muted/50">{short(v.current)}</dd>
+        <dd className={`m-0 text-right font-mono ${v.at_limit ? 'text-nv-warn-ink' : 'text-nv-ink-strong'}`}>{short(v.optimum)}</dd>
+      </div>)}
+    </dl>}
+    <p className="m-0 text-xs leading-relaxed text-nv-reference">
+      {gain != null && <span className={gain > 0.1 ? 'text-nv-ok-ink' : ''}>{advice.objective?.replaceAll('_', ' ') || 'Objective'} {gain >= 0 ? '+' : ''}{short(gain)} % ({short(advice.current)} → {short(advice.optimum)}). </span>}
+      {tip}
+    </p>
+    <div className="flex gap-2">
+      <Button variant="primary" className="!h-8" disabled={busy || applying || !variables.length} onClick={apply}>{applying ? 'Applying…' : 'Apply'}</Button>
+      {onShowWorkflow && <Button className="!h-8" onClick={onShowWorkflow}>Open in workflow</Button>}
+    </div>
+  </section>;
 }

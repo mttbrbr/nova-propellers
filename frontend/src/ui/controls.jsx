@@ -64,11 +64,12 @@ export function SelectField({ label, ariaLabel, value, onChange, options, disabl
   </label>;
 }
 
-export function Segmented({ label, value, options, onChange, disabled = false, size = 'md' }) {
-  return <div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col rounded-[7px] border border-nv-edge bg-nv-chrome p-[3px]">
+export function Segmented({ label, value, options, onChange, disabled = false, size = 'md', wrap = false }) {
+  // wrap: many choices go onto a second row instead of overlapping in a narrow column
+  return <div role="group" aria-label={label} className={`${wrap ? 'flex flex-wrap gap-0.5' : 'grid auto-cols-fr grid-flow-col'} rounded-[7px] border border-nv-edge bg-nv-chrome p-[3px]`}>
     {options.map(([id, name, optionDisabled, title]) => <button key={id} type="button" aria-pressed={value === id} title={title}
       disabled={disabled || optionDisabled} onClick={() => onChange(id)}
-      className={`${size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-7 px-3 text-[13px]'} whitespace-nowrap rounded-[5px] transition disabled:cursor-not-allowed disabled:opacity-40 ${value === id ? 'bg-nv-active text-nv-ink-strong' : 'text-nv-muted hover:text-nv-ink'}`}>{name}</button>)}
+      className={`${size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-7 px-3 text-[13px]'} ${wrap ? 'flex-auto' : ''} whitespace-nowrap rounded-[5px] transition disabled:cursor-not-allowed disabled:opacity-40 ${value === id ? 'bg-nv-active text-nv-ink-strong' : 'text-nv-muted hover:text-nv-ink'}`}>{name}</button>)}
   </div>;
 }
 

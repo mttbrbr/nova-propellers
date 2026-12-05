@@ -32,7 +32,17 @@ try {
   await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByRole('button', { name: 'Compute power curve', exact: true }).click();
   await page.getByText('Annual energy', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByRole('region', { name: 'Latest run' }).getByText('Energy', { exact: true }).waitFor();
+  await page.locator('canvas').first().waitFor();
   await shot('wind-power');
+  await page.getByRole('tab', { name: 'Energy', exact: true }).click();
+  await page.getByText(/^Energy by wind speed/).first().waitFor();
+  // leaving and coming back shows the saved run (and its time)
+  await rail.getByRole('button', { name: 'System', exact: true }).click();
+  await rail.getByRole('button', { name: 'Power', exact: true }).click();
+  await page.getByText('Annual energy', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: /^Operating strategy/ }).click();
+  await page.getByLabel('Minimum rotor speed', { exact: true }).waitFor();
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: 'Simulate', exact: true }).click();
   await page.getByText('Pitch-loop phase margin', { exact: true }).waitFor({ timeout: 120000 });

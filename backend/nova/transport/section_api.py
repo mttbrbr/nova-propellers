@@ -21,6 +21,13 @@ class OptimumRequest(BaseModel):
     expected_revision: int | None = None
 
 
+class OptimisationRequest(BaseModel):
+    advice: dict | None = None
+    block_settings: dict = {}
+    spec: dict | None = None
+    workflow: str | None = None
+
+
 class SectionRunRequest(BaseModel):
     config: dict | None = None
     canonical: dict | None = None  # the native propeller blade (drone and air-propeller sections)
@@ -79,6 +86,21 @@ def section_router(name, record_kind, service, error, accepts, actions, unsuitab
         return {r['action']: {k: r[k] for k in ('result', 'config', 'at')}
                 for r in library.find_records('section_run', simulation_id) if r.get('section') == name}
 
+    def keep_run(stored, simulation_id, action, config, result):
+        previous = next((r for r in library.find_records('section_run', simulation_id)
+                         if r.get('section') == name and r.get('action') == action), None)
+        return library.save('section_run', {'project_id': stored.get('project_id'), 'simulation_id': simulation_id, 'section': name,
+                                            'action': action, 'config': config, 'result': jsonable_encoder(result), 'at': library.now()},
+                            previous['id'] if previous else None)
+
+    @router.post('/optimisation', name=f'{name}_optimisation')
+    def keep_optimisation(simulation_id: str, request: OptimisationRequest):
+        """The latest optimisation opened from the section (its advice and optimum), shown in the section until applied."""
+        stored = simulation(simulation_id)
+        found = record(simulation_id)
+        return keep_run(stored, simulation_id, 'optimisation', found['config'] if found else service.default(),
+                        {**request.model_dump(), 'applied': False})
+
     def endpoint(path, action):
         def run(simulation_id: str, request: SectionRunRequest):
             stored = simulation(simulation_id)
@@ -89,11 +111,7 @@ def section_router(name, record_kind, service, error, accepts, actions, unsuitab
             except error as exc:
                 raise HTTPException(422, str(exc)) from exc
             if path in persisted:  # every run is kept (the latest per action), so leaving the page loses nothing
-                previous = next((r for r in library.find_records('section_run', simulation_id)
-                                 if r.get('section') == name and r.get('action') == path), None)
-                library.save('section_run', {'project_id': stored.get('project_id'), 'simulation_id': simulation_id, 'section': name,
-                                             'action': path, 'config': config, 'result': jsonable_encoder(result), 'at': library.now()},
-                             previous['id'] if previous else None)
+                keep_run(stored, simulation_id, path, config, result)
             return result
         return run
 
@@ -122,6 +140,10 @@ def section_router(name, record_kind, service, error, accepts, actions, unsuitab
                 saved = library.save(record_kind, document, existing['id'] if existing else None, revision)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            kept = next((r for r in library.find_records('section_run', simulation_id)
+                         if r.get('section') == name and r.get('action') == 'optimisation'), None)
+            if kept:
+                library.save('section_run', {**kept, 'result': {**kept['result'], 'applied': True}}, kept['id'])
             return {**out, 'record': saved, 'simulation_id': target['id'], 'version': target.get('version'),
                     'new_version': target['id'] != simulation_id}
 

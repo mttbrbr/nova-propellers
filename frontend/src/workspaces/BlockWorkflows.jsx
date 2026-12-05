@@ -236,7 +236,7 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
       load(kept.workflow, kept.record);
       setResult(kept.result); setOrigin(kept.origin);
       if (kept.result) setPanel('results');
-      if (kept.running) follow({ id: kept.running, state: 'running' }).catch((e) => setError(e.message));
+      if (kept.running) follow({ id: kept.running, state: 'running' }, kept.origin).catch((e) => setError(e.message));
       return;
     }
     // A workflow handed over from the design sheet (e.g. "Open as workflow") wins over the default template.
@@ -291,10 +291,11 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
     cancelled.current = false;
     const current = await request('/v1/blocks/runs', { workflow: workflow() });
     setSelected(null); setPanel(null); setResult(null);
-    await follow(current);
+    await follow(current, origin);
   });
-  // Poll a background run to its end (also one started before the page was left).
-  const follow = async (started) => {
+  // Poll a background run to its end (also one started before the page was left). An optimisation opened from a section is
+  // kept in that section (its advice and optimum), so the section shows it until it is applied.
+  const follow = async (started, from = null) => {
     let current = started;
     setProgress(current);
     try {
@@ -304,7 +305,12 @@ function BlockEditor({ seed = null, onOpenSettings = null, onApplied = null }) {
         setProgress(current);
       }
     } finally { setProgress(null); }
-    if (current.state === 'succeeded') { setResult(current.result); setPanel('results'); }
+    if (current.state === 'succeeded') {
+      const found = SUBGRAPH_OUTPUT(current.result);
+      if (from && found) await request(`/v2/simulations/${from.simulation_id}/${from.section}/optimisation`, { advice: found[1].outputs.advice || null,
+        block_settings: found[1].outputs.block_settings, spec: found[1].outputs.spec || null, workflow: name }).catch(() => null);
+      setResult(current.result); setPanel('results');
+    }
     else if (current.state === 'cancelled') setMessage('Run cancelled');
     else throw new Error(current.error || 'The run failed');
   };

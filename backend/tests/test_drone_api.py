@@ -52,7 +52,13 @@ class DroneApi(unittest.TestCase):
         self.assertGreater(advice['improvement_pct'], 0)
         self.assertTrue(advice['recommendations'][0].startswith('Change '))
         before = saved['config']['battery']
+        # the optimisation is kept in the section (its advice) until applied
+        self.call('post', f'{self.base}/optimisation', {'advice': advice, 'block_settings': optimiser['block_settings'], 'spec': optimiser['spec']})
+        kept = self.call('get', f'{self.base}/runs')['optimisation']['result']
+        self.assertFalse(kept['applied'])
+        self.assertEqual(kept['advice']['improvement_pct'], advice['improvement_pct'])
         out = self.call('post', f'{self.base}/apply', {'block_settings': optimiser['block_settings'], 'spec': optimiser['spec']})
+        self.assertTrue(self.call('get', f'{self.base}/runs')['optimisation']['result']['applied'])
         self.assertIn('battery.capacity_mah', out['applied'])
         after = self.call('get', self.base)['config']['battery']
         self.assertAlmostEqual(after['capacity_mah'], best)

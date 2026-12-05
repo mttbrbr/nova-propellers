@@ -31,14 +31,31 @@ try {
   await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByRole('button', { name: 'Compute propulsion', exact: true }).click();
   await page.getByText('Top speed (trial)', { exact: true }).waitFor({ timeout: 60000 });
-  await page.getByText(/^Open water: B-series/).waitFor();
+  await page.getByRole('region', { name: 'Latest run' }).getByText('Top speed', { exact: true }).waitFor();
+  await page.getByRole('img', { name: '3-D view of the propeller' }).or(page.locator('canvas')).first().waitFor();
   await shot('marine-power');
+  await page.getByRole('tab', { name: 'Open water', exact: true }).click();
+  await page.getByText(/^Open water: B-series/).waitFor();
+  await page.getByRole('tab', { name: 'Speed–power', exact: true }).click();
+  await page.getByRole('button', { name: 'Optimise', exact: true }).click();
+  await page.getByText('Design optimiser', { exact: true }).first().waitFor({ timeout: 30000 });  // the section, as a workflow
+  await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
+  await page.getByRole('button', { name: 'Apply optimum to Marine', exact: true }).waitFor({ timeout: 240000 });
+  await shot('marine-optimise');
+  // the optimisation is kept in the section it came from: back in Power, its card applies the optimum
+  await rail.getByRole('button', { name: 'Power', exact: true }).click();
+  const kept = page.getByRole('region', { name: 'Kept optimisation' });
+  await kept.waitFor({ timeout: 30000 });
+  await shot('marine-kept-optimisation');
+  const applied = page.waitForResponse((r) => r.url().endsWith('/marine/apply') && r.request().method() === 'POST');
+  await kept.getByRole('button', { name: 'Apply', exact: true }).click();
+  assert.equal((await applied).status(), 200);
+  await kept.waitFor({ state: 'detached', timeout: 30000 });
+  // the lifting line (finite blades, helical wake) on the same page
+  await rail.getByRole('button', { name: 'Power', exact: true }).click();
   await page.getByRole('group', { name: 'Propeller model', exact: true }).getByRole('button', { name: 'Lifting line', exact: true }).click();
   await page.getByRole('button', { name: 'Compute propulsion', exact: true }).click();
   await page.getByText(/propeller lifting line/).first().waitFor({ timeout: 120000 });
-  await page.getByRole('button', { name: 'Optimise', exact: true }).click();
-  await page.getByText('Design optimiser', { exact: true }).first().waitFor({ timeout: 30000 });  // the section, as a workflow
-  await shot('marine-optimise');
 
   await rail.getByRole('button', { name: 'Dynamics', exact: true }).click();
   await page.getByRole('button', { name: 'Analyse in the wake', exact: true }).click();

@@ -3,7 +3,7 @@ import { request } from '../backend.js';
 import { formatValue } from '../lib/blade.js';
 import LineChart from '../ui/LineChart.jsx';
 import { Button, Metric, Notice, Segmented, SelectField } from '../ui/controls.jsx';
-import { Notes, NumberInput, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
+import { Notes, NumberInput, OptimisationCard, PointTable, SectionHeader, SheetLayout } from './sectionKit.jsx';
 import DroneViewport, { rotorColor } from '../ui/DroneViewport.jsx';
 import RunCard from '../shell/RunCard.jsx';
 import { NoiseCharts, SourceTable } from './acousticsKit.jsx';
@@ -169,7 +169,7 @@ function campbell(summary) {
       ...modes.map((m, i) => ({ id: `f${i}`, label: i ? undefined : 'frame modes', color: m.in_band ? ORANGE : '#c9ced6', points: [{ x: 0, y: m.frequency_hz }, { x: top, y: m.frequency_hz }] }))]} />;
 }
 
-export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow }) {
+export default function DroneWorkspace({ context, view: section = 'system', canonical, airfoil, initialVehicle, onOpenPropeller, onOpenWorkflow, onShowWorkflow, onApplied }) {
   const view = { system: 'vehicle', power: 'propulsion', dynamics: 'control' }[section] || section;
   const simulation = context?.simulation;
   const [record, setRecord] = useState(null);
@@ -182,6 +182,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
   const [compare, setCompare] = useState(false);
   const [acoustics, setAcoustics] = useState(null);
   const [sheetOpen, setSheetOpen] = useState(null);
+  const [optimisation, setOptimisation] = useState(null);  // the latest optimisation opened from this section
   const [lens, setLens] = useState('performance');
 
   const load = useCallback(async () => {
@@ -193,6 +194,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       // the saved runs of this version: leaving the page loses nothing
       const keep = (saved) => (current) => current || saved?.result || null;  // a run finished meanwhile wins
       setPerformance(keep(runs.performance)); setFlight(keep(runs.flight)); setAcoustics(keep(runs.acoustics));
+      setOptimisation(runs.optimisation || null);
       // a new drone project starts from the vehicle type chosen when it was created
       setConfig(stored.revision == null && initialVehicle
         ? { ...stored.config, vehicle: { ...stored.config.vehicle, configuration: initialVehicle } } : stored.config);
@@ -533,6 +535,8 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       </dl>
       {performanceCharts(performance)}
     </>;
+  const optimisationCard = <OptimisationCard kept={optimisation} section="drone" simulationId={simulation.id} view={section} label="Drone" busy={busy}
+    onApplied={async (out) => { await onApplied?.(out); load(); }} onShowWorkflow={onShowWorkflow} onError={setError} />;
   const runCard = <RunCard title="Latest performance" when="" stale={dirty && !!performance} onRun={() => act('performance')}
     metrics={summary ? [['Hover', formatValue(summary.hover_endurance_min, 3), 'min'], ['Throttle', formatValue(summary.hover_throttle * 100, 3), '%'],
       [vtolOut ? 'Mission' : 'Range', formatValue(vtolOut ? vtolOut.summary.mission_range_km : summary.best_range_km, 3), 'km']] : null}
@@ -582,6 +586,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
       centre={<>{error && <Notice tone="err">{error}</Notice>}{structure ? structureCentre : vehicleCentre}</>}
       side={<>
         {runCard}
+        {optimisationCard}
         {viewport}
         <p className="m-0 text-xs text-nv-muted">Drag to turn. Nose marked orange; each disk has the colour of its rotor in the charts and tables.</p>
         {structure ? (summary?.frame_modes ? card('Arm at full thrust', [['root stress', `${formatValue(summary.arm_root_stress_mpa, 3)} MPa`], ['tip deflection', `${formatValue(summary.arm_tip_deflection_mm, 3)} mm`],
@@ -618,6 +623,7 @@ export default function DroneWorkspace({ context, view: section = 'system', cano
     centre={<>{error && <Notice tone="err">{error}</Notice>}{centre}</>}
     side={<>
       {pageRun}
+      {optimisationCard}
       {viewport}
       {view === 'acoustics' && acoustics && <SourceTable sources={acoustics.spectrum.sources} />}
       {view === 'propulsion' && summary && card('At hover', [['current', `${formatValue(summary.hover_current_a, 3)} A`], ['electrical power', `${formatValue(summary.hover_power_w, 3)} W`],
